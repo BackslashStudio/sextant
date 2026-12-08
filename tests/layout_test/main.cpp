@@ -1,407 +1,348 @@
 // sextant_layout_test entry point; the checks live in the subject .cpp files.
+//
+// sextant_layout_test [group...]: no argument runs every group; a group is the subject
+// file that defines the tests (`scene3d` = scene3d.cpp). Counts are printed per group,
+// so a filtered run can be compared with the full one.
 #include "layout_test.h"
 #include "gl_poison.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+#include <vector>
 
-int main() {
-    using namespace lt;
+using namespace lt;
+
+namespace {
+    struct Test {
+        const char* group;
+        void (*run)();
+    };
+
+    // The run order, kept by a filtered run too. errorbar3d follows the kinds that carry
+    // one (scatter3d, line3d); window_wait and events' last tests open real windows, so
+    // they come last.
+    const Test kTests[] = {
+        {"text_metrics", test_text_metrics},
+        {"text_metrics", test_missing_font_fallback},
+        {"text_metrics", test_concurrent_measurement},
+        {"layout", test_font_size_drives_layout},
+        {"layout", test_absent_decorations_cost_nothing},
+        {"layout", test_wide_tick_labels},
+        {"layout", test_zero_tick},
+        {"layout", test_reversed_ticks},
+        {"layout", test_grid_alignment},
+        {"layout", test_margins},
+        {"layout", test_degenerate_sizes},
+        {"layout", test_legend_and_colorbar_carve},
+        {"layout", test_multiple_colorbars},
+        {"layout", test_colorbar_labels},
+        {"layout", test_show_legend_and_new_keys},
+        {"layout", test_png_svg_frame_agreement},
+        {"layout", test_layout_cost},
+        {"layout", test_figure_edit_lane},
+        {"layout", test_public_margins_api},
+        {"frame_size", test_frame_size_round_trip},
+        {"frame_size", test_frame_size_responds_to_layout},
+        {"frame_size", test_public_frame_resize},
+        {"frame_size", test_subplot_spans},
+        {"placement", test_extended_frame},
+        {"placement", test_legend_anchors},
+        {"placement", test_colorbar_anchors},
+        {"placement", test_placement_grid},
+        {"placement", test_frame_size_round_trip_anchors},
+        {"placement", test_placement_rendered},
+        {"stored_layout", test_stored_measure},
+        {"stored_layout", test_stored_inverse},
+        {"stored_layout", test_layout_store},
+        {"stored_layout", test_navigation_edits},
+        {"stored_layout", test_stored_export},
+        {"grid_ratios", test_grid_ratio_layout},
+        {"grid_ratios", test_grid_ratio_inverse},
+        {"grid_ratios", test_grid_ratio_api},
+        {"grid_ratios", test_grid_ratio_journal},
+        {"grid_ratios", test_grid_boundary_drag},
+        {"errorbar2d", test_errorbar_api},
+        {"errorbar2d", test_errorbar_data},
+        {"errorbar2d", test_errorbar_whisker_shape},
+        {"errorbar2d", test_errorbar_rendered},
+        {"errorbar2d", test_errorbar_hint_and_rows},
+        {"draw_order", test_draw_order_2d},
+        {"draw_order", test_draw_order_plane},
+        {"draw_order", test_draw_order_keys_and_hint},
+        {"zorder", test_zorder_order},
+        {"zorder", test_zorder_render},
+        {"zorder", test_zorder_api},
+        {"zorder", test_zorder_edit},
+        {"line2d", test_line_loop_segments},
+        {"line2d", test_line_loop_rendered},
+        {"axis_position", test_axis_placement},
+        {"axis_position", test_axis_position_layout},
+        {"axis_position", test_axis_origin_and_limits},
+        {"axis_position", test_axis_position_rendered},
+        {"axis_position", test_axis_placement3d},
+        {"axis_position", test_axis_position_3d_plan},
+        {"axis_position", test_axis_origin_3d_limits},
+        {"contour", test_contour_tracing},
+        {"contour", test_contour_planning},
+        {"contour", test_contour_cache},
+        {"heatmap", test_heatmap_extent},
+        {"heatmap", test_heatmap_extent_render},
+        {"heatmap", test_heatmap_limits},
+        {"color", test_color_from_hex},
+        {"color", test_color_cycle},
+        {"color", test_colormap_registry},
+        {"color", test_colormap_cyclic},
+        {"axes3d", test_axes3d_projection},
+        {"axes3d", test_axes3d_box_plan},
+        {"axes3d", test_axes3d_limits_rescale_not_resize},
+        {"axes3d", test_axes3d_coexistence},
+        {"axes3d", test_axes3d_public_api},
+        {"axes3d", test_axes3d_render},
+        {"camera3d", test_camera_navigation},
+        {"camera3d", test_camera_fit_and_pan},
+        {"camera3d", test_perspective_projection},
+        {"camera3d", test_perspective_near_clipping},
+        {"axes3d", test_annotation_invariance},
+        {"bar3d", test_bar3d_clip_matrix},
+        {"bar3d", test_bar3d_ingest},
+        {"bar3d", test_bar3d_faces},
+        {"bar3d", test_bar3d_painter_order},
+        {"surface3d", test_surface_ingest},
+        {"surface3d", test_surface_draw_order},
+        {"surface3d", test_surface_colorbar},
+        {"surface3d", test_surface_legend_key},
+        {"plane2d", test_plane2d_ingest},
+        {"plane2d", test_plane_raster},
+        {"plane2d", test_plane2d_geometry},
+        {"plane2d", test_plane2d_decoration_hoist},
+        {"plane2d", test_axes3d_colorbar_style},
+        {"scene3d", test_scene3d_order},
+        {"scene3d", test_depth_peel_order},
+        {"scene3d_svg", test_scene3d_svg_order},
+        {"scene3d_svg", test_scene3d_svg_wireframe},
+        {"scene3d_svg", test_export_budget},
+        {"scene3d", test_png_peel_option},
+        {"scene3d_svg", test_painter3d},
+        {"surface3d", test_surface_render},
+        {"plane2d_render", test_plane2d_render},
+        {"plane2d_render", test_plane2d_composite},
+        {"plane2d_render", test_plane2d_kinds},
+        {"plane2d_render", test_plane2d_legend_and_contours},
+        {"plane2d_panel", test_plane2d_edit_journal},
+        {"plane2d_panel", test_plane2d_data_tables},
+        {"plane2d_panel", test_plane2d_hints},
+        {"bar3d", test_bar3d_hints},
+        {"bar3d", test_bar3d_data_panel},
+        {"surface3d", test_surface_data_panel},
+        {"surface3d", test_surface_hints},
+        {"scatter3d", test_scatter3d_ingest},
+        {"scatter3d", test_scatter3d_render},
+        {"scatter3d", test_scatter3d_svg_order},
+        {"scatter3d", test_scatter3d_legend_and_colorbar},
+        {"scatter3d", test_scatter3d_hints},
+        {"scatter3d", test_scatter3d_data_panel},
+        {"line3d", test_line3d_ingest},
+        {"line3d", test_line3d_render},
+        {"line3d", test_line3d_svg_order},
+        {"line3d", test_line3d_legend_and_colorbar},
+        {"line3d", test_line3d_hints_and_panel},
+        {"errorbar3d", test_errorbar3d_api},
+        {"errorbar3d", test_errorbar3d_data},
+        {"errorbar3d", test_errorbar3d_geometry},
+        {"errorbar3d", test_errorbar3d_rendered},
+        {"surface_tri", test_surface_tri_ingest},
+        {"surface_tri", test_surface_tri_render},
+        {"surface_tri", test_surface_tri_svg},
+        {"surface_tri", test_surface_tri_legend_and_colorbar},
+        {"surface_tri", test_surface_tri_hints_and_panel},
+        {"surface_tri", test_delaunay},
+        {"plane2d_panel", test_plane2d_visibility},
+        {"camera3d", test_camera_edit_lane},
+        {"panel", test_cosmetic_panel_3d},
+        {"panel", test_cosmetic_groups_3d},
+        {"panel", test_cosmetic_groups_2d},
+        {"panel", test_panel_id_conflicts},
+        {"panel", test_subplot_selection},
+        {"panel", test_figure_context},
+        {"panel", test_data_panel_object_tabs},
+        {"panel", test_plot_style_lane},
+        {"panel", test_panel_axis_position},
+        {"panel", test_panel_axis_position_3d},
+        {"panel", test_panel_dpi_scale},
+        {"dialogs", test_dialog_requests},
+        {"dialogs", test_perform_save},
+        {"dialogs", test_dialogs_drawn},
+        {"render_device", test_render_device_host_context},
+        {"render_device", test_render_device_two_figures},
+        {"render_device", test_render_device_caller_target},
+        {"plot_view", test_axes_layouts},
+        {"plot_view", test_plot_view_draw},
+        {"plot_view", test_plot_view_two_figures},
+        {"nav_history", test_box_zoom},
+        {"nav_history", test_nav_history},
+        {"nav_history", test_box_zoom_view},
+        {"window_shell", test_panel_imgui_setup},
+        {"window_shell", test_figure_window_shell},
+        {"cell_shading", test_cell_shading_ramp},
+        {"cell_shading", test_cell_shading_range},
+        {"cell_shading", test_cell_shading_cache},
+        {"cell_shading", test_data_panel_shading},
+        {"headless_export", test_headless_context},
+        {"headless_export", test_headless_export},
+        {"headless_export", test_png_dpi},
+        {"messages", test_message_handler},
+        {"messages", test_message_handler_broker},
+        {"memory_export", test_memory_export},
+        {"window_broker", test_window_broker},
+        {"window_broker", test_window_broker_pump},
+        {"window_input", test_window_input_queue},
+        {"window_input", test_window_input_requests},
+        {"events", test_event_channel},
+        {"events", test_event_key_names},
+        {"events", test_plot_events},
+        {"events", test_pick_events},
+        {"read_back", test_read_back_2d},
+        {"read_back", test_read_back_3d},
+        {"read_back", test_title_journal},
+        {"read_back", test_camera_journal},
+        {"read_back", test_set_data_2d},
+        {"read_back", test_set_data_3d},
+        {"read_back", test_set_data_keep_aligned},
+        {"read_back", test_set_errorbar},
+        {"read_back", test_set_options},
+        {"read_back", test_data_op_stamps},
+        {"read_back", test_limit_journal},
+        {"read_back", test_style_journal},
+        {"figure_impl", test_figure_impl_access},
+        {"figure_impl", test_host_frame},
+        {"object_id", test_object_ids},
+        {"undo", test_undo},
+        {"background", test_background},
+        {"ticks_hidden", test_ticks_hidden},
+        {"scale", test_scale},
+        {"share", test_share},
+        {"twin", test_twin},
+        {"tick_style", test_tick_style},
+        {"yaml_io", test_yaml_io},
+        {"style_file", test_style_file},
+        {"aspect", test_aspect},
+        {"axis_off", test_axis_off},
+        {"pie", test_pie},
+        {"polar", test_polar},
+        {"polar_kinds", test_polar_kinds},
+        {"polar_area", test_polar_area},
+        {"polar_gpu", test_polar_gpu},
+        {"edge_markers", test_edge_markers},
+        {"marker_shapes", test_marker_shapes},
+        {"line_markers", test_line_markers},
+        {"bound_panel", test_bound_panel},
+        {"marker_sizes", test_marker_sizes},
+        {"alpha", test_alpha},
+        {"heatmap_rgb", test_heatmap_rgb},
+        {"heatmap_scale", test_heatmap_scale},
+        {"heatmap_tri", test_heatmap_tri},
+        {"color_norm", test_color_norm},
+        {"boundary_norm", test_boundary_norm},
+        {"contour_kind", test_contour_kind},
+        {"quiver3d", test_quiver3d},
+        {"line_steps", test_line_steps},
+        {"line_steps", test_line_steps_rendered},
+        {"bar_orient", test_bar_orientation},
+        {"bar_orient", test_bar_orientation_rendered},
+        {"reference_lines", test_reference_lines},
+        {"reference_lines", test_reference_lines_rendered},
+        {"reference_lines", test_axline_sloped},
+        {"reference_lines", test_axline_sloped_rendered},
+        {"reference_lines", test_plane_axspan},
+        {"fill_between", test_fill_between},
+        {"bar_stack", test_bar_stack},
+        {"fill_between", test_fill_between_rendered},
+        {"shapes", test_shape_geometry},
+        {"shapes", test_shapes_api},
+        {"shapes", test_shapes_rendered},
+        {"shapes", test_shapes_plane_rendered},
+        {"shapes", test_shapes_pick},
+        {"shapes", test_shapes_panel},
+        {"shapes", test_shapes_review_fixes},
+        {"quiver", test_quiver},
+        {"quiver", test_quiver_rendered},
+        {"pick_area", test_pick_areas},
+        {"visible", test_visible},
+        {"text", test_text},
+        {"rich_text", test_rich_text},
+        {"math_layout", test_math_layout},
+        {"describe", test_describe},
+        {"memory_export", test_memory_export_windowed},
+        {"window_wait", test_wait_closed},
+        {"window_wait", test_run_until_closed},
+        {"window_wait", test_frame_stats_any_thread},
+        {"events", test_plot_events_in_panel},
+        {"events", test_event_delivery},
+    };
+
+    struct Tally {
+        std::string group;
+        int checks = 0;
+        int failures = 0;
+    };
+}
+
+int main(int argc, char** argv) {
+    std::vector<std::string> groups;   // each once, in run order
+    for (const Test& t : kTests) {
+        if (std::find(groups.begin(), groups.end(), t.group) == groups.end()) groups.emplace_back(t.group);
+    }
+    const std::vector<std::string> wanted(argv + 1, argv + argc);
+    for (const std::string& w : wanted) {
+        if (std::find(groups.begin(), groups.end(), w) == groups.end()) {
+            std::fprintf(stderr, "unknown group '%s'; the groups are:\n", w.c_str());
+            for (const std::string& g : groups) std::fprintf(stderr, "  %s\n", g.c_str());
+            return 2;
+        }
+    }
 
     // Unbuffered, so output up to a crash isn't lost.
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("=== sextant_layout_test ===\n\n");
 
+    // gl_renderer() opens and closes a context of its own on its first call, which
+    // leaves no context current; made here, that can't happen inside a group's
+    // context (`polar_gpu` alone failed that way). It also loads GLAD.
+    gl_renderer();
+
     // SEXTANT_POISON_GL=<seed>: every GL allocation made without data starts as
     // random bytes, so output that changes with the seed read memory never written.
     if (const char* seed = std::getenv("SEXTANT_POISON_GL")) {
-        gl_renderer();   // loads GLAD, whose pointers the wrappers replace
         install_gl_poison(static_cast<unsigned>(std::strtoul(seed, nullptr, 10)));
         std::printf("GL allocations poisoned, seed %s\n\n", seed);
     }
 
-    // text_metrics.cpp
-    test_text_metrics();
-    test_missing_font_fallback();
-    test_concurrent_measurement();
-
-    // layout.cpp
-    test_font_size_drives_layout();
-    test_absent_decorations_cost_nothing();
-    test_wide_tick_labels();
-    test_zero_tick();
-    test_reversed_ticks();
-    test_grid_alignment();
-    test_margins();
-    test_degenerate_sizes();
-    test_legend_and_colorbar_carve();
-    test_multiple_colorbars();
-    test_colorbar_labels();
-    test_show_legend_and_new_keys();
-    test_png_svg_frame_agreement();
-    test_layout_cost();
-    test_figure_edit_lane();
-    test_public_margins_api();
-
-    // frame_size.cpp
-    test_frame_size_round_trip();
-    test_frame_size_responds_to_layout();
-    test_public_frame_resize();
-    test_subplot_spans();
-
-    // placement.cpp
-    test_extended_frame();
-    test_legend_anchors();
-    test_colorbar_anchors();
-    test_placement_grid();
-    test_frame_size_round_trip_anchors();
-    test_placement_rendered();
-
-    // stored_layout.cpp
-    test_stored_measure();
-    test_stored_inverse();
-    test_layout_store();
-    test_navigation_edits();
-    test_stored_export();
-
-    // grid_ratios.cpp
-    test_grid_ratio_layout();
-    test_grid_ratio_inverse();
-    test_grid_ratio_api();
-    test_grid_ratio_journal();
-    test_grid_boundary_drag();
-
-    // errorbar2d.cpp
-    test_errorbar_api();
-    test_errorbar_data();
-    test_errorbar_whisker_shape();
-    test_errorbar_rendered();
-    test_errorbar_hint_and_rows();
-
-    // draw_order.cpp
-    test_draw_order_2d();
-    test_draw_order_plane();
-    test_draw_order_keys_and_hint();
-
-    // zorder.cpp
-    test_zorder_order();
-    test_zorder_render();
-    test_zorder_api();
-    test_zorder_edit();
-
-    // line2d.cpp
-    test_line_loop_segments();
-    test_line_loop_rendered();
-
-    // axis_position.cpp
-    test_axis_placement();
-    test_axis_position_layout();
-    test_axis_origin_and_limits();
-    test_axis_position_rendered();
-    test_axis_placement3d();
-    test_axis_position_3d_plan();
-    test_axis_origin_3d_limits();
-
-    // contour.cpp / heatmap.cpp
-    test_contour_tracing();
-    test_contour_planning();
-    test_contour_cache();
-    test_heatmap_extent();
-    test_heatmap_extent_render();
-    test_heatmap_limits();
-
-    // color.cpp
-    test_color_from_hex();
-    test_color_cycle();
-    test_colormap_registry();
-    test_colormap_cyclic();
-
-    // axes3d.cpp / camera3d.cpp
-    test_axes3d_projection();
-    test_axes3d_box_plan();
-    test_axes3d_limits_rescale_not_resize();
-    test_axes3d_coexistence();
-    test_axes3d_public_api();
-    test_axes3d_render();
-    test_camera_navigation();
-    test_camera_fit_and_pan();
-    test_perspective_projection();
-    test_perspective_near_clipping();
-    test_annotation_invariance();
-
-    // bar3d.cpp / surface3d.cpp / plane2d.cpp -- geometry before rendering
-    test_bar3d_clip_matrix();
-    test_bar3d_ingest();
-    test_bar3d_faces();
-    test_bar3d_painter_order();
-    test_surface_ingest();
-    test_surface_draw_order();
-    test_surface_colorbar();
-    test_surface_legend_key();
-    test_plane2d_ingest();
-    test_plane_raster();
-    test_plane2d_geometry();
-    test_plane2d_decoration_hoist();
-    test_axes3d_colorbar_style();
-
-    // scene3d.cpp / scene3d_svg.cpp
-    test_scene3d_order();
-    test_depth_peel_order();
-    test_scene3d_svg_order();
-    test_scene3d_svg_wireframe();
-    test_export_budget();
-    test_png_peel_option();
-    test_painter3d();
-
-    // plane2d_render.cpp / surface3d.cpp
-    test_surface_render();
-    test_plane2d_render();
-    test_plane2d_composite();
-    test_plane2d_kinds();
-    test_plane2d_legend_and_contours();
-
-    // plane2d_panel.cpp / bar3d.cpp / surface3d.cpp -- object addressing
-    test_plane2d_edit_journal();
-    test_plane2d_data_tables();
-    test_plane2d_hints();
-    test_bar3d_hints();
-    test_bar3d_data_panel();
-    test_surface_data_panel();
-    test_surface_hints();
-    test_scatter3d_ingest();
-    test_scatter3d_render();
-    test_scatter3d_svg_order();
-    test_scatter3d_legend_and_colorbar();
-    test_scatter3d_hints();
-    test_scatter3d_data_panel();
-    test_line3d_ingest();
-    test_line3d_render();
-    test_line3d_svg_order();
-    test_line3d_legend_and_colorbar();
-    test_line3d_hints_and_panel();
-
-    // errorbar3d.cpp -- after both kinds that carry one
-    test_errorbar3d_api();
-    test_errorbar3d_data();
-    test_errorbar3d_geometry();
-    test_errorbar3d_rendered();
-    test_surface_tri_ingest();
-    test_surface_tri_render();
-    test_surface_tri_svg();
-    test_surface_tri_legend_and_colorbar();
-    test_surface_tri_hints_and_panel();
-    test_delaunay();
-    test_plane2d_visibility();
-    test_camera_edit_lane();
-
-    // panel.cpp
-    test_cosmetic_panel_3d();
-    test_cosmetic_groups_3d();
-    test_cosmetic_groups_2d();
-    test_panel_id_conflicts();
-    test_subplot_selection();
-    test_figure_context();
-    test_data_panel_object_tabs();
-    test_plot_style_lane();
-    test_panel_axis_position();
-    test_panel_axis_position_3d();
-    test_panel_dpi_scale();
-
-    // dialogs.cpp
-    test_dialog_requests();
-    test_perform_save();
-    test_dialogs_drawn();
-
-    // render_device.cpp
-    test_render_device_host_context();
-    test_render_device_two_figures();
-    test_render_device_caller_target();
-
-    // plot_view.cpp
-    test_axes_layouts();
-    test_plot_view_draw();
-    test_plot_view_two_figures();
-
-    // nav_history.cpp
-    test_box_zoom();
-    test_nav_history();
-    test_box_zoom_view();
-
-    // window_shell.cpp
-    test_panel_imgui_setup();
-    test_figure_window_shell();
-
-    // cell_shading.cpp
-    test_cell_shading_ramp();
-    test_cell_shading_range();
-    test_cell_shading_cache();
-    test_data_panel_shading();
-
-    // headless_export.cpp
-    test_headless_context();
-    test_headless_export();
-    test_png_dpi();
-
-    // messages.cpp
-    test_message_handler();
-    test_message_handler_broker();
-
-    // memory_export.cpp
-    test_memory_export();
-
-    // window_broker.cpp
-    test_window_broker();
-    test_window_broker_pump();
-
-    // window_input.cpp
-    test_window_input_queue();
-    test_window_input_requests();
-
-    // events.cpp (all but the last need no window)
-    test_event_channel();
-    test_event_key_names();
-    test_plot_events();
-    test_pick_events();
-
-    // read_back.cpp
-    test_read_back_2d();
-    test_read_back_3d();
-    test_title_journal();
-    test_camera_journal();
-    test_set_data_2d();
-    test_set_data_3d();
-    test_set_data_keep_aligned();
-    test_set_errorbar();
-    test_set_options();
-    test_data_op_stamps();
-    test_limit_journal();
-    test_style_journal();
-
-    // figure_impl.cpp
-    test_figure_impl_access();
-    test_host_frame();
-
-    // object_id.cpp
-    test_object_ids();
-
-    // undo.cpp
-    test_undo();
-
-    // background.cpp
-    test_background();
-
-    // ticks_hidden.cpp
-    test_ticks_hidden();
-
-    // scale.cpp
-    test_scale();
-
-    // share.cpp
-    test_share();
-
-    // twin.cpp
-    test_twin();
-
-    // tick_style.cpp
-    test_tick_style();
-
-    // yaml_io.cpp
-    test_yaml_io();
-    test_style_file();
-
-    // aspect.cpp
-    test_aspect();
-    // axis_off.cpp
-    test_axis_off();
-    test_pie();
-    // polar.cpp
-    test_polar();
-    // polar_kinds.cpp
-    test_polar_kinds();
-    // polar_area.cpp
-    test_polar_area();
-
-    // polar_gpu.cpp
-    test_polar_gpu();
-
-    // edge_markers.cpp
-    test_edge_markers();
-    test_marker_shapes();
-    test_line_markers();
-    test_bound_panel();
-    test_marker_sizes();
-
-    // alpha.cpp
-    test_alpha();
-
-    // heatmap_rgb.cpp
-    test_heatmap_rgb();
-    test_heatmap_scale();
-    test_heatmap_tri();
-    test_color_norm();
-    test_boundary_norm();
-    test_contour_kind();
-    test_quiver3d();
-
-    // line_steps.cpp
-    test_line_steps();
-    test_line_steps_rendered();
-
-    // bar_orient.cpp
-    test_bar_orientation();
-    test_bar_orientation_rendered();
-
-    // reference_lines.cpp
-    test_reference_lines();
-    test_reference_lines_rendered();
-    test_axline_sloped();
-    test_axline_sloped_rendered();
-    test_plane_axspan();
-    // fill_between.cpp
-    test_fill_between();
-    test_bar_stack();
-    test_fill_between_rendered();
-    // shapes.cpp
-    test_shape_geometry();
-    test_shapes_api();
-    test_shapes_rendered();
-    test_shapes_plane_rendered();
-    test_shapes_pick();
-    test_shapes_panel();
-    test_shapes_review_fixes();
-    // quiver.cpp
-    test_quiver();
-    test_quiver_rendered();
-    // pick_area.cpp
-    test_pick_areas();
-    // visible.cpp
-    test_visible();
-
-    // text.cpp
-    test_text();
-
-    // rich_text.cpp
-    test_rich_text();
-    // math_layout.cpp
-    test_math_layout();
-
-    // describe.cpp
-    test_describe();
-
-    // window_wait.cpp and the windowed memory export -- last, because they open
-    // real windows
-    test_memory_export_windowed();
-    test_wait_closed();
-    test_run_until_closed();
-    test_frame_stats_any_thread();
-    test_plot_events_in_panel();
-    test_event_delivery();
+    std::vector<Tally> tallies;
+    for (const Test& t : kTests) {
+        if (!wanted.empty() && std::find(wanted.begin(), wanted.end(), t.group) == wanted.end()) continue;
+        const int checks = g_checks;
+        const int failures = g_failures;
+        t.run();
+        auto it = std::find_if(tallies.begin(), tallies.end(), [&](const Tally& y) { return y.group == t.group; });
+        if (it == tallies.end()) it = tallies.insert(tallies.end(), Tally{t.group});
+        it->checks += g_checks - checks;
+        it->failures += g_failures - failures;
+    }
 
     if (std::getenv("SEXTANT_POISON_GL")) {
         const PoisonCounts n = gl_poison_counts();
         std::printf("\npoisoned: %d textures, %d renderbuffers, %d buffers\n",
                     n.textures, n.renderbuffers, n.buffers);
     }
+    std::printf("\nper group:\n");
+    for (const Tally& y : tallies) {
+        std::printf("  %-18s %5d checks", y.group.c_str(), y.checks);
+        if (y.failures) std::printf(", %d failures", y.failures);
+        std::printf("\n");
+    }
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
-    return g_failures == 0 ? 0 : 1;
+    // A run that made no checks proves nothing.
+    return g_failures == 0 && g_checks > 0 ? 0 : 1;
 }

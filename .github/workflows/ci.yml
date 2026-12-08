@@ -36,6 +36,13 @@ jobs:
             os: ubuntu-24.04
             experimental: false
             poison: true
+          # Debug builds catch what Release hides (asserts, the debug STL's checks, an
+          # ODR clash between Debug-only code); without this job only the local gate
+          # built one. The other jobs build Release (`config` unset).
+          - name: Linux GCC Debug
+            os: ubuntu-24.04
+            experimental: false
+            config: Debug
           - name: Linux Clang libc++
             os: ubuntu-24.04
             experimental: false
@@ -145,7 +152,7 @@ jobs:
         run: |
           # Warnings in sextant's own code fail the build here (off by default
           # for consumers, see SEXTANT_WARNINGS_AS_ERRORS).
-          args=(-S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSEXTANT_BUILD_TESTS=ON
+          args=(-S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config || 'Release' }} -DSEXTANT_BUILD_TESTS=ON
                 -DSEXTANT_WARNINGS_AS_ERRORS=ON)
           if [ "$RUNNER_OS" = Windows ]; then
             args+=("-DCMAKE_TOOLCHAIN_FILE=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/scripts/buildsystems/vcpkg.cmake")
@@ -390,9 +397,10 @@ jobs:
       # the Python binding's extension module will be: its own
       # build, with no shared sextant and FreeType/libpng/zlib from source, so
       # nothing from the steps above -- vcpkg, Homebrew, apt -- is linked in.
+      # Not in the Debug job: this is a Release build of its own, the same as Linux GCC's.
       - name: Build module consumer
         id: module_build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !matrix.config }}
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
