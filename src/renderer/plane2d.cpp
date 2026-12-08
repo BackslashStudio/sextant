@@ -552,8 +552,8 @@ namespace sextant {
                                                     static_cast<float>(hx / px_u),
                                                     static_cast<float>(hy / px_v), qp.opts, pts);
                         auto at = [&](int k) { return b.at(pts[2 * k] * px_u, pts[2 * k + 1] * px_v); };
-                        arrow_triangles(n, [&](int i, int j, int k) {
-                            b.g.tris.push_back({{at(i), at(j), at(k)}, c});
+                        arrow_triangles(n, [&](int a0, int a1, int a2) {
+                            b.g.tris.push_back({{at(a0), at(a1), at(a2)}, c});
                         });
                     });
                     b.close();
@@ -660,9 +660,9 @@ namespace sextant {
 
                     PlanePlanItem::Poly poly;
                     poly.xy.reserve(out.size() * 2);
-                    for (const Px3& px: out) {
-                        poly.xy.push_back(px.x);
-                        poly.xy.push_back(px.y);
+                    for (const Px3& q: out) {
+                        poly.xy.push_back(q.x);
+                        poly.xy.push_back(q.y);
                     }
                     poly.fill = fill;
                     item.polys.push_back(std::move(poly));

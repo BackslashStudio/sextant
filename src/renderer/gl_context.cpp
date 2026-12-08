@@ -26,7 +26,7 @@ namespace sextant {
         }
     } // namespace
 
-    GLContext::GLContext(GLContextOptions opts) {
+    GLContext::GLContext(const GLContextOptions& opts) {
         std::string offscreen_failure;
         if (opts.headless && platform::has_offscreen_gl && platform::offscreen_gl_enabled()) {
             // No window, no window system, no main thread: a context of the

@@ -42,6 +42,7 @@ jobs:
             cc: clang
             cxx: clang++
             stdlib: -stdlib=libc++
+            tidy: true
           - name: macOS arm64
             os: macos-15
             experimental: false
@@ -79,6 +80,9 @@ jobs:
             || { echo "::error::Times New Roman did not install"; exit 1; }
           if [ -n "${{ matrix.stdlib }}" ]; then
             sudo apt-get install -y --no-install-recommends clang libc++-dev libc++abi-dev
+          fi
+          if [ "${{ matrix.tidy }}" = true ]; then
+            sudo apt-get install -y --no-install-recommends clang-tidy
           fi
 
       - name: Install dependencies (macOS)
@@ -123,7 +127,10 @@ jobs:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: |
-          args=(-S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSEXTANT_BUILD_TESTS=ON)
+          # Warnings in sextant's own code fail the build here (off by default
+          # for consumers, see SEXTANT_WARNINGS_AS_ERRORS).
+          args=(-S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSEXTANT_BUILD_TESTS=ON
+                -DSEXTANT_WARNINGS_AS_ERRORS=ON)
           if [ "$RUNNER_OS" = Windows ]; then
             args+=("-DCMAKE_TOOLCHAIN_FILE=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/scripts/buildsystems/vcpkg.cmake")
           fi
@@ -131,6 +138,9 @@ jobs:
             args+=("-DCMAKE_CXX_FLAGS=${{ matrix.stdlib }}"
                    "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.stdlib }}"
                    "-DCMAKE_SHARED_LINKER_FLAGS=${{ matrix.stdlib }}")
+          fi
+          if [ "${{ matrix.tidy }}" = true ]; then
+            args+=(-DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
           fi
           # Kept, so the macOS dylib check can read what was decided about
           # linking FreeType and libpng statically rather than guess.
@@ -161,6 +171,16 @@ jobs:
       - name: Build
         id: build
         run: cmake --build build 2>&1 | tee build.txt
+
+      # The checks in .clang-tidy (and tests/.clang-tidy) over sextant's own
+      # sources; any finding fails the job.
+      - name: clang-tidy
+        if: matrix.tidy
+        run: |
+          start=$SECONDS
+          run-clang-tidy -p build -j "$(nproc)" -quiet -warnings-as-errors='*' \
+            '^(?!.*(third_party|_deps)).*$'
+          echo "clang-tidy: $((SECONDS - start)) s" >> "$GITHUB_STEP_SUMMARY"
 
       # SEXTANT_MACOS_STATIC_DEPS (v1.0 steps 21.6, 22.6): FreeType and libpng
       # are built from source into libsextant.dylib, so it must depend on

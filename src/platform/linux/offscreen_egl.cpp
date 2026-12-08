@@ -106,8 +106,10 @@ namespace sextant::platform {
         // Empty `error` on success.
         Egl open_egl(std::string& error) {
             Egl e;
-            for (const char* name : {"libEGL.so.1", "libEGL.so"})
-                if ((e.lib = dlopen(name, RTLD_NOW | RTLD_LOCAL))) break;
+            for (const char* name : {"libEGL.so.1", "libEGL.so"}) {
+                e.lib = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+                if (e.lib) break;
+            }
             if (!e.lib) {
                 error = "libEGL.so.1 not found";
                 return e;

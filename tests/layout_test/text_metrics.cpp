@@ -18,7 +18,7 @@ namespace lt {
             "x", "Time (s)", "Amplitude", "sin(x)", "A Title With Spaces",
             "AV", "AVATAR", "WWWWWWWWWW", "iiiiiiiiii", "....", "|",
             "\xC2\xB5m", // "µm"
-            "\xE2\x88\x92" "1.0", // U+2212 MINUS SIGN, then "1.0"
+            "\xE2\x88\x92" "1.0", // U+2212 MINUS SIGN, then "1.0" NOLINT(bugprone-suspicious-missing-comma)
             "\xF0\x9F\x93\x88", // U+1F4C8, a codepoint the font will lack
             // Math symbols a text face may lack (fallback fonts): nabla,
             // element of, alpha, n-ary sum, beside letters of the face's own.

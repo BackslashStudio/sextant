@@ -634,10 +634,10 @@ namespace lt {
         no_panes.axes[0].snap3d()->grid_enabled = false;
         render(no_panes, "box3d_bare");
 
-        auto png_diff = [](const std::string& a, const std::string& b) {
+        auto png_diff = [](const std::string& lhs, const std::string& rhs) {
             int aw = 0, ah = 0, bw = 0, bh = 0, comp = 0;
-            unsigned char* pa = stbi_load((a + ".png").c_str(), &aw, &ah, &comp, 4);
-            unsigned char* pb = stbi_load((b + ".png").c_str(), &bw, &bh, &comp, 4);
+            unsigned char* pa = stbi_load((lhs + ".png").c_str(), &aw, &ah, &comp, 4);
+            unsigned char* pb = stbi_load((rhs + ".png").c_str(), &bw, &bh, &comp, 4);
             int px = -1;
             if (pa && pb && aw == bw && ah == bh) {
                 px = 0;
@@ -675,11 +675,11 @@ namespace lt {
 
         const FigureSnapshot fs_persp = snapshot(persp, "Box");
         const FigureLayout lay_p = compute_figure_layout(fs_persp, W, H);
-        const Box3DLayout& bp = *lay_p.cells[0].box3d;
-        check(bp.proj.is_perspective(),
+        const Box3DLayout& box_p = *lay_p.cells[0].box3d;
+        check(box_p.proj.is_perspective(),
               "3D perspective: the projector the layout builds is the one the camera asked for");
-        const Box3DPlan plan_p = plan_box3d(bp.proj, *fs_persp.axes[0].snap3d(),
-                                            bp.xticks, bp.yticks, bp.zticks);
+        const Box3DPlan plan_p = plan_box3d(box_p.proj, *fs_persp.axes[0].snap3d(),
+                                            box_p.xticks, box_p.yticks, box_p.zticks);
 
         const std::string svg_p = read_file("box3d_persp.svg");
         bool persp_geometry_matches = !plan_p.panes.empty() && !plan_p.axis_lines.empty();

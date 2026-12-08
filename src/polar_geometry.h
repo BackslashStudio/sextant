@@ -535,6 +535,7 @@ namespace sextant {
         }
         if (th.size() < 3) return false;
         std::vector<ShapePt> pts;
+        pts.reserve(th.size());
         for (std::size_t i = 0; i < th.size(); ++i)
             pts.push_back({static_cast<float>(th[i]), static_cast<float>(rr[i])});
         std::vector<std::uint32_t> idx;
@@ -792,10 +793,10 @@ namespace sextant {
         for (ScatterPlot& p: out.scatters) points(p);
         for (ScatterZPlot& p: out.scatter_z) points(p);
         std::vector<PolarBarSector> sec;
-        for (const BarPlot& b: out.bars) {
-            for (std::size_t i = 0; i < b.centers.size(); ++i) {
+        for (const BarPlot& bar: out.bars) {
+            for (std::size_t i = 0; i < bar.centers.size(); ++i) {
                 sec.clear();
-                polar_bar_sectors(m, b.centers[i], b.bar_width, b.base_at(i), b.tip_at(i), sec);
+                polar_bar_sectors(m, bar.centers[i], bar.bar_width, bar.base_at(i), bar.tip_at(i), sec);
                 for (const PolarBarSector& q: sec) {
                     WedgePlot w;
                     w.cx = Pos(0.0);
@@ -804,15 +805,15 @@ namespace sextant {
                     w.theta1 = q.theta1;
                     w.theta2 = q.theta2;
                     w.inner = q.inner;
-                    w.opts.color = b.opts.color;
-                    w.opts.alpha = b.opts.alpha;
-                    w.opts.edgecolor = b.opts.edgecolor;
-                    w.opts.linewidth = b.opts.linewidth;
-                    w.opts.visible = b.opts.visible;
-                    w.opts.zorder = b.opts.zorder;
+                    w.opts.color = bar.opts.color;
+                    w.opts.alpha = bar.opts.alpha;
+                    w.opts.edgecolor = bar.opts.edgecolor;
+                    w.opts.linewidth = bar.opts.linewidth;
+                    w.opts.visible = bar.opts.visible;
+                    w.opts.zorder = bar.opts.zorder;
                     w.opts.show_legend = false;
-                    w.data_stamp = b.data_stamp;
-                    w.id = b.id;
+                    w.data_stamp = bar.data_stamp;
+                    w.id = bar.id;
                     out.wedges.push_back(std::move(w));
                 }
             }

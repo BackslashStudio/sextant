@@ -1808,7 +1808,7 @@ void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr) {
         if (pe.orient) { undo.orient = p->orient; p->orient = *pe.orient; }
         if (pe.offset) { undo.offset = p->offset; p->offset = *pe.offset; }
         if (pe.opts)   { undo.opts   = p->opts;   p->opts   = *pe.opts; }
-        if (inv) edits_detail::prepend(&inv->planes, std::move(undo));
+        if (inv) edits_detail::prepend(&inv->planes, undo);
     }
 
     // The axes' own 3D objects; `hint_labels` is kept (it is data).

@@ -358,7 +358,8 @@ private:
     }
 
     [[noreturn]] void fail(std::size_t pos, std::string reason) const {
-        throw ParseFail{pos, std::move(reason)};
+        // Control flow inside this file only: caught by parse() below, never escapes.
+        throw ParseFail{pos, std::move(reason)};  // NOLINT(bugprone-std-exception-baseclass)
     }
 
     void skip_spaces() {
@@ -1322,8 +1323,10 @@ private:
     Box delimited(const Atom& a, int level) const {
         const float size = base_ * scale_at(level);
         std::vector<Box> parts;
+        parts.reserve(a.parts.size());
         for (const Atom& p: a.parts) parts.push_back(list(p.group, level));
         std::vector<const Box*> ptrs;
+        ptrs.reserve(parts.size());
         for (const Box& p: parts) ptrs.push_back(&p);
         const float h = delimiter_height(ptrs, size);
         Box b;

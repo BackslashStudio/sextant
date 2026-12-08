@@ -832,7 +832,7 @@ void Figure::suptitle(std::string_view text, float fontsize) {
     d->stamps.suptitle = d->stamps.suptitle_style = next_snapshot_generation();
 }
 void Figure::set_suptitle_style(SuptitleOptions opts) {
-    d->suptitle_opts = opts;
+    d->suptitle_opts = std::move(opts);
     d->stamps.suptitle_style = next_snapshot_generation();
 }
 

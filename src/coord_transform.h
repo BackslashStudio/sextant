@@ -266,9 +266,9 @@ namespace sextant {
 
             // Error bars widen the auto limits so the outermost bars aren't clipped.
             // For bars, the anchors are the tips (bar_anchors()).
-            auto grow_err = [&](const CowVec<double>& xs, const CowVec<double>& ys,
+            auto grow_err = [&](const CowVec<double>& pxs, const CowVec<double>& pys,
                                 const ErrorBarStore& err) {
-                const std::size_t n = std::min(xs.size(), ys.size());
+                const std::size_t n = std::min(pxs.size(), pys.size());
                 auto grow = [&](const CowVec<double>& ps, ErrOffsets (ErrorBarStore::*at)(std::size_t) const,
                                 auto f, double& lo, double& hi) {
                     for (std::size_t i = 0; i < n; ++i) {
@@ -277,15 +277,15 @@ namespace sextant {
                         add(f(ps[i] + e.hi), lo, hi);
                     }
                 };
-                if (err.has_x_cap()) grow(xs, &ErrorBarStore::x_cap, fx, xlo, xhi);
-                if (err.has_x_box()) grow(xs, &ErrorBarStore::x_box, fx, xlo, xhi);
-                if (err.has_y_cap()) grow(ys, &ErrorBarStore::y_cap, fy, ylo, yhi);
-                if (err.has_y_box()) grow(ys, &ErrorBarStore::y_box, fy, ylo, yhi);
+                if (err.has_x_cap()) grow(pxs, &ErrorBarStore::x_cap, fx, xlo, xhi);
+                if (err.has_x_box()) grow(pxs, &ErrorBarStore::x_box, fx, xlo, xhi);
+                if (err.has_y_cap()) grow(pys, &ErrorBarStore::y_cap, fy, ylo, yhi);
+                if (err.has_y_box()) grow(pys, &ErrorBarStore::y_box, fy, ylo, yhi);
             };
 
-            auto add_points = [&](const CowVec<double>& xs, const CowVec<double>& ys) {
-                for (double v: xs) add(fx(v), xlo, xhi);
-                for (double v: ys) add(fy(v), ylo, yhi);
+            auto add_points = [&](const CowVec<double>& pxs, const CowVec<double>& pys) {
+                for (double v: pxs) add(fx(v), xlo, xhi);
+                for (double v: pys) add(fy(v), ylo, yhi);
             };
 
             for (const auto& lp: all.lines) {

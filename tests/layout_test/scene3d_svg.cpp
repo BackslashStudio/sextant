@@ -961,7 +961,7 @@ namespace lt {
             for (const ScenePaint& sp: scene) {
                 Emitted e;
                 const std::vector<Vec3>* parent = nullptr;
-                std::vector<Vec3> quad;
+                std::vector<Vec3> plane_quad;
                 if (sp.kind == ScenePaint::Kind::Bar && sp.index < bplan.size()) {
                     e.xy = sp.xy.empty() ? bplan[sp.index].xy : sp.xy;
                     parent = &bplan[sp.index].box;
@@ -971,15 +971,15 @@ namespace lt {
                 } else if (sp.kind == ScenePaint::Kind::Plane) {
                     for (const PlanePlanItem& it: pplan)
                         if (it.plane == sp.index) {
-                            quad.assign(it.quad, it.quad + 4);
+                            plane_quad.assign(it.quad, it.quad + 4);
                             break;
                         }
-                    parent = &quad;
+                    parent = &plane_quad;
                     if (!sp.xy.empty()) e.xy = sp.xy;
                     else {
-                        // Unsplit: the plane's own quad, projected.
+                        // Unsplit: the plane's own plane_quad, projected.
                         std::vector<Px3> r;
-                        pj.project_polygon(quad, r);
+                        pj.project_polygon(plane_quad, r);
                         for (const Px3& q: r) {
                             e.xy.push_back(q.x);
                             e.xy.push_back(q.y);

@@ -200,41 +200,41 @@ std::string render_figure_svg(const FigureSnapshot& fsnap,
         }
 
         // A 2D axes' content; a twin's layout is its cell's twins entry.
-        const auto fill2d = [](SvgAxesData& sd, const RenderSnapshot& snap) {
-            sd.lines     = snap.lines;
-            sd.scatters  = snap.scatters;
-            sd.bars      = snap.bars;
-            sd.scatter_z = snap.scatter_z;
-            sd.heatmaps  = snap.heatmaps;
-            sd.axlines   = snap.axlines;
-            sd.axspans   = snap.axspans;
-            sd.fills     = snap.fills;
-            sd.quivers   = snap.quivers;
-            sd.polys     = snap.polys;
-            sd.circles   = snap.circles;
-            sd.wedges    = snap.wedges;
-            sd.pies      = snap.pies;
-            sd.heatmap_tris = snap.heatmap_tris;
-            sd.contours     = snap.contours;
-            sd.stacks       = snap.stacks;
-            sd.bar_stacks   = snap.bar_stacks;
+        const auto fill2d = [](SvgAxesData& dst, const RenderSnapshot& snap) {
+            dst.lines     = snap.lines;
+            dst.scatters  = snap.scatters;
+            dst.bars      = snap.bars;
+            dst.scatter_z = snap.scatter_z;
+            dst.heatmaps  = snap.heatmaps;
+            dst.axlines   = snap.axlines;
+            dst.axspans   = snap.axspans;
+            dst.fills     = snap.fills;
+            dst.quivers   = snap.quivers;
+            dst.polys     = snap.polys;
+            dst.circles   = snap.circles;
+            dst.wedges    = snap.wedges;
+            dst.pies      = snap.pies;
+            dst.heatmap_tris = snap.heatmap_tris;
+            dst.contours     = snap.contours;
+            dst.stacks       = snap.stacks;
+            dst.bar_stacks   = snap.bar_stacks;
 
-            sd.title           = snap.title;
+            dst.title           = snap.title;
             // Axes::set_axis_visible(false) drops the x/y titles with the axis.
-            sd.xtitle          = snap.axis_on ? snap.xtitle : std::string{};
-            sd.ytitle          = snap.axis_on ? snap.ytitle : std::string{};
-            sd.grid_enabled    = snap.grid_enabled;
-            sd.axis_on         = snap.axis_on;
-            sd.grid_opts       = snap.grid_opts;
-            sd.axes_style      = snap.axes_style;
-            sd.legend_opts     = snap.legend_opts;
-            sd.colorbar_opts   = snap.colorbar_opts;
-            sd.texts           = plan_texts(snap.texts, sd.layout.tr, sd.layout.frame);
+            dst.xtitle          = snap.axis_on ? snap.xtitle : std::string{};
+            dst.ytitle          = snap.axis_on ? snap.ytitle : std::string{};
+            dst.grid_enabled    = snap.grid_enabled;
+            dst.axis_on         = snap.axis_on;
+            dst.grid_opts       = snap.grid_opts;
+            dst.axes_style      = snap.axes_style;
+            dst.legend_opts     = snap.legend_opts;
+            dst.colorbar_opts   = snap.colorbar_opts;
+            dst.texts           = plan_texts(snap.texts, dst.layout.tr, dst.layout.frame);
             // Pies' labels and percents under the axes' own texts, as on screen.
             if (!snap.pies.empty()) {
                 std::vector<TextDraw> pt = plan_texts(pie_texts(snap.pies, snap.axes_style.label_fontsize),
-                                                      sd.layout.tr, sd.layout.frame);
-                sd.texts.insert(sd.texts.begin(), std::make_move_iterator(pt.begin()),
+                                                      dst.layout.tr, dst.layout.frame);
+                dst.texts.insert(dst.texts.begin(), std::make_move_iterator(pt.begin()),
                                 std::make_move_iterator(pt.end()));
             }
         };

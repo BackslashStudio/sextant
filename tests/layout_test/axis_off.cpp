@@ -52,7 +52,7 @@ namespace lt {
             check(off.find("fill=\"white\"/>") == std::string::npos || count(off, "fill=\"white\"/>") < count(on, "fill=\"white\"/>"),
                   "axis off: no axes background rect");
             check(off.find("stroke-width") != std::string::npos, "axis off: the data line stays");
-            PlotRect fon, foff;
+            PlotRect fon{}, foff{};
             check(frame_of(on, fon) && frame_of(off, foff), "both SVGs carry the frame's clip rect");
             check(foff.w > fon.w && foff.h > fon.h, "axis off: the frame grows into the freed room");
 

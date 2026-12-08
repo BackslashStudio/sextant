@@ -269,8 +269,11 @@ Scan scan_all() {
     const auto by_path = [](const RawFontInfo* a, const RawFontInfo* b) {
         return a->path != b->path ? a->path < b->path : a->index < b->index;
     };
+    // by_path orders by the pointees, not the pointer values; the check fires on any pointer sort (libc++).
+    // NOLINTBEGIN(bugprone-nondeterministic-pointer-iteration-order)
     std::sort(italics.begin(), italics.end(), by_path);
     std::sort(bolds.begin(), bolds.end(), by_path);
+    // NOLINTEND(bugprone-nondeterministic-pointer-iteration-order)
     for (FontEntry& e : found) {
         for (const RawFontInfo* r : italics)
             if (r->family == e.name) {

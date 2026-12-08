@@ -296,13 +296,6 @@ namespace sextant {
             return x ? s->xshare : s->yshare;
         }
 
-        // Whether any layer of the cell shares that axis.
-        bool cell_shares(const FigureAxesSnapshot& fa, bool x) {
-            for (std::size_t k = 0; k <= fa.twins.size(); ++k)
-                if (layer_share(fa, k, x)) return true;
-            return false;
-        }
-
         bool holds_share(const FigureAxesSnapshot& fa, unsigned long long id, bool x) {
             if (!id) return false;
             for (std::size_t k = 0; k <= fa.twins.size(); ++k)
@@ -571,12 +564,6 @@ namespace sextant {
                 len[k] = w[k] * unit;
                 before += w[k];
             }
-        }
-
-        float weight_sum(const std::vector<float>& w, int first, int last) {
-            float s = 0.0f;
-            for (int k = first; k <= last; ++k) s += w[k];
-            return s;
         }
 
         LegendRows legend_rows_for(const CellMeasure& m, float extended_w) {

@@ -9,6 +9,15 @@
 // -------------------------------------------------------------------------
 #include <png.h>
 
+// libpng reports errors by longjmp back into write_png_to_memory. Every object
+// with a destructor there is constructed before the setjmp and none is created
+// between the failing libpng call and the jump, so MSVC's C4611 (setjmp and C++
+// destruction) does not apply. It is reported per function, hence the push.
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable: 4611)
+#endif
+
 namespace sextant {
     std::vector<uint8_t> write_png_to_memory(int width, int height,
                                              std::span<const uint8_t> rgba_pixels) {
@@ -56,6 +65,9 @@ namespace sextant {
         return out;
     }
 } // namespace sextant
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 #else
 // -------------------------------------------------------------------------

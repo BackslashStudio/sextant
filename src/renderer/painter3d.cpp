@@ -436,8 +436,8 @@ std::vector<PaintPoly> paint_order(std::vector<PaintPoly> polys,
     std::vector<std::uint32_t> seen(next_id, 0);
     std::uint32_t gen = 0;
     std::vector<std::size_t> cand;
-    auto gather = [&](std::vector<std::size_t>& out) {
-        out.clear();
+    auto gather = [&](std::vector<std::size_t>& found) {
+        found.clear();
         ++gen;
         if (seen.size() < next_id) seen.resize(next_id, 0);
         auto take = [&](std::vector<std::uint32_t>& bucket) {
@@ -451,13 +451,13 @@ std::vector<PaintPoly> paint_order(std::vector<PaintPoly> polys,
                     bucket.pop_back();
                     continue;
                 }
-                if (pos > head && seen[id] != gen) { seen[id] = gen; out.push_back(pos); }
+                if (pos > head && seen[id] != gen) { seen[id] = gen; found.push_back(pos); }
                 ++k;
             }
         };
         int i0, j0, i1, j1;
         if (cell_span(list[head], i0, j0, i1, j1) > kMaxCells) {
-            for (std::size_t q = head + 1; q < list.size(); ++q) out.push_back(q);
+            for (std::size_t q = head + 1; q < list.size(); ++q) found.push_back(q);
             return;
         }
         for (int j = j0; j <= j1; ++j)
@@ -465,7 +465,7 @@ std::vector<PaintPoly> paint_order(std::vector<PaintPoly> polys,
                 take(cells[static_cast<std::size_t>(j) * grid + i]);
         take(broad);
         // Position order: deterministic, and lets the depth bound stop the scan.
-        std::sort(out.begin(), out.end());
+        std::sort(found.begin(), found.end());
     };
 
     while (head < list.size()) {
@@ -514,7 +514,7 @@ std::vector<PaintPoly> paint_order(std::vector<PaintPoly> polys,
                         if (side == 2 || side < 0) continue;
                     } else if (q_pt && p_poly) {
                         const int side = point_vs_polygon(Q, P, proj);
-                        if (side == 2 || side > 0) continue;
+                        if (side > 0) continue;  // in front, or 2: no overlap
                     } else {
                         continue;
                     }

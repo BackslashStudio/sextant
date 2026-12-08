@@ -6,7 +6,7 @@
 // stays self-contained post-install (no font file to locate on disk) --
 // same convention as the viridis LUT in colormaps.cpp and the GLSL shader
 // source in renderer/data_renderer.cpp. Regenerate only if the font changes:
-//   scripts/generate_font_header.sh third_party/imgui/misc/fonts/Roboto-Medium.ttf \
+//   scripts/generate_font_header.sh third_party/imgui/misc/fonts/Roboto-Medium.ttf
 //       roboto_medium src/widgets/panel_font.h sextant::panel_font
 
 namespace sextant::panel_font {

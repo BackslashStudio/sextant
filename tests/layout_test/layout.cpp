@@ -633,9 +633,11 @@ namespace lt {
         render("margins_setter.svg", false, true);
 
         sextant::PlotRect a{}, b{}, c{};
-        const bool read_ok = read_first_svg_frame("margins_default.svg", a)
-                             & read_first_svg_frame("margins_options.svg", b)
-                             & read_first_svg_frame("margins_setter.svg", c);
+        // All three are read even when one fails, so each failure is reported.
+        const bool read_a = read_first_svg_frame("margins_default.svg", a);
+        const bool read_b = read_first_svg_frame("margins_options.svg", b);
+        const bool read_c = read_first_svg_frame("margins_setter.svg", c);
+        const bool read_ok = read_a && read_b && read_c;
         check(read_ok, "all three SVGs parsed");
         if (!read_ok) return;
 

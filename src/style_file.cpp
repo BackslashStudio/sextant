@@ -538,7 +538,7 @@ void polar_read(Obj& o, const P& cur, AxesEdit& e) {
         if (auto t = ticks_read(*n, o.is, o.sub("thetagrids")))
             s().thetagrids_override = t->empty() ? std::nullopt : std::optional(std::move(*t));
     e.polar_view = view;
-    e.polar_style = style;
+    e.polar_style = std::move(style);
 }
 
 template <class A3>
@@ -634,7 +634,7 @@ void axes3d_read(Obj& o, const A3& cur, AxesEdit3D& e) {
                 po.section("options", pl.opts, pe.opts);
                 if (const Node* p = po.at("plots")) plots_read(*p, pl.sheet, static_cast<int>(i), e.plot_styles, o.is, po.sub("plots"));
                 po.finish();
-                e.planes.push_back(std::move(pe));
+                e.planes.push_back(pe);
             }
         }
     }

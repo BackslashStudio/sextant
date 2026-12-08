@@ -245,13 +245,13 @@ namespace lt {
         // The cache's worth on a larger grid (the trace would otherwise run per
         // level per frame during a drag).
         {
-            const int n = 512;
-            sextant::HeatmapOptions o;
-            o.contours = {0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6};
-            auto big = make_heatmap(n, n, [n](int r, int c) {
+            constexpr int n = 512;
+            sextant::HeatmapOptions big_opts;
+            big_opts.contours = {0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6};
+            auto big = make_heatmap(n, n, [](int r, int c) {
                 const float dx = (c - n / 2) / (n / 4.0f), dy = (r - n / 2) / (n / 4.0f);
                 return std::sqrt(dx * dx + dy * dy);
-            }, o);
+            }, big_opts);
 
             sextant::ContourCache cc;
             const auto t0 = std::chrono::steady_clock::now();

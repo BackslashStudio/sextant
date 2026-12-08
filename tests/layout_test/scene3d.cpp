@@ -486,11 +486,11 @@ namespace lt {
             auto same = [&](const std::string& x, const std::string& y,
                             const char* xs, const char* ys) {
                 if (x == y) return true;
-                const PixelDiff d = png_pixel_diff(std::string(xs) + ".png",
+                const PixelDiff pd = png_pixel_diff(std::string(xs) + ".png",
                                                    std::string(ys) + ".png");
-                std::printf("  %s vs %s: %d px differ, worst %d (%s)\n", xs, ys, d.px,
-                            d.worst, gl_renderer().c_str());
-                return d.px >= 0 && d.worst <= 1;
+                std::printf("  %s vs %s: %d px differ, worst %d (%s)\n", xs, ys, pd.px,
+                            pd.worst, gl_renderer().c_str());
+                return pd.px >= 0 && pd.worst <= 1;
             };
             check(b2 == b, "peel option: the same export twice is byte-identical");
             check(!same(a, b, "peel_opt_deep_4", "peel_opt_deep_32"),

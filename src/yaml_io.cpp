@@ -5,6 +5,14 @@
 
 namespace sextant::yaml {
 
+    // Out of the header on purpose (see Node in yaml_io.h).
+    Node::Node() = default;
+    Node::Node(const Node&) = default;
+    Node::Node(Node&&) noexcept = default;
+    Node& Node::operator=(const Node&) = default;
+    Node& Node::operator=(Node&&) noexcept = default;
+    Node::~Node() = default;
+
     namespace {
         // Thrown out of ryml's parser, which is built for it (the callbacks must not return).
         [[noreturn]] void fail_basic(ryml::csubstr msg, const ryml::ErrorDataBasic&, void*) {

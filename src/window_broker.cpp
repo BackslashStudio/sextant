@@ -280,31 +280,32 @@ namespace sextant {
     void pump_windows(double timeout_s) {
         if constexpr (!platform::windows_on_main_thread) {
             (void) timeout_s; // every window is pumped by its own thread, in GLContext
-            return;
+        } else {
+            // In the else branch, so the other platforms do not compile it as
+            // unreachable code (MSVC C4702).
+            if (!platform::this_thread_owns_windows())
+                throw std::logic_error(
+                    "sextant: window events are pumped on the main thread on this platform "
+                    "(Figure::poll_events(), run() and wait_closed() have to be called there)");
+
+            ensure_glfw_init();
+            serve_queue(); // a window that was asked for is a window to pump
+
+            if (timeout_s > 0.0) glfwWaitEventsTimeout(timeout_s);
+            else glfwPollEvents();
+
+            std::vector<Live> live;
+            {
+                std::lock_guard<std::mutex> lock(brk().m);
+                live = brk().live;
+            }
+            for (const Live& l: live) {
+                l.link->sync_state();
+                l.link->service_requests();
+            }
+
+            serve_queue(); // including the destroy those requests were the last of
         }
-
-        if (!platform::this_thread_owns_windows())
-            throw std::logic_error(
-                "sextant: window events are pumped on the main thread on this platform "
-                "(Figure::poll_events(), run() and wait_closed() have to be called there)");
-
-        ensure_glfw_init();
-        serve_queue(); // a window that was asked for is a window to pump
-
-        if (timeout_s > 0.0) glfwWaitEventsTimeout(timeout_s);
-        else glfwPollEvents();
-
-        std::vector<Live> live;
-        {
-            std::lock_guard<std::mutex> lock(brk().m);
-            live = brk().live;
-        }
-        for (const Live& l: live) {
-            l.link->sync_state();
-            l.link->service_requests();
-        }
-
-        serve_queue(); // including the destroy those requests were the last of
     }
 
     bool pump_runs_here() {

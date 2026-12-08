@@ -14,6 +14,7 @@
 #include "font_discovery.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <mutex>
@@ -77,9 +78,9 @@ std::string font_key(const std::string& file, int index) {
 }
 
 // "" = the default font, resolved once via pick_default_font() as the
-// renderers do.
+// renderers do. Every caller passes its own named parameter, never a temporary.
 const std::string& resolve_path(const std::string& font_path) {
-    if (!font_path.empty()) return font_path;
+    if (!font_path.empty()) return font_path;  // NOLINT(bugprone-return-const-ref-from-parameter)
     static const std::string fallback = [] {
         const FontEntry* def = pick_default_font();
         return def ? def->path : std::string{};
@@ -236,7 +237,7 @@ float measure(const LoadedFont& f, const std::vector<const LoadedFont*>& fallbac
         stbtt_GetGlyphHMetrics(&from->info, g, &advance, &lsb);
         const float gscale = from == &f ? scale : stbtt_ScaleForMappingEmToPixels(&from->info, size);
         const short xadv = static_cast<short>(gscale * static_cast<float>(advance) * 10.0f);
-        x += static_cast<float>(static_cast<int>(xadv / 10.0f + 0.5f));
+        x += static_cast<float>(std::lround(xadv / 10.0f));
 
         prev = g;
     });
@@ -349,7 +350,7 @@ InkBox measure_ink(const LoadedFont& f, const std::vector<const LoadedFont*>& fa
         int advance = 0, lsb = 0;
         stbtt_GetGlyphHMetrics(&from->info, g, &advance, &lsb);
         const short xadv = static_cast<short>(gscale * static_cast<float>(advance) * 10.0f);
-        x += static_cast<float>(static_cast<int>(xadv / 10.0f + 0.5f));
+        x += static_cast<float>(std::lround(xadv / 10.0f));
         prev = g;
     });
     return box;

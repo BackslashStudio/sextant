@@ -139,7 +139,7 @@ namespace sextant {
     Axes3D& Axes3D::bar3d(PlaneOrientation orient,
                           std::span<const double> u, std::span<const double> v,
                           std::span<const double> heights, Bar3DOptions opts) {
-        return bar3d(orient, u, v, heights, {}, opts);
+        return bar3d(orient, u, v, heights, {}, std::move(opts));
     }
 
     Axes3D& Axes3D::bar3d(PlaneOrientation orient,
@@ -493,7 +493,7 @@ namespace sextant {
         c.arrow = true;
         c.dx = dx;
         c.dy = dy;
-        d->ingest_text(std::move(c), {std::move(opts), std::move(arrow)}, "Axes3D::annotate");
+        d->ingest_text(std::move(c), {std::move(opts), arrow}, "Axes3D::annotate");
         return *this;
     }
 
@@ -582,7 +582,7 @@ namespace sextant {
     Axes3D& Axes3D::set_xticks(std::span<const double> pos, std::vector<std::string> labels) {
         for (const auto& l : labels) warn_math(d->mathtext, "Axes3D::set_xticks", l);
         if (pos.empty()) d->xticks_override.reset();
-        else d->xticks_override = make_tick_override(pos, labels);
+        else d->xticks_override = make_tick_override(pos, std::move(labels));
         d->style_stamps.xticks = next_snapshot_generation();
         return *this;
     }
@@ -590,7 +590,7 @@ namespace sextant {
     Axes3D& Axes3D::set_yticks(std::span<const double> pos, std::vector<std::string> labels) {
         for (const auto& l : labels) warn_math(d->mathtext, "Axes3D::set_yticks", l);
         if (pos.empty()) d->yticks_override.reset();
-        else d->yticks_override = make_tick_override(pos, labels);
+        else d->yticks_override = make_tick_override(pos, std::move(labels));
         d->style_stamps.yticks = next_snapshot_generation();
         return *this;
     }
@@ -598,7 +598,7 @@ namespace sextant {
     Axes3D& Axes3D::set_zticks(std::span<const double> pos, std::vector<std::string> labels) {
         for (const auto& l : labels) warn_math(d->mathtext, "Axes3D::set_zticks", l);
         if (pos.empty()) d->zticks_override.reset();
-        else d->zticks_override = make_tick_override(pos, labels);
+        else d->zticks_override = make_tick_override(pos, std::move(labels));
         d->style_stamps.zticks = next_snapshot_generation();
         return *this;
     }
@@ -611,7 +611,7 @@ namespace sextant {
     }
 
     Axes3D& Axes3D::set_axes_style(AxesStyle opts) {
-        d->axes_style = opts;
+        d->axes_style = std::move(opts);
         d->style_stamps.style = next_snapshot_generation();
         return *this;
     }
@@ -624,13 +624,13 @@ namespace sextant {
 
     Axes3D& Axes3D::legend(LegendOptions opts) {
         d->legend_enabled = true;
-        d->legend_opts = opts;
+        d->legend_opts = std::move(opts);
         d->style_stamps.legend = next_snapshot_generation();
         return *this;
     }
 
     Axes3D& Axes3D::set_colorbar_style(ColorbarOptions opts) {
-        d->colorbar_opts = opts;
+        d->colorbar_opts = std::move(opts);
         d->style_stamps.colorbar = next_snapshot_generation();
         return *this;
     }

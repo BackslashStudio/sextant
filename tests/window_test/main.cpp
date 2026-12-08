@@ -1,4 +1,4 @@
-#define _USE_MATH_DEFINES
+#define _USE_MATH_DEFINES  // NOLINT(bugprone-reserved-identifier): MSVC's switch for M_PI
 #include <sextant/figure.h>
 #include <sextant/derived.h>
 #include <vector>
@@ -88,7 +88,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
             "\\sin(\\omega t) \\rightarrow \\infty,\\ \\log_2 n,\\ \\pm\\times\\cdot",
             "\\mathrm{d}x\\,\\mathit{AB2}\\,\\text{rate}_{\\text{in}},\\ f'(x),\\ \\nabla\\cdot F",
             "\\mathbf{F} = m\\mathbf{a},\\ \\mathbf{x}_{\\mathbf{1}}^2,\\ \\mathsf{sans1}\\,\\mathtt{mono1}",
-            "\\mathcal{L}\\,\\mathcal{H}\\,\\mathscr{E}\\quad\\mathbb{R}^n\\,\\mathbb{Z}\\,\\mathbb{1}\\quad"
+            "\\mathcal{L}\\,\\mathcal{H}\\,\\mathscr{E}\\quad\\mathbb{R}^n\\,\\mathbb{Z}\\,\\mathbb{1}\\quad"  // NOLINT(bugprone-suspicious-missing-comma): one line, split
             "\\mathfrak{g}\\,\\mathfrak{R}",
         }},
         {"Fractions, roots, rules", {
@@ -106,7 +106,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
             "\\overrightarrow{AB}\\quad\\overleftarrow{PQ}",
         }},
         {"Delimiters", {
-            "\\left(\\frac{a}{b}\\right)\\left[\\frac{1}{x}\\right]\\left\\{\\frac{\\frac{a}{b}}{c}\\right\\}"
+            "\\left(\\frac{a}{b}\\right)\\left[\\frac{1}{x}\\right]\\left\\{\\frac{\\frac{a}{b}}{c}\\right\\}"  // NOLINT(bugprone-suspicious-missing-comma): one line, split
             "\\left(x\\right)",
             "\\left|\\frac{a}{b}\\right|\\left\\|\\frac{a}{b}\\right\\|\\left\\langle\\frac{a}{b}\\right\\rangle",
             "\\left\\lfloor\\frac{a}{b}\\right\\rfloor\\left\\lceil\\frac{a}{b}\\right\\rceil",
@@ -179,7 +179,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     fig->show(true);
 }
 
-static void test_mathtext_gallery() {
+[[maybe_unused]] static void test_mathtext_gallery() {
     mathtext_gallery_page(sextant::MathFontset::Text, "", "the text font", "test_mathtext_gallery");
 
     // The math font: the first choice this machine has, found by creating a
@@ -215,7 +215,7 @@ static void test_mathtext_gallery() {
 }
 
 // 1. Plot gallery — every basic plot type in one subplot grid.
-static void test_axes_gallery() {
+[[maybe_unused]] static void test_axes_gallery() {
     constexpr int N = 200;
     std::vector<double> x(N), y_sin(N), y_cos(N);
     for (int i = 0; i < N; ++i) {
@@ -457,7 +457,7 @@ static void test_axes_gallery() {
 
 // 3D gallery — one subplot per 3D kind, as an overview (test_translucent3d is
 // the ordering harness).
-static void test_axes3d_gallery() {
+[[maybe_unused]] static void test_axes3d_gallery() {
     // Two grids, small enough that the SVG painter finishes quickly.
     constexpr int NU = 9, NV = 7;
     std::vector<double> gu(NU), gv(NV), gauss(NU * NV);
@@ -684,7 +684,7 @@ static void test_axes3d_gallery() {
 }
 
 // line3d gallery: four cells, each judged by eye.
-static void test_line3d() {
+[[maybe_unused]] static void test_line3d() {
     auto fig = sextant::Figure::create({
         .width = 1500, .height = 820,
         .title = "sextant — line3d"
@@ -815,7 +815,7 @@ static void test_line3d() {
 //   3. A path with caps and blocks under perspective: near bars are larger as
 //      a whole.
 //   4. A colormapped cloud: error bars default to black and darken with depth.
-static void part_errorbar3d() {
+[[maybe_unused]] static void part_errorbar3d() {
     auto fig = sextant::Figure::create({
         .width = 1500, .height = 860,
         .title = "sextant — 3D error bars"
@@ -923,7 +923,7 @@ static void part_errorbar3d() {
 //      ribbon because shading is two-sided. Wireframe on.
 //   4. Translucency and self-occlusion: compare the PNG with the SVG, and with
 //      SEXTANT_PEEL_LAYERS=1.
-static void test_surface_tri() {
+[[maybe_unused]] static void test_surface_tri() {
     auto fig = sextant::Figure::create({
         .width = 1500, .height = 820,
         .title = "sextant — surface_tri"
@@ -1087,7 +1087,7 @@ static void test_surface_tri() {
 }
 
 // 3. Non-blocking show — window runs in background while main thread continues
-static void part_nonblocking() {
+[[maybe_unused]] static void part_nonblocking() {
     constexpr int N = 100;
     std::vector<double> x(N), y(N);
     for (int i = 0; i < N; ++i) {
@@ -1118,7 +1118,7 @@ static void part_nonblocking() {
 
 // 3b. wait_closed() and run() — waiting on the windows themselves, with no
 // console in it. Close the windows with their own buttons.
-static void part_wait_and_run() {
+[[maybe_unused]] static void part_wait_and_run() {
     auto make = [](const char* title, double phase) {
         constexpr int N = 100;
         std::vector<double> x(N), y(N);
@@ -1148,7 +1148,7 @@ static void part_wait_and_run() {
 }
 
 // 4. refresh() before show() — must throw std::logic_error
-static void part_refresh_before_show() {
+[[maybe_unused]] static void part_refresh_before_show() {
     auto fig = sextant::Figure::create();
     bool threw = false;
     try {
@@ -1180,7 +1180,7 @@ static void part_refresh_before_show() {
 //   * hover hints everywhere, and the heatmap's colorbar beside {5,6};
 //   * File > Resize to plot frame sizes the selected span's frame;
 //   * the saved PNG/SVG match the window.
-static void part_spans() {
+[[maybe_unused]] static void part_spans() {
     constexpr int N = 240;
     std::vector<double> t(N), s1(N), s2(N), drift(N);
     for (int i = 0; i < N; ++i) {
@@ -1273,7 +1273,7 @@ static void part_spans() {
 // the point under the cursor; the hover readout shows data values; the
 // Cosmetic panel's Ticks section switches each axis' scale (disabled on the
 // heatmap cell), its minor marks and its format (red while not a %f/%e/%g).
-static void part_scales() {
+[[maybe_unused]] static void part_scales() {
     constexpr int N = 200;
     std::vector<double> t(N), growth(N), decay(N);
     for (int i = 0; i < N; ++i) {
@@ -1361,7 +1361,7 @@ static void part_scales() {
 // panel says "X shared with ..." under Limits, its Labels X/Y combos override
 // the hiding, and a scale set on one member is the group's (disabled on the
 // heatmap's group).
-static void part_shared() {
+[[maybe_unused]] static void part_shared() {
     constexpr int N = 300;
     std::vector<double> t(N), a(N), b(N), c(N), d(N);
     for (int i = 0; i < N; ++i) {
@@ -1411,7 +1411,7 @@ static void part_shared() {
 // legend lists both layers in call order; drag, wheel and double-click move
 // every layer; the menu bar's Host / Twin selector beside the subplot one; cell 3's
 // twin labels hide toward cell 4's twin, which shares its (log) y.
-static void part_twins() {
+[[maybe_unused]] static void part_twins() {
     constexpr int N = 12, M = 200;
     std::vector<double> month(N), rain(N), temp(N);
     for (int i = 0; i < N; ++i) {
@@ -1481,7 +1481,7 @@ static void part_twins() {
 // Datalim axes sharing x with cell 1, so its y adjusts and its x pans with
 // cell 1's. The Ticks section's Aspect / Ratio / Adjust rows (Datalim greyed
 // when both axes are shared).
-static void part_aspect() {
+[[maybe_unused]] static void part_aspect() {
     constexpr int N = 181;
     std::vector<double> cx(N), cy(N), lx(N), ly(N);
     for (int i = 0; i < N; ++i) {
@@ -1524,7 +1524,7 @@ static void part_aspect() {
 
 // Step 36c-1: every marker shape, filled / outlined / hollow; the line markers
 // at their default and wider strokes; legend keys; scatter_z, 3D and a plane.
-static void part_marker_shapes() {
+[[maybe_unused]] static void part_marker_shapes() {
     using sextant::MarkerStyle;
     const MarkerStyle all[] = {
         MarkerStyle::Circle, MarkerStyle::Square, MarkerStyle::Triangle, MarkerStyle::TriangleDown,
@@ -1612,7 +1612,7 @@ static void part_marker_shapes() {
 
 // Step 36c-2: per-point marker sizes -- a bubble chart, hidden points, a
 // plane and a 3D cloud; the Data panel's size column.
-static void part_marker_sizes() {
+[[maybe_unused]] static void part_marker_sizes() {
     auto fig = sextant::Figure::create({.width = 1300, .height = 900, .title = "Marker sizes"});
     fig->suptitle("Per-point marker sizes (ScatterOptions::sizes)");
 
@@ -1700,7 +1700,7 @@ static void part_marker_sizes() {
 
 // Step drawstyles (LineOptions::drawstyle): the four modes over the same points,
 // a log axis with NaN gaps and error bars, a looped staircase, and a plane.
-static void part_line_steps() {
+[[maybe_unused]] static void part_line_steps() {
     using sextant::DrawStyle;
     auto fig = sextant::Figure::create({.width = 1300, .height = 900, .title = "Line steps"});
     fig->suptitle("Step drawstyle (LineOptions::drawstyle)");
@@ -1777,7 +1777,7 @@ static void part_line_steps() {
 // Horizontal bars and bar bases (BarOptions::orientation, BarOptions::bottom):
 // stacked, a waterfall, lying bars with error bars, a horizontal hist, log x,
 // and a plane. The Data panel's Orientation combo flips any of them.
-static void part_bar_orientation() {
+[[maybe_unused]] static void part_bar_orientation() {
     using sextant::Orientation;
     auto fig = sextant::Figure::create({.width = 1500, .height = 900, .title = "Bar orientation"});
     fig->suptitle("Horizontal bars and bottom (BarOptions::orientation, BarOptions::bottom)");
@@ -1864,7 +1864,7 @@ static void part_bar_orientation() {
 
 // Step 36c-5: Axes::axline()/axspan(), both orientations, frame fractions,
 // dashes, outlines, legend keys, call order, twins, log and live movement.
-static void part_reference_lines() {
+[[maybe_unused]] static void part_reference_lines() {
     using sextant::Orientation;
     auto fig = sextant::Figure::create({.width = 1500, .height = 900, .title = "Reference lines and spans"});
     fig->suptitle("Reference lines and spans (Axes::axline, Axes::axspan)");
@@ -1963,7 +1963,7 @@ static void part_reference_lines() {
 // shapes (data position and name), edit them in the Data panel (a polygon's
 // vertices, a circle's and wedge's numbers with their spaces, a sloped line's
 // mode, points and slope), pan and zoom (data shapes follow, frame ones stay).
-static void part_shapes() {
+[[maybe_unused]] static void part_shapes() {
     using sextant::Coords;
     using sextant::Pos;
     using sextant::Orientation;
@@ -2079,7 +2079,7 @@ static void part_shapes() {
 // value, percent), edit the slices in the Data panel's pie tab (value, label,
 // explode; add and remove rows) and its appearance, toggle "Axis" in the axes'
 // style block; a pie turns the axis off and the aspect to 1.
-static void part_pie() {
+[[maybe_unused]] static void part_pie() {
     auto fig = sextant::Figure::create({.width = 1400, .height = 900, .title = "Pie"});
     fig->suptitle("pie() and set_axis_visible()");
     const std::vector<double> shares{35, 25, 20, 15, 5};
@@ -2114,7 +2114,7 @@ static void part_pie() {
 // sector from north, and dashed steps with set r limits and labelled rings.
 // Drag turns a frame, Shift-drag moves r, the wheel zooms r; the panel's Axis
 // group holds the polar fields, the Data panel the θ/r table.
-static void part_polar() {
+[[maybe_unused]] static void part_polar() {
     auto fig = sextant::Figure::create({.width = 1400, .height = 900, .title = "Polar"});
     fig->suptitle("add_subplot_polar() and plot()");
     const double pi = 3.14159265358979323846;
@@ -2175,7 +2175,7 @@ static void part_polar() {
 // markers on a half sector (the rim clips them), and bars on a ring with
 // a marker over them. Hover a bar or a marker for θ and r; the Data panel
 // holds each as a θ/r table.
-static void part_polar_kinds() {
+[[maybe_unused]] static void part_polar_kinds() {
     auto fig = sextant::Figure::create({.width = 1400, .height = 900, .title = "Polar kinds"});
     fig->suptitle("PolarAxes: scatter(), scatter_z() and bar()");
     const double pi = 3.14159265358979323846;
@@ -2252,7 +2252,7 @@ static void part_polar_kinds() {
 // curve, and a boxed text with an annotation from a frame-fraction text to a
 // point on a spiral. Hover an area for θ and r; the Data panel holds the
 // areas as θ/r tables and the text form reads Theta/R.
-static void part_polar_areas() {
+[[maybe_unused]] static void part_polar_areas() {
     auto fig = sextant::Figure::create({.width = 1400, .height = 900, .title = "Polar areas"});
     fig->suptitle("PolarAxes: fill(), shape_poly(), text() and annotate()");
     const double pi = 3.14159265358979323846;
@@ -2326,7 +2326,7 @@ static void part_polar_areas() {
 // Step 36d-1: Axes::fill_between() and Plane2D::fill_between(): areas under a
 // curve and bands, exclude and interpolate, steps, the Vertical orientation
 // with an outline, log axes and NaN gaps, planes; the Data panel edits them.
-static void part_fill_between() {
+[[maybe_unused]] static void part_fill_between() {
     using sextant::Orientation;
     using V = std::vector<double>;
     auto fig = sextant::Figure::create({.width = 1500, .height = 900, .title = "Filled areas"});
@@ -2459,7 +2459,7 @@ static void part_fill_between() {
 // Step 36d-2: Axes::stack() and Plane2D::stack(): the four baselines, colors and
 // names, a Vertical stepped stack with outlines, NaN carried up, a plane; each
 // layer is an ordinary fill afterwards, edited alone in the Data panel.
-static void part_stack() {
+[[maybe_unused]] static void part_stack() {
     using sextant::StackBaseline;
     using V = std::vector<double>;
     auto fig = sextant::Figure::create({.width = 1500, .height = 900, .title = "Stacked areas"});
@@ -2527,7 +2527,7 @@ static void part_stack() {
 // heights stacked apart, names and hint labels (hover names the layer), a
 // lying stack on a bottom, a NaN gap, a plane. The Data panel edits the layers,
 // the bottom and the style (per-layer colors, the width fraction).
-static void part_bar_stack() {
+[[maybe_unused]] static void part_bar_stack() {
     using V = std::vector<double>;
     auto fig = sextant::Figure::create({.width = 1400, .height = 900, .title = "Stacked bars"});
     fig->suptitle("Stacked bars (Axes::bar_stack, Plane2D::bar_stack)");
@@ -2574,7 +2574,7 @@ static void part_bar_stack() {
 // three pivots, explicit amp and shape over a heatmap, a log axis, a plane
 // colored by speed. Hover shows x, y, u, v (and c); the Data panel edits the
 // arrows, their c and their appearance.
-static void part_quiver2d() {
+[[maybe_unused]] static void part_quiver2d() {
     using V = std::vector<double>;
     auto fig = sextant::Figure::create({.width = 1500, .height = 900, .title = "Arrow fields"});
     fig->suptitle("Arrow fields (Axes::quiver, Plane2D::quiver)");
@@ -2679,7 +2679,7 @@ static void part_quiver2d() {
 // sized in pixels at the box centre (a far arrow is thinner under
 // perspective). Hover shows x, y, z, u, v, w (and c); the Data panel edits the
 // arrows and their appearance (amp, pivot, shape, depth shade, norm).
-static void part_quiver_grid3d() {
+[[maybe_unused]] static void part_quiver_grid3d() {
     using V = std::vector<double>;
     using sextant::Color;
     auto fig = sextant::Figure::create({.width = 1500, .height = 900, .title = "Arrow fields: grid form and 3D"});
@@ -2810,7 +2810,7 @@ static void part_quiver_grid3d() {
     fig->show(true);
 }
 
-static void test_quiver() {
+[[maybe_unused]] static void test_quiver() {
     part_quiver2d();
     part_quiver_grid3d();
 }
@@ -2824,7 +2824,7 @@ static void test_quiver() {
 // stay quiet. Click an object on the first two plots and press x to remove it by its
 // ObjectId; a second x says it was not found. Close the
 // window to finish.
-static void test_events() {
+[[maybe_unused]] static void test_events() {
     const char* consumed_names[] = {"none", "select", "navigate", "grid-drag"};
     const char* kinds[] = {"close", "down", "up", "move", "scroll", "key-down", "key-up", "resize", "pick"};
     const char* pick_names[] = {"none", "line", "scatter", "scatter_z", "bar", "heatmap",
@@ -2912,7 +2912,7 @@ static void test_events() {
 
 // Line styles, widths, transparency, markers drawn over a line, error bars and
 // a plane. (The step drawstyles are `part_line_steps`.)
-static void part_line_styles() {
+[[maybe_unused]] static void part_line_styles() {
     using sextant::LineStyle;
     auto fig = sextant::Figure::create({.width = 1300, .height = 900, .title = "Line styles"});
     fig->suptitle("LineOptions: linestyle, linewidth, alpha, loop, error bars");
@@ -2988,7 +2988,7 @@ static void part_line_styles() {
 
 // Heatmaps: colormaps (sequential, diverging, cyclic), origin and extents,
 // contours, a NaN hole, and translucent planes crossing in 3D.
-static void part_heatmaps() {
+[[maybe_unused]] static void part_heatmaps() {
     constexpr int R = 40, C = 60;
     std::vector<double> field(R * C), saddle(R * C), phase(R * C), holed;
     for (int r = 0; r < R; ++r)
@@ -3052,7 +3052,7 @@ static void part_heatmaps() {
 
 // imshow_rgb: RGB/RGBA images (doubles and bytes), extent, alpha over other
 // objects, hover; NaN heatmap cells drawn transparent, contours around them.
-static void part_images() {
+[[maybe_unused]] static void part_images() {
     constexpr int R = 48, C = 72;
     std::vector<double> rgb(R * C * 3), rgba(R * C * 4), field(R * C);
     for (int r = 0; r < R; ++r)
@@ -3139,7 +3139,7 @@ static void part_images() {
 
 // Heatmaps on log and symlog axes, and heatmap_rec (pcolormesh): cells of any
 // size, log-spaced edges even on a log axis.
-static void part_heatmap_scales() {
+[[maybe_unused]] static void part_heatmap_scales() {
     constexpr int R = 24, C = 36;
     std::vector<double> field(R * C);
     for (int r = 0; r < R; ++r)
@@ -3203,7 +3203,7 @@ static void part_heatmap_scales() {
 
 // heatmap_tri: values per vertex over triangles (matplotlib's tripcolor with
 // shading="gouraud"), Delaunay or explicit, on linear and log axes and a plane.
-static void part_heatmap_tri() {
+[[maybe_unused]] static void part_heatmap_tri() {
     // Scattered points over [-3, 3] x [-2, 2], a bump-and-dip field.
     std::vector<double> sx, sy, sv;
     unsigned s = 12345;
@@ -3279,7 +3279,7 @@ static void part_heatmap_tri() {
 }
 
 // Colour norms (linear, log, two-slope) across the colormapped kinds, and hist2d.
-static void part_color_norms() {
+[[maybe_unused]] static void part_color_norms() {
     unsigned s = 4242;
     auto rnd = [&s] { s = s * 1103515245u + 12345u; return ((s >> 8) & 0xFFFF) / 65535.0; };
     auto gauss = [&] { return std::sqrt(-2.0 * std::log(std::max(rnd(), 1e-9))) * std::cos(6.28318530718 * rnd()); };
@@ -3346,7 +3346,7 @@ static void part_color_norms() {
 
 // Contours on a mesh, the boundary norm and its stepped colorbar, contour and
 // contourf (also on a plane).
-static void part_contours() {
+[[maybe_unused]] static void part_contours() {
     constexpr int NX = 61, NY = 41;
     std::vector<double> gx(NX), gy(NY), field, holed;
     for (int j = 0; j < NX; ++j) gx[j] = -3.0 + 6.0 * j / (NX - 1);
@@ -3421,7 +3421,7 @@ static void part_contours() {
     fig->show(true);
 }
 
-static void test_heatmap() {
+[[maybe_unused]] static void test_heatmap() {
     part_heatmaps();
     part_images();
     part_heatmap_scales();
@@ -3432,7 +3432,7 @@ static void test_heatmap() {
 
 // Text and annotations in 2D and 3D: anchors, rotation, boxes, coordinates in
 // data and in frame fractions, arrows; reference lines and spans.
-static void part_text() {
+[[maybe_unused]] static void part_text() {
     auto fig = sextant::Figure::create({.width = 1500, .height = 800, .title = "Text and annotations"});
     fig->suptitle("Axes::text / annotate, Axes3D::text / text2d / annotate");
 
@@ -3507,7 +3507,7 @@ static void part_text() {
 
 // Legend: all twelve anchors; colorbar: all four, width / margin / offset,
 // stacking, and a 3D cell.
-static void part_legend() {
+[[maybe_unused]] static void part_legend() {
     using sextant::LegendAnchor;
     auto fig = sextant::Figure::create({.width = 1700, .height = 1000, .title = "Legend anchors"});
     fig->suptitle("LegendAnchor: Inside*, Outside*; margin and offset");
@@ -3541,7 +3541,7 @@ static void part_legend() {
     fig->show(true);
 }
 
-static void part_colorbar() {
+[[maybe_unused]] static void part_colorbar() {
     using sextant::ColorbarAnchor;
     auto fig = sextant::Figure::create({.width = 1500, .height = 900, .title = "Colorbar anchors"});
     fig->suptitle("ColorbarAnchor: Left, Right, Top, Bottom; width, margin, offset; stacking");
@@ -3597,7 +3597,7 @@ static void part_colorbar() {
 
 // bar3d: grid footprint (width/depth), bases and negative bars, edges, hints,
 // translucent interleaved grids, and a plane cutting through bars.
-static void test_bar3d() {
+[[maybe_unused]] static void test_bar3d() {
     constexpr int NU = 13, NV = 13;
     std::vector<double> gx(NU), gy(NV), ripple(NU * NV), bowl(NU * NV);
     for (int i = 0; i < NU; ++i) gx[i] = -3.0 + 6.0 * i / (NU - 1);
@@ -3675,7 +3675,7 @@ static void test_bar3d() {
 
 // surface: colormapped / flat, shading, wireframe, orientation, translucent
 // crossings, perspective.
-static void test_surface() {
+[[maybe_unused]] static void test_surface() {
     constexpr int N = 25;
     std::vector<double> u(N), v(N), ripple(N * N), dome(N * N), saddle(N * N);
     for (int i = 0; i < N; ++i) u[i] = v[i] = -3.0 + 6.0 * i / (N - 1);
@@ -3741,7 +3741,7 @@ static void test_surface() {
 
 // scatter3d: every marker shape, per-point sizes, depth shading, a colormapped
 // cloud. (Error bars are `part_errorbar3d`.)
-static void part_scatter3d_markers() {
+[[maybe_unused]] static void part_scatter3d_markers() {
     using sextant::MarkerStyle;
     auto fig = sextant::Figure::create({.width = 1400, .height = 800, .title = "scatter3d markers"});
     fig->suptitle("scatter3d: marker shapes, sizes, depthshade, colormap");
@@ -3797,7 +3797,7 @@ static void part_scatter3d_markers() {
 // Animation and live update: every data kind replaced from the main thread
 // while the window runs, through set_*_data() and refresh(). Pan, zoom and the
 // titles survive; the legend and the colorbar follow.
-static void test_animation() {
+[[maybe_unused]] static void test_animation() {
     constexpr int N = 120, R = 30, C = 30, G = 21;
     std::vector<double> x(N), y(N), px(40), py(40), pz(40), hm(R * C), bx(6), bh(6);
     std::vector<double> gu(G), gv(G), gh(G * G);
@@ -3860,61 +3860,61 @@ static void test_animation() {
 // One topic each; a test that has several figures shows them one after the
 // other (close a window to advance).
 
-static void test_figure_layout() { // spans, shared axes, twins
+[[maybe_unused]] static void test_figure_layout() { // spans, shared axes, twins
     part_spans();
     part_shared();
     part_twins();
 }
 
-static void test_aspect_scales() {
+[[maybe_unused]] static void test_aspect_scales() {
     part_aspect();
     part_scales();
 }
 
-static void test_decorations() { // text, annotate (2D and 3D), axline, axspan, shapes, pie
+[[maybe_unused]] static void test_decorations() { // text, annotate (2D and 3D), axline, axspan, shapes, pie
     part_text();
     part_reference_lines();
     part_shapes();
     part_pie();
 }
 
-static void test_polar() {
+[[maybe_unused]] static void test_polar() {
     part_polar();
     part_polar_kinds();
     part_polar_areas();
 }
 
-static void test_legend_colorbar() {
+[[maybe_unused]] static void test_legend_colorbar() {
     part_legend();
     part_colorbar();
 }
 
-static void test_line() {
+[[maybe_unused]] static void test_line() {
     part_line_styles();
     part_line_steps();
 }
 
-static void test_scatter() { // scatter, scatter_z
+[[maybe_unused]] static void test_scatter() { // scatter, scatter_z
     part_marker_shapes();
     part_marker_sizes();
 }
 
-static void test_bar() { // bar, hist, bar_stack
+[[maybe_unused]] static void test_bar() { // bar, hist, bar_stack
     part_bar_orientation();
     part_bar_stack();
 }
 
-static void test_fill() { // fill, stack
+[[maybe_unused]] static void test_fill() { // fill, stack
     part_fill_between();
     part_stack();
 }
 
-static void test_scatter3d() {
+[[maybe_unused]] static void test_scatter3d() {
     part_scatter3d_markers();
     part_errorbar3d();
 }
 
-static void test_show_nonblocking() {
+[[maybe_unused]] static void test_show_nonblocking() {
     part_refresh_before_show();
     part_nonblocking();
     part_wait_and_run();

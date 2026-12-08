@@ -773,7 +773,6 @@ namespace lt {
     // of each without widget-id conflicts.
     void test_shapes_panel() {
         std::printf("\n[shapes: Data panel, edits, journal]\n");
-        using V = std::vector<double>;
 
         RenderSnapshot s;
         PolyPlot pp;
@@ -1034,7 +1033,7 @@ namespace lt {
             const auto same = [](const ShapeGeom& a, const ShapeGeom& b) {
                 return a.tris.size() == b.tris.size()
                        && std::equal(a.tris.begin(), a.tris.end(), b.tris.begin(),
-                                     [](const ShapePt& p, const ShapePt& q) { return p.x == q.x && p.y == q.y; });
+                                     [](const ShapePt& u, const ShapePt& v) { return u.x == v.x && u.y == v.y; });
             };
             const auto viewed = [&](const CoordTransform& t, std::span<const double> xs) {
                 return same(poly_geometry(xs, y, Coords::Data, t, &cache), poly_geometry(xs, y, Coords::Data, t));

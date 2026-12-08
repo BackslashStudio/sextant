@@ -1511,8 +1511,6 @@ void main() {
             loc(scatterz_program_, "uEdge"), loc(scatterz_program_, "uEdgeW"),
             loc(scatterz_program_, "uEdgeFace")
         };
-        for (auto [u, prog] : {std::pair{&scatter_u_, scatter_program_}, std::pair{&scatterz_u_, scatterz_program_}}) {
-        }
         heatmap_u_ = {loc(heatmap_program_, "uResolution"), loc(heatmap_program_, "uTex")};
         heattri_u_ = {loc(heattri_program_, "uResolution"), loc(heattri_program_, "uCmap"),
                       loc(heattri_program_, "uCyclic"), loc(heattri_program_, "uNorm"),

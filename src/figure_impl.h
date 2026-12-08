@@ -177,11 +177,11 @@ struct Figure::Impl {
         for (auto& s : slots) {
             if (s.index != key_slot(key)) continue;
             if (PolarImpl* p = polar_impl(s)) return key_layer(key) == 0 ? &p->sheet : nullptr;
-            AxesImpl* d = s.as2d() ? s.as2d()->d.get() : nullptr;
+            AxesImpl* ai = s.as2d() ? s.as2d()->d.get() : nullptr;
             switch (key_layer(key)) {
-                case 0:           return d;
-                case kLayerTwinX: return d && d->twin_x ? d->twin_x->d.get() : nullptr;
-                case kLayerTwinY: return d && d->twin_y ? d->twin_y->d.get() : nullptr;
+                case 0:           return ai;
+                case kLayerTwinX: return ai && ai->twin_x ? ai->twin_x->d.get() : nullptr;
+                case kLayerTwinY: return ai && ai->twin_y ? ai->twin_y->d.get() : nullptr;
                 default:          return nullptr;
             }
         }

@@ -488,6 +488,7 @@ Colormap Colormap::from_name(std::string_view name) {
 
 std::vector<std::string> Colormap::names() {
     std::vector<std::string> out;
+    out.reserve(std::size(k_builtins));
     for (const Builtin& b : k_builtins) out.emplace_back(b.name);
     std::lock_guard lock(registry_mutex());
     for (const Custom& c : registry()) out.push_back(c.name);

@@ -853,8 +853,8 @@ namespace sextant {
                         case MarkerShape::Form::Polygon:
                             nvgBeginPath(vg_);
                             nvgMoveTo(vg_, ms.pts[0][0], ms.pts[0][1]);
-                            for (int i = 1; i < ms.count; ++i)
-                                nvgLineTo(vg_, ms.pts[i][0], ms.pts[i][1]);
+                            for (int k = 1; k < ms.count; ++k)
+                                nvgLineTo(vg_, ms.pts[k][0], ms.pts[k][1]);
                             nvgClosePath(vg_);
                             nvgFill(vg_);
                             outline();

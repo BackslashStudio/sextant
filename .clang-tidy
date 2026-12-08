@@ -1,0 +1,31 @@
+---
+# Bug patterns no compiler warning covers. Style, naming, modernize-* and readability-* are out of scope.
+# Each excluded check below reported (almost) only intended code in sextant; the reasons are in the
+# project's records.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-unchecked-optional-access,
+  -bugprone-optional-value-conversion,
+  -bugprone-signed-bitwise,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-misplaced-widening-cast,
+  -bugprone-integer-division,
+  -bugprone-float-loop-counter,
+  -bugprone-throwing-static-initialization,
+  -bugprone-unchecked-string-to-number-conversion,
+  -bugprone-branch-clone,
+  -bugprone-empty-catch,
+  -bugprone-random-generator-seed,
+  performance-*,
+  -performance-avoid-endl,
+  -performance-enum-size,
+  -performance-no-int-to-ptr,
+  -performance-inefficient-string-concatenation,
+  misc-redundant-expression
+HeaderFilterRegex: '.*[/\\](include[/\\]sextant|src|tests)[/\\].*'
+ExcludeHeaderFilterRegex: '.*[/\\]third_party[/\\].*'
+WarningsAsErrors: ''
+...

@@ -185,10 +185,10 @@ namespace lt {
             check(both.runs.size() == 3, "x_i^2: three runs");
             if (both.runs.size() == 3) {
                 const RichRun& sup = both.runs[1].text == "2" ? both.runs[1] : both.runs[2];
-                const RichRun& sub = both.runs[1].text == "i" ? both.runs[1] : both.runs[2];
-                check(close(sup.dy, -0.40f * kSize) && close(sub.dy, 0.25f * kSize),
+                const RichRun& sub_i = both.runs[1].text == "i" ? both.runs[1] : both.runs[2];
+                check(close(sup.dy, -0.40f * kSize) && close(sub_i.dy, 0.25f * kSize),
                       "x_i^2: the subscript drops further under a superscript");
-                check(close(sub.x, wi("x")) && close(sup.x, sub.x + kKern),
+                check(close(sub_i.x, wi("x")) && close(sup.x, sub_i.x + kKern),
                       "x_i^2: stacked, the superscript kerned clear of the slant");
             }
             const RichLine up = layout_rich("", kSize, "$2_i^2$");

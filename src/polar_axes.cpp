@@ -106,7 +106,7 @@ PolarAxes& PolarAxes::annotate(double theta, double r, std::string_view s, Pos t
     c.arrow = true;
     c.px = theta;
     c.py = r;
-    d->sheet.ingest_text(std::move(c), { std::move(opts), std::move(arrow) }, "PolarAxes::annotate");
+    d->sheet.ingest_text(std::move(c), { std::move(opts), arrow }, "PolarAxes::annotate");
     return *this;
 }
 
@@ -281,7 +281,7 @@ PolarAxes& PolarAxes::set_title(std::string_view text, float fontsize) {
 std::string PolarAxes::title() const { return d->sheet.title; }
 PolarAxes& PolarAxes::legend(LegendOptions opts) {
     d->sheet.legend_enabled = true;
-    d->sheet.legend_opts = opts;
+    d->sheet.legend_opts = std::move(opts);
     d->sheet.style_stamps.legend = next_snapshot_generation();
     return *this;
 }
@@ -296,7 +296,7 @@ PolarAxes& PolarAxes::grid(bool enable, GridOptions opts) {
     return *this;
 }
 PolarAxes& PolarAxes::set_axes_style(AxesStyle opts) {
-    d->sheet.axes_style = opts;
+    d->sheet.axes_style = std::move(opts);
     d->sheet.style_stamps.style = next_snapshot_generation();
     return *this;
 }
@@ -340,7 +340,7 @@ Range PolarAxes::rlim() const { return polar_rlim(d->build_snapshot()); }
 PolarAxes& PolarAxes::set_rticks(std::span<const double> positions, std::vector<std::string> labels) {
     for (const auto& l : labels) warn_math(d->sheet.mathtext, "PolarAxes::set_rticks", l);
     if (positions.empty()) d->style.rticks_override.reset();
-    else                   d->style.rticks_override = make_tick_override(positions, labels);
+    else                   d->style.rticks_override = make_tick_override(positions, std::move(labels));
     d->stamps.style = next_snapshot_generation();
     return *this;
 }
@@ -364,7 +364,7 @@ double PolarAxes::rlabel_position() const { return d->style.rlabel_position; }
 PolarAxes& PolarAxes::set_thetagrids(std::span<const double> degrees, std::vector<std::string> labels) {
     for (const auto& l : labels) warn_math(d->sheet.mathtext, "PolarAxes::set_thetagrids", l);
     if (degrees.empty()) d->style.thetagrids_override.reset();
-    else                 d->style.thetagrids_override = make_tick_override(degrees, labels);
+    else                 d->style.thetagrids_override = make_tick_override(degrees, std::move(labels));
     d->stamps.style = next_snapshot_generation();
     return *this;
 }

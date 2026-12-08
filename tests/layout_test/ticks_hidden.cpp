@@ -72,7 +72,7 @@ namespace lt {
         // Both: nothing is left, and the frame grows into the room.
         const std::string off = svg2d(none, false);
         check(count(off, "<text") == 0 && count(off, "<line") == 0, "hiding both draws no labels or marks");
-        PlotRect fa, fx, fy, fo;
+        PlotRect fa{}, fx{}, fy{}, fo{};
         check(frame_of(all, fa) && frame_of(nx, fx) && frame_of(ny, fy) && frame_of(off, fo),
               "the SVGs carry a frame rect");
         // x labels also overhang the frame's left and right ends, so the width may grow too.
@@ -140,8 +140,8 @@ namespace lt {
             constexpr int W = 900, H = 600;
             auto grid = [](int rows, int cols) {
                 FigureSnapshot fs = make_snapshot(rows, cols, rows * cols);
-                for (auto& fa: fs.axes) {
-                    RenderSnapshot& s = *fa.snap2d();
+                for (auto& cell: fs.axes) {
+                    RenderSnapshot& s = *cell.snap2d();
                     s.xtitle = "x";
                     s.ytitle = "y";
                 }

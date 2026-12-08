@@ -203,10 +203,10 @@ namespace lt {
         ImGuiWindow* w = ImGui::FindWindowByName("Cosmetic");
         check(w != nullptr, label("the panel window is called Cosmetic"));
         // All names closed, then `name` alone open (in the window's storage).
-        auto only = [&](const char* name) {
+        auto only = [&](const char* group) {
             for (const char* g: groups) w->StateStorage.SetInt(panel_item_id(w, st.figure_id, g), 0);
             for (const char* o: old) w->StateStorage.SetInt(panel_item_id(w, st.figure_id, o), 0);
-            if (name) w->StateStorage.SetInt(panel_item_id(w, st.figure_id, name), 1);
+            if (group) w->StateStorage.SetInt(panel_item_id(w, st.figure_id, group), 1);
             frame();
             return frame();
         };

@@ -40,7 +40,7 @@ namespace sextant {
     // the size mean anything on one, which is exactly what an export uses.
     class GLContext {
     public:
-        explicit GLContext(GLContextOptions opts);
+        explicit GLContext(const GLContextOptions& opts);
 
         ~GLContext();
 

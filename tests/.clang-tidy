@@ -1,0 +1,8 @@
+---
+# Tests keep the bug checks but not the performance ones (a test's speed is not a product), and a test
+# program's main() may end on an exception: it reports the failure.
+InheritParentConfig: true
+Checks: >
+  -performance-*,
+  -bugprone-exception-escape
+...

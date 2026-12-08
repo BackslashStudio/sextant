@@ -33,13 +33,6 @@ namespace lt {
             return false;
         }
 
-        std::size_t count(const std::string& hay, const std::string& needle) {
-            std::size_t n = 0;
-            for (std::size_t at = hay.find(needle); at != std::string::npos; at = hay.find(needle, at + 1))
-                ++n;
-            return n;
-        }
-
         V spiral_theta(int n, double turns) {
             V t(n);
             for (int i = 0; i < n; ++i) t[i] = 2.0 * pi * turns * i / (n - 1);

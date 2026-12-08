@@ -468,7 +468,7 @@ namespace lt {
             std::ifstream f(p, std::ios::binary);
             return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         };
-        const std::string a = slurp("cam_a.png"), b = slurp("cam_b.png"), c = slurp("cam_c.png");
+        const std::string a = slurp("cam_a.png"), b = slurp("cam_b.png");
         check(!a.empty() && a != b, "3D edits: set_view() reaches the rendered pixels");
         check(same_picture("cam_a.png", "cam_c.png"),
               "3D edits: and returning to a camera returns to its picture exactly");

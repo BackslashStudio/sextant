@@ -659,16 +659,16 @@ void Axes::Impl::ingest_axline(double value, AxLineOptions opts, const char* who
 
 // A sloped line: the options' orientation, from and to are not read. It keeps
 // no `value`.
-void Axes::Impl::ingest_axline_sloped(AxLineData d, AxLineOptions opts, const char* who) {
+void Axes::Impl::ingest_axline_sloped(AxLineData line, AxLineOptions opts, const char* who) {
     read_back::check_zorder(opts.zorder, who);
-    read_back::check_axline_sloped(d, who);
+    read_back::check_axline_sloped(line, who);
     warn_math(mathtext, who, opts.name);
     cycle->resolve(opts.color);
     axlines.push_back({ 0.0, std::move(opts), next_snapshot_generation(), new_id() });
     AxLinePlot& p = axlines.back();
-    p.mode = d.mode;
-    p.x = d.x; p.y = d.y; p.x2 = d.x2; p.y2 = d.y2;
-    p.slope = d.slope;
+    p.mode = line.mode;
+    p.x = line.x; p.y = line.y; p.x2 = line.x2; p.y2 = line.y2;
+    p.slope = line.slope;
 }
 
 // The cycle is not taken (matplotlib's axhspan is the patch default, C0).
@@ -901,7 +901,7 @@ void Axes::Impl::set_stack_data(std::size_t i, std::span<const double> x,
 
 Axes& Axes::stack(std::span<const double> x, std::span<const std::vector<double>> ys,
                   StackOptions opts) {
-    d->ingest_stack(x, ys, opts, "stack");
+    d->ingest_stack(x, ys, std::move(opts), "stack");
     return *this;
 }
 
@@ -1015,18 +1015,18 @@ Axes& Axes::axline(double value, AxLineOptions opts) {
 }
 
 Axes& Axes::axline(Pos x, Pos y, double slope, AxLineOptions opts) {
-    AxLineData d;
-    d.mode = AxLineMode::PointSlope;
-    d.x = x; d.y = y; d.slope = slope;
-    this->d->ingest_axline_sloped(d, std::move(opts), "axline");
+    AxLineData line;
+    line.mode = AxLineMode::PointSlope;
+    line.x = x; line.y = y; line.slope = slope;
+    d->ingest_axline_sloped(line, std::move(opts), "axline");
     return *this;
 }
 
 Axes& Axes::axline(Pos x1, Pos y1, Pos x2, Pos y2, AxLineOptions opts) {
-    AxLineData d;
-    d.mode = AxLineMode::TwoPoints;
-    d.x = x1; d.y = y1; d.x2 = x2; d.y2 = y2;
-    this->d->ingest_axline_sloped(d, std::move(opts), "axline");
+    AxLineData line;
+    line.mode = AxLineMode::TwoPoints;
+    line.x = x1; line.y = y1; line.x2 = x2; line.y2 = y2;
+    d->ingest_axline_sloped(line, std::move(opts), "axline");
     return *this;
 }
 
@@ -1059,7 +1059,7 @@ Axes& Axes::annotate(double px, double py, std::string_view s, Pos tx, Pos ty,
     c.arrow = true;
     c.px = px;
     c.py = py;
-    d->ingest_text(std::move(c), { std::move(opts), std::move(arrow) }, "annotate");
+    d->ingest_text(std::move(c), { std::move(opts), arrow }, "annotate");
     return *this;
 }
 
@@ -1118,17 +1118,17 @@ Axes& Axes::grid(bool enable, GridOptions opts) {
 }
 Axes& Axes::set_axes_style(AxesStyle opts) {
     if (d->host) { d->set_twin_style(opts); return *this; }
-    d->axes_style = opts;
+    d->axes_style = std::move(opts);
     d->style_stamps.style = next_snapshot_generation(); return *this;
 }
 Axes& Axes::legend(LegendOptions opts) {
     Impl& c = d->cell();
-    c.legend_enabled = true; c.legend_opts = opts;
+    c.legend_enabled = true; c.legend_opts = std::move(opts);
     c.style_stamps.legend = next_snapshot_generation(); return *this;
 }
 Axes& Axes::set_colorbar_style(ColorbarOptions opts) {
     Impl& c = d->cell();
-    c.colorbar_opts = opts;
+    c.colorbar_opts = std::move(opts);
     c.style_stamps.colorbar = next_snapshot_generation(); return *this;
 }
 
@@ -1136,7 +1136,7 @@ Axes& Axes::set_xticks(std::span<const double> pos, std::vector<std::string> lab
     for (const auto& l : labels) warn_math(d->mathtext, "set_xticks", l);
     Impl& a = d->axis_owner(true);
     if (pos.empty()) a.xticks_override.reset();
-    else             a.xticks_override = make_tick_override(pos, labels);
+    else             a.xticks_override = make_tick_override(pos, std::move(labels));
     a.style_stamps.xticks = next_snapshot_generation();
     return *this;
 }
@@ -1144,7 +1144,7 @@ Axes& Axes::set_yticks(std::span<const double> pos, std::vector<std::string> lab
     for (const auto& l : labels) warn_math(d->mathtext, "set_yticks", l);
     Impl& a = d->axis_owner(false);
     if (pos.empty()) a.yticks_override.reset();
-    else             a.yticks_override = make_tick_override(pos, labels);
+    else             a.yticks_override = make_tick_override(pos, std::move(labels));
     a.style_stamps.yticks = next_snapshot_generation();
     return *this;
 }

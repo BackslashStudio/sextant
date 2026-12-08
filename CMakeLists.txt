@@ -51,6 +51,35 @@ option(SEXTANT_USE_LIBPNG     "Use libpng for PNG output (stb_image_write fallba
 option(SEXTANT_FETCH_GLFW     "Download GLFW via FetchContent (set OFF if installed system-wide)" ON)
 option(SEXTANT_WINDOW_ICON    "Give every window the sextant icon (OFF: the platform default)" ON)
 option(SEXTANT_BUILD_TESTS   "Build smoke test executable" ${PROJECT_IS_TOP_LEVEL})
+# OFF by default so a newer compiler's new warning never breaks a consumer's or
+# a package build; CI turns it on.
+option(SEXTANT_WARNINGS_AS_ERRORS "Treat warnings in sextant's own code as errors" OFF)
+
+# Warnings for sextant's own C++ (and Objective-C++) sources only: vendored C
+# (glad, nanovg) is excluded by language, rapidyaml and ImGui are separate
+# object libraries, and third-party headers are SYSTEM includes.
+#   4251: a dll-exported class holds a std:: member (the pimpl's unique_ptr);
+#         clients never touch it.
+#   _CRT_SECURE_NO_WARNINGS: getenv/fopen/sscanf are the portable calls; the
+#         *_s replacements exist only on MSVC.
+#   -Wno-missing-field-initializers: designated initializers that leave fields
+#         at their defaults ({.filled = true}) are how the API is meant to be
+#         called.
+function(sextant_warnings target)
+    if(MSVC)
+        set(_w /W4 /wd4251)
+        set(_werr /WX)
+        target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
+    else()
+        # -Wshadow matches what MSVC's /W4 already reports (C4456/C4458).
+        set(_w -Wall -Wextra -Wpedantic -Wshadow -Wno-missing-field-initializers)
+        set(_werr -Werror)
+    endif()
+    if(SEXTANT_WARNINGS_AS_ERRORS)
+        list(APPEND _w ${_werr})
+    endif()
+    target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:${_w}>")
+endfunction()
 
 # ---------------------------------------------------------------------------
 # Dependencies
@@ -273,12 +302,6 @@ endif()
 set(GLAD_SOURCE   ${PROJECT_SOURCE_DIR}/third_party/glad/src/glad.c)
 set(NANOVG_SOURCE ${PROJECT_SOURCE_DIR}/third_party/nanovg/nanovg.c)
 set(RYML_SOURCE   ${PROJECT_SOURCE_DIR}/third_party/ryml/ryml_singlesrc.cpp)
-# Vendored rapidyaml, built as one amalgamated unit: not ours to fix warnings in.
-if(MSVC)
-    set_source_files_properties(${RYML_SOURCE} PROPERTIES COMPILE_OPTIONS "/w")
-else()
-    set_source_files_properties(${RYML_SOURCE} PROPERTIES COMPILE_OPTIONS "-w")
-endif()
 set(IMGUI_SOURCE_DIR ${PROJECT_SOURCE_DIR}/third_party/imgui)
 set(IMGUI_MAIN_SOURCE ${IMGUI_SOURCE_DIR}/imgui.cpp)
 set(IMGUI_SOURCES
@@ -324,6 +347,19 @@ if(EXISTS ${IMGUI_MAIN_SOURCE})
     endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(sextant_imgui PRIVATE -fvisibility=hidden)
+    endif()
+endif()
+
+# Vendored rapidyaml, one amalgamated unit with warnings off (not ours to fix),
+# folded in as objects like ImGui. Its own target so sextant_warnings() never
+# lands on the same command line as its /w.
+if(EXISTS ${RYML_SOURCE})
+    add_library(sextant_ryml OBJECT ${RYML_SOURCE})
+    set_target_properties(sextant_ryml PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if(MSVC)
+        target_compile_options(sextant_ryml PRIVATE /w)
+    else()
+        target_compile_options(sextant_ryml PRIVATE -w -fvisibility=hidden)
     endif()
 endif()
 
@@ -427,8 +463,8 @@ function(sextant_configure_target target_name link_scope)
     if(EXISTS ${NANOVG_SOURCE})
         target_sources(${target_name} PRIVATE ${NANOVG_SOURCE})
     endif()
-    if(EXISTS ${RYML_SOURCE})
-        target_sources(${target_name} PRIVATE ${RYML_SOURCE})
+    if(TARGET sextant_ryml)
+        target_sources(${target_name} PRIVATE $<TARGET_OBJECTS:sextant_ryml>)
     endif()
     if(TARGET sextant_imgui)
         target_sources(${target_name} PRIVATE $<TARGET_OBJECTS:sextant_imgui>)
@@ -440,6 +476,10 @@ function(sextant_configure_target target_name link_scope)
             $<INSTALL_INTERFACE:include>
         PRIVATE
             ${PROJECT_SOURCE_DIR}/src
+    )
+    # Third-party headers: their warnings are not ours.
+    target_include_directories(${target_name} SYSTEM
+        PRIVATE
             ${PROJECT_SOURCE_DIR}/third_party/glad/include
             ${PROJECT_SOURCE_DIR}/third_party/glad/include/KHR
             ${PROJECT_SOURCE_DIR}/third_party/ryml
@@ -522,6 +562,7 @@ function(sextant_configure_target target_name link_scope)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(${target_name} PRIVATE -fvisibility=hidden)
     endif()
+    sextant_warnings(${target_name})
 endfunction()
 
 if(SEXTANT_PACKAGE_BUILD)
@@ -603,7 +644,10 @@ if(TARGET sextant_static)
     add_library(sextant_internal INTERFACE)
     target_link_libraries(sextant_internal INTERFACE sextant_static)
     target_include_directories(sextant_internal INTERFACE
-        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/src)
+    # Third-party headers, SYSTEM so their warnings stay out of the tests' and
+    # an app's own warning level.
+    target_include_directories(sextant_internal SYSTEM INTERFACE
         ${PROJECT_SOURCE_DIR}/third_party/glad/include
         ${PROJECT_SOURCE_DIR}/third_party/nanovg
         ${PROJECT_SOURCE_DIR}/third_party/stb
@@ -735,20 +779,24 @@ if(SEXTANT_BUILD_TESTS)
     # GL stack / window open test
     add_executable(sextant_window_test tests/window_test/main.cpp)
     target_link_libraries(sextant_window_test PRIVATE sextant)
+    sextant_warnings(sextant_window_test)
 
     # Integration smoke test
     add_executable(sextant_smoke tests/basic_smoke/main.cpp)
     target_link_libraries(sextant_smoke PRIVATE sextant)
+    sextant_warnings(sextant_smoke)
 
     # Performance harness at large data sizes. Opens windows; not a CI test.
     add_executable(sextant_perf_test tests/perf_test/main.cpp)
     target_link_libraries(sextant_perf_test PRIVATE sextant)
+    sextant_warnings(sextant_perf_test)
 
     # Reports the OpenGL driver a machine gives for sextant's 4.1 core
     # context. Raw GLFW + GLAD, deliberately not linked against sextant, so it
     # runs even where the library does not build.
     add_executable(sextant_gl_probe tests/gl_probe/main.cpp ${GLAD_SOURCE})
-    target_include_directories(sextant_gl_probe PRIVATE ${PROJECT_SOURCE_DIR}/third_party/glad/include)
+    target_include_directories(sextant_gl_probe SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/glad/include)
+    sextant_warnings(sextant_gl_probe)
     target_link_libraries(sextant_gl_probe PRIVATE glfw)
     if(APPLE)
         # Windowless CGL probe: the context headless export uses, without GLFW.
@@ -764,6 +812,7 @@ if(SEXTANT_BUILD_TESTS)
     find_package(Threads REQUIRED)
     add_executable(sextant_window_probe tests/window_probe/main.cpp)
     target_link_libraries(sextant_window_probe PRIVATE sextant Threads::Threads)
+    sextant_warnings(sextant_window_probe)
 
     # Internal layout checks: linked against sextant::internal (sextant_static
     # with src/ on the include path), since what it checks isn't reachable
@@ -865,11 +914,13 @@ if(SEXTANT_BUILD_TESTS)
         # cell_shading.h names ImU32/IM_COL32, so it needs the library's
         # IMGUI_USER_CONFIG too -- sextant::internal carries it.
         target_link_libraries(sextant_layout_test PRIVATE sextant::internal)
+        sextant_warnings(sextant_layout_test)
 
         # Diagnostic for painter splits: calls paint_order() directly (internal
         # API). Asserts nothing; prints a table.
         add_executable(sextant_split_probe tests/split_probe/main.cpp)
         target_link_libraries(sextant_split_probe PRIVATE sextant::internal)
+        sextant_warnings(sextant_split_probe)
 
         # Headless export with no display: renders gallery
         # figures to files through the windowless context, or with --window
@@ -877,5 +928,6 @@ if(SEXTANT_BUILD_TESTS)
         # byte. Internal only for the test switch (platform.h).
         add_executable(sextant_headless_probe tests/headless_probe/main.cpp)
         target_link_libraries(sextant_headless_probe PRIVATE sextant::internal)
+        sextant_warnings(sextant_headless_probe)
     endif()
 endif()

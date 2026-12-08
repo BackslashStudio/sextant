@@ -103,10 +103,10 @@ namespace lt {
             const std::vector<HeatmapPlot> no_h;
             const std::vector<ScatterZPlot> no_z;
             const std::vector<LinePlot> o{open}, c{closed};
-            const DataBounds ob = auto_scale(AllPlotData{o, no_s, no_b, no_h, no_z}, 0.0);
+            const DataBounds open_b = auto_scale(AllPlotData{o, no_s, no_b, no_h, no_z}, 0.0);
             const DataBounds cb = auto_scale(AllPlotData{c, no_s, no_b, no_h, no_z}, 0.0);
-            check(ob.xmin == cb.xmin && ob.xmax == cb.xmax &&
-                  ob.ymin == cb.ymin && ob.ymax == cb.ymax,
+            check(open_b.xmin == cb.xmin && open_b.xmax == cb.xmax &&
+                  open_b.ymin == cb.ymin && open_b.ymax == cb.ymax,
                   "loop: closing the path cannot move an auto limit -- the closing "
                   "segment spans points the limits already covered");
         }
@@ -238,8 +238,8 @@ namespace lt {
                 unsigned char* px = stbi_load("line_hairpin_alpha.png", &w, &h, &comp, 4);
                 check(px != nullptr && w == W && h == H, "rendered: line_hairpin_alpha.png decoded");
                 if (px) {
-                    auto green = [&](float x, float y) {
-                        return static_cast<int>(px[(static_cast<int>(y) * w + static_cast<int>(x)) * 4 + 1]);
+                    auto green = [&](float gx, float gy) {
+                        return static_cast<int>(px[(static_cast<int>(gy) * w + static_cast<int>(gx)) * 4 + 1]);
                     };
                     const int both = green(qx[1] - 8.0f, qy[1]);
                     const int one = green(0.5f * (qx[0] + qx[1]), 0.5f * (qy[0] + qy[1]));

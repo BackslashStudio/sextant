@@ -204,7 +204,7 @@ static std::string base64_encode(std::span<const uint8_t> data) {
         out += table[(n >> 18) & 0x3F];
         out += table[(n >> 12) & 0x3F];
         out += table[(n >> 6)  & 0x3F];
-        out += "=";
+        out += '=';
     }
     return out;
 }

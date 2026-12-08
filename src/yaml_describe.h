@@ -58,7 +58,7 @@ namespace sextant::yaml {
     inline bool is_data_field(std::string_view name, const X&) {
         if (name == "hint_labels") return true;
         if constexpr (std::is_same_v<X, std::vector<double>>) return name == "sizes" || name == "bottom";
-        return false;
+        else return false;
     }
 
     namespace detail {

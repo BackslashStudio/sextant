@@ -60,7 +60,7 @@ public:
     }
 
     Color color(std::size_t k) const {
-        std::uint8_t c[4];
+        std::uint8_t c[4] = {};
         rgba(k, c);
         return {c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, c[3] / 255.0f};
     }

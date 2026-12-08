@@ -4,7 +4,9 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -294,14 +296,18 @@ private:
     AxesEdit& slot_edit(int idx) {
         for (auto& [i, e] : pending_.per_axes)
             if (i == idx) return e;
-        pending_.per_axes.push_back({idx, AxesEdit{}});
+        // Built in place: GCC reads the moved-from temporary of a braced pair as
+        // possibly uninitialized (-Wmaybe-uninitialized, Release).
+        pending_.per_axes.emplace_back(std::piecewise_construct, std::forward_as_tuple(idx), std::forward_as_tuple());
         return pending_.per_axes.back().second;
     }
 
     AxesEdit3D& slot_edit3d(int idx) {
         for (auto& [i, e] : pending_.per_axes3d)
             if (i == idx) return e;
-        pending_.per_axes3d.push_back({idx, AxesEdit3D{}});
+        // Built in place: GCC reads the moved-from temporary of a braced pair as
+        // possibly uninitialized (-Wmaybe-uninitialized, Release).
+        pending_.per_axes3d.emplace_back(std::piecewise_construct, std::forward_as_tuple(idx), std::forward_as_tuple());
         return pending_.per_axes3d.back().second;
     }
 
@@ -380,7 +386,7 @@ private:
         if (made.empty()) return;
         for (auto& [i, l] : journal_.limits)
             if (i == idx) { merge_limit_edits(l, made); return; }
-        journal_.limits.push_back({idx, std::move(made)});
+        journal_.limits.push_back({idx, made});
     }
 
     // A shared axis' limits and scale (Axes::sharex()), journaled for every

@@ -24,25 +24,45 @@ namespace sextant::yaml {
         std::vector<std::pair<std::string, Node>> map;
         std::vector<Node>                         seq;
 
-        static Node scalar(std::string t, bool quoted = false) {
-            Node n; n.kind = Kind::Scalar; n.text = std::move(t); n.quoted = quoted; return n;
-        }
-        static Node make_map() { Node n; n.kind = Kind::Map; return n; }
-        static Node make_seq() { Node n; n.kind = Kind::Seq; return n; }
+        // The special members are user-declared and defined in yaml_io.cpp: left
+        // implicit, defining one instantiates pair<string, Node>, whose traits ask
+        // whether Node is default constructible while that very constructor is
+        // being defined. Clang with libstdc++ then sees an incomplete pair (an
+        // error, not a warning). The factories are out of the class body for the
+        // same reason.
+        Node();
+        Node(const Node&);
+        Node(Node&&) noexcept;
+        Node& operator=(const Node&);
+        Node& operator=(Node&&) noexcept;
+        ~Node();
+
+        static Node scalar(std::string t, bool quoted = false);
+        static Node make_map();
+        static Node make_seq();
 
         bool is_scalar() const { return kind == Kind::Scalar; }
         bool is_map()    const { return kind == Kind::Map; }
         bool is_seq()    const { return kind == Kind::Seq; }
 
         // The value under `key` of a map, or null.
-        const Node* find(std::string_view key) const {
-            for (const auto& kv : map) if (kv.first == key) return &kv.second;
-            return nullptr;
-        }
+        const Node* find(std::string_view key) const;
         // Appends to a map (no duplicate check) / a seq; returns the new child.
-        Node& add(std::string key, Node v) { map.emplace_back(std::move(key), std::move(v)); return map.back().second; }
-        Node& push(Node v) { seq.push_back(std::move(v)); return seq.back(); }
+        Node& add(std::string key, Node v);
+        Node& push(Node v);
     };
+
+    inline Node Node::scalar(std::string t, bool quoted) {
+        Node n; n.kind = Kind::Scalar; n.text = std::move(t); n.quoted = quoted; return n;
+    }
+    inline Node Node::make_map() { Node n; n.kind = Kind::Map; return n; }
+    inline Node Node::make_seq() { Node n; n.kind = Kind::Seq; return n; }
+    inline const Node* Node::find(std::string_view key) const {
+        for (const auto& kv : map) if (kv.first == key) return &kv.second;
+        return nullptr;
+    }
+    inline Node& Node::add(std::string key, Node v) { map.emplace_back(std::move(key), std::move(v)); return map.back().second; }
+    inline Node& Node::push(Node v) { seq.push_back(std::move(v)); return seq.back(); }
 
     // A document with a single root; an empty text gives a Null node. Aliases,
     // anchors and multiple documents are not supported (std::invalid_argument).

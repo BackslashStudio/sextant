@@ -138,7 +138,7 @@ bool tick_look_table(AxesStyle& s, int axes, int locked, bool minor, bool is3d, 
     ImGui::TableNextColumn();
     for (int c = 0; c < 1 + axes; ++c) {
         ImGui::TableNextColumn();
-        ImGui::TextDisabled("%s", polar ? kPolarHead[c] : kHead[c]);
+        ImGui::TextDisabled("%s", polar && c < 3 ? kPolarHead[c] : kHead[c]);
         if (c > 0 && c - 1 == locked && ImGui::IsItemHovered())
             ImGui::SetTooltip("This axis is the host's: see Host.");
     }
@@ -1104,8 +1104,8 @@ void pull_data_panel(DataPanelState& d, const Selection& sel, const FigureAxesSn
             sync_planes(d, *sn);
             sync_plane_sheets(d, *sn);
             sync_scene_objects(d, *sn);
-        } else if (const RenderSnapshot* sn = selected_layer(sel, fa)) {
-            sync_sheet(d.sheet_local, *sn);
+        } else if (const RenderSnapshot* sn2 = selected_layer(sel, fa)) {
+            sync_sheet(d.sheet_local, *sn2);
         }
         d.synced_generation = sel.generation;
         return;
@@ -1118,8 +1118,8 @@ void pull_data_panel(DataPanelState& d, const Selection& sel, const FigureAxesSn
             sync_plane_sheets(d, *sn);
         if (!same_objects(d.scene_ids, *sn, kPlotKinds3D))
             sync_scene_objects(d, *sn);
-    } else if (const RenderSnapshot* sn = selected_layer(sel, fa)) {
-        if (sheet_objects_differ(d.sheet_local, *sn)) sync_sheet(d.sheet_local, *sn);
+    } else if (const RenderSnapshot* sn2 = selected_layer(sel, fa)) {
+        if (sheet_objects_differ(d.sheet_local, *sn2)) sync_sheet(d.sheet_local, *sn2);
     }
 }
 
@@ -1363,8 +1363,6 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
     auto& sty = st.cosmetic.axes_style_local;
     auto push_style    = [&]{ edit_box.update(idx, [&](AxesEdit& e){ e.axes_style     = sty; }); };
     auto push_grid     = [&]{ edit_box.update(idx, [&](AxesEdit& e){ e.grid_opts      = st.cosmetic.grid_opts_local; }); };
-    auto push_legend   = [&]{ edit_box.update(idx, [&](AxesEdit& e){ e.legend_opts    = st.cosmetic.legend_local; }); };
-    auto push_colorbar = [&]{ edit_box.update(idx, [&](AxesEdit& e){ e.colorbar_opts  = st.cosmetic.colorbar_local; }); };
 
     // Four groups, matching the 3D panel's names:
     //   Figure -- suptitle, layout
@@ -1797,13 +1795,13 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
                 std::optional<std::string> AxesEdit::* fmt_field;
             };
             auto& c = st.cosmetic;
-            ScaleAxis axes[2] = {
+            ScaleAxis scale_axes[2] = {
                 {"X", &c.xscale_local, &AxesEdit::xscale, c.xfmt_buf, sizeof(c.xfmt_buf),
                  &c.xfmt_bad, &AxesEdit::xtick_format},
                 {"Y", &c.yscale_local, &AxesEdit::yscale, c.yfmt_buf, sizeof(c.yfmt_buf),
                  &c.yfmt_bad, &AxesEdit::ytick_format},
             };
-            for (ScaleAxis& a : axes) {
+            for (ScaleAxis& a : scale_axes) {
                 // A polar θ is labelled in degrees ("45°"), its r linear.
                 if (polar && a.id[0] == 'X') continue;
                 // A twin's shared axis: its scale and format are the host's.
