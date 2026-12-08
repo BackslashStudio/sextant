@@ -459,7 +459,9 @@ namespace lt {
         // Apple's software renderer (the macOS CI runner) does not repeat a
         // translucent export exactly (292 px between two
         // identical exports of the deep scene, against ~6800 for 4 vs 32 layers).
-        // There, "identical" becomes "small next to what the layer count changes".
+        // There, "identical" becomes "small next to what the layer count changes":
+        // a fifth of it, as 12 vs 32 layers there ranged 472-718 px over CI runs
+        // against ~6800 for 4 vs 32 (a tenth failed at 718).
         const bool noisy = !renderer_repeats_exactly();
 
         check(!a.empty() && !c.empty(), "peel option: the exports produced files");
@@ -475,7 +477,7 @@ namespace lt {
                   "needs more layers, far beyond run-to-run noise");
             check(sheets >= 0 && 10 * sheets < deep4,
                   "peel option (noisy renderer): and changes a scene that does not only by noise");
-            check(deep12 >= 0 && 10 * deep12 < deep4,
+            check(deep12 >= 0 && 5 * deep12 < deep4,
                   "peel option (noisy renderer): twelve layers is what a sheet through a bar "
                   "grid needs, up to noise");
         } else if (peeling) {
