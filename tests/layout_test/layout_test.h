@@ -141,6 +141,17 @@ namespace lt {
     // levels -- a real change moves far more, or by far more.
     bool same_picture(const std::string& a_png, const std::string& b_png);
 
+    // Two rasters rendered in this process show the same picture: identical
+    // where the renderer repeats itself, else at most 1% of pixels off by any
+    // amount -- Apple's software renderer (the macOS CI runner) moves a few
+    // pixels between two draws of one figure, up to ~50 levels in a
+    // depth-peeled 3D scene (scene3d.cpp); a real difference moves far more.
+    // The one way layout_test compares two rendered rasters: never compare
+    // RgbaImage::pixels with == (CI's grep step rejects it). On a mismatch it
+    // prints how many pixels differ and by how much, unless `quiet` (a control
+    // that expects one).
+    bool same_render(const sextant::RgbaImage& a, const sextant::RgbaImage& b, bool quiet = false);
+
     // A plane carrying one heatmap, built directly.
     sextant::PlaneSnapshot make_plane(sextant::PlaneOrientation o, double offset,
                                       std::vector<float> data, int rows, int cols,

@@ -59,6 +59,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Apple's software renderer (the macOS runner) does not repeat a draw
+      # exactly, so layout_test compares two rendered rasters only through
+      # same_render(), which allows for it; a raw == on the pixels passes
+      # everywhere else and fails on macOS CI alone.
+      - name: layout_test compares rasters through same_render()
+        if: matrix.tidy
+        run: |
+          if grep -rnE 'pixels[[:space:]]*(==|!=)' tests/layout_test; then
+            echo "::error::compare rendered rasters with same_render() (tests/layout_test/layout_test.h)"
+            exit 1
+          fi
+
       # --- Dependencies -----------------------------------------------------
 
       - name: Install dependencies (Linux)
@@ -82,7 +94,11 @@ jobs:
             sudo apt-get install -y --no-install-recommends clang libc++-dev libc++abi-dev
           fi
           if [ "${{ matrix.tidy }}" = true ]; then
-            sudo apt-get install -y --no-install-recommends clang-tidy
+            # The clang-tidy the local gate uses (23), not ubuntu's 18: an older one
+            # rejects .clang-tidy keys and finds a different set.
+            wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+            sudo bash llvm.sh 23
+            sudo apt-get install -y --no-install-recommends clang-tidy-23
           fi
 
       - name: Install dependencies (macOS)
@@ -178,8 +194,13 @@ jobs:
         if: matrix.tidy
         run: |
           start=$SECONDS
-          run-clang-tidy -p build -j "$(nproc)" -quiet -warnings-as-errors='*' \
-            '^(?!.*(third_party|_deps)).*$'
+          clang-tidy-23 --version
+          # A key the binary does not know makes it fall back to its default checks
+          # silently, per file; stop here instead.
+          clang-tidy-23 --verify-config
+          (cd tests && clang-tidy-23 --verify-config)
+          run-clang-tidy-23 -clang-tidy-binary clang-tidy-23 -p build -j "$(nproc)" -quiet \
+            -warnings-as-errors='*' '^(?!.*(third_party|_deps)).*$'
           echo "clang-tidy: $((SECONDS - start)) s" >> "$GITHUB_STEP_SUMMARY"
 
       # SEXTANT_MACOS_STATIC_DEPS (v1.0 steps 21.6, 22.6): FreeType and libpng

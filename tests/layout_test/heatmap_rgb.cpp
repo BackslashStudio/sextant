@@ -119,7 +119,7 @@ namespace lt {
             check(blob(low, 255, 0, 0).y > blob(low, 0, 0, 255).y, "raster: origin \"lower\" puts row 0 at the bottom");
 
             const RgbaImage bytes = render_of([](Axes& ax) { ax.imshow_rgb(kBytes, 2, 2, 3); });
-            check(bytes.pixels == up.pixels, "raster: bytes draw the same picture as [0, 1] doubles");
+            check(same_render(bytes, up), "raster: bytes draw the same picture as [0, 1] doubles");
 
             const RgbaImage half = render_of([](Axes& ax) {
                 ax.set_xlim(0, 4).set_ylim(0, 2);

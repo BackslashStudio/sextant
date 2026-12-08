@@ -68,10 +68,6 @@ namespace lt {
             d->set_xtick_format("%.1f");
         }
 
-        bool same_pixels(const RgbaImage& x, const RgbaImage& y) {
-            return x.width == y.width && x.height == y.height && x.pixels == y.pixels;
-        }
-
         bool throws_invalid(const std::function<void()>& fn) {
             try { fn(); } catch (const std::invalid_argument&) { return true; } catch (...) {}
             return false;
@@ -110,7 +106,7 @@ namespace lt {
 
             auto ref = make(2.0);
             restyle(*ref);
-            check(same_pixels(b->render_rgba(), ref->render_rgba()),
+            check(same_render(b->render_rgba(), ref->render_rgba()),
                   "style of A onto B renders as B restyled by hand");
             check(b->style_yaml() == text, "style_yaml: applying a file then writing gives it back");
         }
@@ -136,7 +132,7 @@ namespace lt {
             const auto msgs = b->apply_style_yaml(text);
             check(msgs.empty(), "state: applies clean");
             if (!msgs.empty()) std::printf("%s", joined(msgs).c_str());
-            check(same_pixels(a->render_rgba(), b->render_rgba()), "state: round-trips onto a fresh figure of the same data");
+            check(same_render(a->render_rgba(), b->render_rgba()), "state: round-trips onto a fresh figure of the same data");
             check(b->style_yaml(Figure::StyleDetail::State) == text, "state: writes back identically");
         }
 
@@ -150,7 +146,7 @@ namespace lt {
             auto b = make(1.0);
             const auto msgs = b->load_style(path);
             check(msgs.empty(), "load_style: applies clean");
-            check(same_pixels(a->render_rgba(), b->render_rgba()), "save_style / load_style round trip");
+            check(same_render(a->render_rgba(), b->render_rgba()), "save_style / load_style round trip");
             std::filesystem::remove(path);
             check(throws_runtime([&] { b->load_style(path); }), "load_style: a missing file throws runtime_error");
             try { b->load_style(path); } catch (const std::system_error& e) { check(e.code().value() == ENOENT, "load_style: a missing file carries ENOENT"); } catch (...) { check(false, "load_style: a missing file throws system_error"); }
@@ -270,7 +266,7 @@ namespace lt {
                   "window: whole-file import leaves the style the hand-restyled figure has");
             if (b->style_yaml() != ref->style_yaml())
                 std::printf("--- imported\n%s--- by hand\n%s", b->style_yaml().c_str(), ref->style_yaml().c_str());
-            check(same_pixels(b->render_rgba(), ref->render_rgba()),
+            check(same_render(b->render_rgba(), ref->render_rgba()),
                   "window: whole-file import renders as the figure restyled by hand");
 
             // One entry onto another axes of the same kind (cell 0's file onto
@@ -294,7 +290,7 @@ namespace lt {
                 if (auto drained = box.load_and_clear()) fi.apply_edits(std::move(*drained));
                 fi.apply_edits_and_publish();
             }
-            check(!same_pixels(c->render_rgba(), make(1.0)->render_rgba()),
+            check(!same_render(c->render_rgba(), make(1.0)->render_rgba(), true),
                   "window: one entry changed the figure");
 
             // Mismatches are messages, bad documents throw.

@@ -73,6 +73,11 @@ function(sextant_warnings target)
     else()
         # -Wshadow matches what MSVC's /W4 already reports (C4456/C4458).
         set(_w -Wall -Wextra -Wpedantic -Wshadow -Wno-missing-field-initializers)
+        # GCC 13's -Wdangling-reference flags every `const T& x = visit_cell(fa, lambda)`, though the lambda
+        # returns a member of `fa`; GCC 14 no longer does (CI's ubuntu-24.04 g++ is 13).
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
+            list(APPEND _w -Wno-dangling-reference)
+        endif()
         set(_werr -Werror)
     endif()
     if(SEXTANT_WARNINGS_AS_ERRORS)

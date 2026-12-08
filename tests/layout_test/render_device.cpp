@@ -36,36 +36,6 @@ namespace lt {
             return fs;
         }
 
-        // The same picture: byte-identical where the renderer repeats itself,
-        // else at most 1% of pixels off by at most 8 levels. Looser on count than
-        // same_picture()'s 0.1%: on Apple's software renderer a figure with
-        // contour labels, drawn again through a warm device, had 0.22% of pixels
-        // off by 1 level (CI); a real difference moves far more, or by more.
-        // On a mismatch it prints how many pixels differ and by how much, unless
-        // `quiet` (a control that expects one).
-        bool same_rgba(const RgbaImage& a, const RgbaImage& b, bool quiet = false) {
-            if (a.width != b.width || a.height != b.height || a.pixels.size() != b.pixels.size()) {
-                if (quiet) return false;
-                std::printf("    sizes differ: %dx%d vs %dx%d\n", a.width, a.height, b.width, b.height);
-                return false;
-            }
-            std::size_t off = 0;
-            int worst = 0;
-            for (std::size_t i = 0; i < a.pixels.size(); i += 4) {
-                int px = 0;
-                for (int c = 0; c < 4; ++c)
-                    px = std::max(px, std::abs(int(a.pixels[i + c]) - int(b.pixels[i + c])));
-                if (px > 0) ++off;
-                worst = std::max(worst, px);
-            }
-            const std::size_t n = a.pixels.size() / 4;
-            const bool same = renderer_repeats_exactly() ? off == 0
-                                                         : worst <= 8 && off * 100 <= n;
-            if (!same && !quiet)
-                std::printf("    %zu of %zu pixels differ, by up to %d levels\n", off, n, worst);
-            return same;
-        }
-
         int loader_calls = 0;
         void* counting_loader(const char*) {
             ++loader_calls;
@@ -130,7 +100,7 @@ namespace lt {
                 DataRenderer data;
                 on_b = render_figure_rgba(dev, data, fs, W, H, 2);
             }
-            check(same_rgba(on_a, on_b),
+            check(same_render(on_a, on_b),
                   "host context: the picture is the same as on another context of its own");
         }
         check(live_window_count() == base, "host context: both windows are gone afterwards");
@@ -173,7 +143,7 @@ namespace lt {
             DataRenderer d;
             alone2 = render_figure_rgba(dev, d, f2, W, H, 1);
         }
-        check(!same_rgba(alone1, alone2, true), "two figures: (control) the two figures differ");
+        check(!same_render(alone1, alone2, true), "two figures: (control) the two figures differ");
 
         RenderDevice dev;
         {
@@ -181,8 +151,8 @@ namespace lt {
             DataRenderer d1, d2;
             bool ok = true;
             for (int round = 0; round < 3; ++round) {
-                ok = ok && same_rgba(render_figure_rgba(dev, d1, f1, W, H, 1), alone1);
-                ok = ok && same_rgba(render_figure_rgba(dev, d2, f2, W, H, 1), alone2);
+                ok = ok && same_render(render_figure_rgba(dev, d1, f1, W, H, 1), alone1);
+                ok = ok && same_render(render_figure_rgba(dev, d2, f2, W, H, 1), alone2);
             }
             check(ok, "two figures: alternating through one device, each with its own "
                       "DataRenderer, each draws as it does alone");
@@ -193,8 +163,8 @@ namespace lt {
             DataRenderer shared;
             bool ok = true;
             for (int round = 0; round < 3; ++round) {
-                ok = ok && same_rgba(render_figure_rgba(dev, shared, f1, W, H, 1), alone1);
-                ok = ok && same_rgba(render_figure_rgba(dev, shared, f2, W, H, 1), alone2);
+                ok = ok && same_render(render_figure_rgba(dev, shared, f1, W, H, 1), alone1);
+                ok = ok && same_render(render_figure_rgba(dev, shared, f2, W, H, 1), alone2);
             }
             check(ok, "two figures: even one DataRenderer shared by both draws each correctly");
         }

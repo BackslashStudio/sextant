@@ -251,10 +251,6 @@ namespace lt {
             }
         }
 
-        bool same_pixels(const RgbaImage& a, const RgbaImage& b) {
-            return a.width == b.width && a.height == b.height && a.pixels == b.pixels;
-        }
-
         void caches(RenderDevice& dev, DataRenderer& data) {
             auto fig = Figure::create();
             fig->resize(W, H);
@@ -304,7 +300,7 @@ namespace lt {
             // ... and then they are what a fresh renderer draws.
             DataRenderer fresh;
             const Shot exact = shoot(dev, fresh, *fig);
-            check(same_pixels(released.img, exact.img), "polar dashes: exact again after the drag (same pixels as a fresh renderer)");
+            check(same_render(released.img, exact.img), "polar dashes: exact again after the drag (same pixels as a fresh renderer)");
 
             // A changed point set rebuilds the buffers.
             const auto n0 = PolarRenderer::uploads();

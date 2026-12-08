@@ -152,7 +152,7 @@ namespace lt {
             p.sizes = {30.0, 30.0};
             const std::vector<double> x2{3.0, 7.0};
             const RgbaImage a = row_of(x2, u)->render_rgba(), b = row_of(x2, p)->render_rgba();
-            check(a.pixels == b.pixels, "sizes all equal to `size` render byte-identically to it");
+            check(same_render(a, b), "sizes all equal to `size` render the same picture as it");
             check(row_of(x2, u)->render_svg().svg == row_of(x2, p)->render_svg().svg,
                   "...and write the same SVG");
 

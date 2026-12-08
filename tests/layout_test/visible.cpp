@@ -17,10 +17,6 @@ namespace lt {
         constexpr Color kRed{1.0f, 0.0f, 0.0f, 1.0f};
         constexpr Color kGreen{0.0f, 0.6f, 0.0f, 1.0f};
 
-        bool same(const RgbaImage& a, const RgbaImage& b) {
-            return a.width == b.width && a.height == b.height && a.pixels == b.pixels;
-        }
-
         bool same(Range a, Range b) { return a.lo == b.lo && a.hi == b.hi; }
 
         template <class F>
@@ -100,7 +96,7 @@ namespace lt {
         {
             std::shared_ptr<Axes> a, b;
             auto with = figure_2d(true, a), without = figure_2d(false, b);
-            check(same(with->render_rgba(), without->render_rgba()),
+            check(same_render(with->render_rgba(), without->render_rgba()),
                   "2D: every kind hidden, the raster is the figure without them (limits, legend, colorbars)");
             check(with->render_svg().svg == without->render_svg().svg,
                   "2D: and so is the SVG, byte for byte");
@@ -222,7 +218,7 @@ namespace lt {
         {
             std::shared_ptr<Axes3D> a, b;
             auto with = figure_3d(true, a), without = figure_3d(false, b);
-            check(same(with->render_rgba(), without->render_rgba()),
+            check(same_render(with->render_rgba(), without->render_rgba()),
                   "3D: every kind hidden, the raster is the figure without them");
             check(with->render_svg().svg == without->render_svg().svg, "3D: and so is the SVG");
             check(same(a->xlim(), b->xlim()) && same(a->ylim(), b->ylim()) && same(a->zlim(), b->zlim()),

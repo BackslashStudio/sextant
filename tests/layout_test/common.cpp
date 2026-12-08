@@ -132,6 +132,27 @@ namespace lt {
         return d;
     }
 
+    bool same_render(const sextant::RgbaImage& a, const sextant::RgbaImage& b, bool quiet) {
+        if (a.width != b.width || a.height != b.height || a.pixels.size() != b.pixels.size()) {
+            if (!quiet) std::printf("    sizes differ: %dx%d vs %dx%d\n", a.width, a.height, b.width, b.height);
+            return false;
+        }
+        std::size_t off = 0;
+        int worst = 0;
+        for (std::size_t i = 0; i + 3 < a.pixels.size(); i += 4) {
+            int px = 0;
+            for (std::size_t c = 0; c < 4; ++c)
+                px = std::max(px, std::abs(int(a.pixels[i + c]) - int(b.pixels[i + c])));
+            if (px > 0) ++off;
+            worst = std::max(worst, px);
+        }
+        const std::size_t n = a.pixels.size() / 4;
+        const bool same = renderer_repeats_exactly() ? off == 0 : off * 100 <= n;        if (off > 0 && !quiet)
+            std::printf("    %zu of %zu pixels differ, by up to %d levels (%s)\n", off, n, worst,
+                        gl_renderer().c_str());
+        return same;
+    }
+
     bool same_picture(const std::string& a_png, const std::string& b_png) {
         auto slurp = [](const std::string& p) {
             std::ifstream f(p, std::ios::binary);

@@ -138,7 +138,7 @@ bool tick_look_table(AxesStyle& s, int axes, int locked, bool minor, bool is3d, 
     ImGui::TableNextColumn();
     for (int c = 0; c < 1 + axes; ++c) {
         ImGui::TableNextColumn();
-        ImGui::TextDisabled("%s", polar && c < 3 ? kPolarHead[c] : kHead[c]);
+        ImGui::TextDisabled("%s", polar && c < 3 ? kPolarHead[c] : c < 4 ? kHead[c] : "");
         if (c > 0 && c - 1 == locked && ImGui::IsItemHovered())
             ImGui::SetTooltip("This axis is the host's: see Host.");
     }

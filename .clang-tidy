@@ -26,6 +26,5 @@ Checks: >
   -performance-inefficient-string-concatenation,
   misc-redundant-expression
 HeaderFilterRegex: '.*[/\\](include[/\\]sextant|src|tests)[/\\].*'
-ExcludeHeaderFilterRegex: '.*[/\\]third_party[/\\].*'
 WarningsAsErrors: ''
 ...
