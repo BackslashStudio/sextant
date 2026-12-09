@@ -16,6 +16,7 @@ field the panels edit is in [reference.md](reference.md).
 - [Data panel](#data-panel)
 - [3D cells](#3d-cells)
 - [Edits and your program](#edits-and-your-program)
+- [Style files](#style-files)
 - [Recipes](#recipes)
 - [Looks and sizes](#looks-and-sizes)
 - [Known limits](#known-limits)
@@ -74,7 +75,7 @@ fig->show();
 | **Cosmetic panel** | The *axes*: titles, limits, ticks, grid, frame, legend, colorbar. The figure: suptitle, margins, gaps. In 3D: the camera and the box |
 | **Data panel** | One tab per *plot object*: its appearance and its data as a table |
 | **Plot** | The picture. Click a subplot to select it; navigate with the mouse |
-| **Menu bar** | Save, resize, show or hide either panel, navigation, hints and the subplot selector |
+| **Menu bar** | Save, resize, style files, show or hide either panel, navigation, hints and the subplot selector |
 
 **One rule decides where a control is: an object that has a tab in the Data panel
 is edited in that tab and nowhere else.** The Cosmetic panel never lists your
@@ -170,21 +171,24 @@ the grid moves.
 ## Data panel
 
 Each plot object in the selected subplot has a tab: every plotting call's object
-(lines, markers, bars, heatmaps and images, contours, fills, arrows, reference lines
-and bands, shapes, pies), and every text or annotation. In 3D, so does every object
+(lines, markers, bars, stacks and stacked bars, heatmaps and images, contours, fills,
+arrows, reference lines and bands, shapes, pies), and every text or annotation. In 3D, so does every object
 and plane; in a polar cell, the θ and r columns stand in for x and y.
 
 A tab has two parts:
 
 **Appearance** (a collapsible header, open by default) carries every option the
 plotting call takes, except per-point data: colour and alpha, width and line
-style, marker and size and outline, bar width and edges, colormap with *Reversed*,
+style, marker and size and outline (a line's markers too), bar width and edges, colormap with *Reversed*,
 `vmin`/`vmax` and the **Norm** (with its *Centre* or bounds), a heatmap's origin and
 contour levels, error-bar styling, the legend key and its name, and the colorbar.
 A *Legend key* box with no name says so, since a key needs a name to be drawn.
 Beside *Visible*, a **Z-order** field moves the object up or down the draw order.
 A norm that stops fitting after an edit (a log norm whose range reaches 0) draws as
 linear until it fits again.
+A stack or stacked-bar tab lists one colour per layer, named as the layer's column,
+with the alpha, the orientation and the outline (a stack's draw style, a stacked bar's
+width as a fraction of the spacing) the layers share.
 
 **The table** holds the object's data.
 
@@ -206,7 +210,7 @@ it unchanged does not round the data.
 
 ### Adding and removing points
 
-A line, scatter, bar or `scatter_z` table has a gutter on the left that stays put
+A line, scatter, bar, `scatter_z`, stack or stacked-bar table has a gutter on the left that stays put
 when the table scrolls sideways:
 
 - **+** inserts a point after that row. It starts as a copy of the row above, so
@@ -318,6 +322,30 @@ while (!fig->wait_closed(1.0 / 30)) {
 ```
 
 ![A moving plot, edited while it runs](images/panels/live.gif)
+
+---
+
+## Style files
+
+**File → Export Style...** writes the figure's looks to a YAML file you can apply to
+another figure; **File → Import Style...** applies one to this figure. Both open one
+small dialog: a **File** path, and a **Scope**, *Whole figure* or *One axes* (with an
+**Axes** list, starting on the selected subplot). One axes leaves out the figure's
+own settings: suptitle, background, margins and gaps.
+
+| Export **Content** | Writes |
+|---|---|
+| *Style* | The looks only: options, scales, grid, legend, camera |
+| *State* | The style plus titles (the suptitle too, for the whole figure), limits and tick positions |
+
+On import, *Whole file* applies the file as it is, and *Into one axes* applies the
+file's entry for that axes (or its only one) to the axes chosen. What the file does
+not mention stays as it is. The dialog reports what it wrote or applied, and lists
+whatever it skipped (an axes or plot the figure lacks, a bad value). A file that is
+not a style file, or is of a newer format, applies nothing and says why.
+
+The files are the same as `Figure::save_style()` and `load_style()` write and read
+from code; see the [API guide](api.md#style-files).
 
 ---
 

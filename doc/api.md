@@ -17,10 +17,10 @@ own page, **[3d.md](3d.md)**; every option struct and enum is tabulated in
 - [2D plot types](#2d-plot-types): [line](#line) · [scatter](#scatter) ·
   [scatter_z](#scatter_z) · [bar](#bar) · [hist](#hist) · [heatmap and imshow](#heatmap-and-imshow) ·
   [imshow_rgb](#imshow_rgb) · [heatmap_rec](#heatmap_rec) · [heatmap_tri](#heatmap_tri) · [hist2d](#hist2d) ·
-  [fill](#fill) · [stack](#stack) · [quiver](#quiver) · [axline and axspan](#axline-and-axspan) ·
+  [fill](#fill) · [stack](#stack) · [bar_stack](#bar_stack) · [quiver](#quiver) · [axline and axspan](#axline-and-axspan) ·
   [shapes](#shapes) · [pie](#pie)
 - [Error bars](#error-bars)
-- [Contours](#contours): [on a heatmap](#contour-lines-on-a-heatmap) · [contour and contourf](#contour-and-contourf)
+- [Contours](#contours): [on a heatmap](#contour-lines-on-a-heatmap) · [contour](#contour)
 - [Colormaps](#colormaps): [colour norms](#colour-norms)
 - [Titles, legends, colorbars and ticks](#titles-legends-colorbars-and-ticks)
 - [Scales, shared and twin axes](#scales-shared-and-twin-axes): [log and symlog](#log-and-symlog-axes) ·
@@ -31,6 +31,7 @@ own page, **[3d.md](3d.md)**; every option struct and enum is tabulated in
   [sizing a figure](#sizing-a-figure)
 - [Polar axes](#polar-axes)
 - [Saving and exporting](#saving-and-exporting)
+- [Style files](#style-files)
 - [The interactive window](#the-interactive-window)
 - [Text and annotations](#text-and-annotations)
 - [Math in text](#math-in-text)
@@ -148,8 +149,18 @@ carries on across the seam.
 `DrawStyle::StepsPre`, `StepsMid` or `StepsPost` put the riser before, between or
 after each point. The vertices, hover and picks are still the data's.
 
-Lines are the type that scales: a million points pans and zooms. There is no
-marker option; use `scatter()` on the same data for a marked series.
+**Markers on a line.** `marker` (a `MarkerStyle`, `None` by default) and
+`markersize` (a diameter in pixels) draw a marker at each point in the line's
+colour, over the stroke, as matplotlib's `plot(x, y, 'o-')`; the legend key shows
+the stroke with its marker. With `LineStyle::None` the markers draw alone. For
+outlines, hollow markers or a size per point use `scatter()` on the same data.
+`PolarAxes::plot()` ignores them.
+
+```cpp
+ax->line(t, volts, {.name = "sampled", .marker = sextant::MarkerStyle::Circle, .markersize = 8.0f});
+```
+
+Lines are the type that scales: a million points pans and zooms.
 
 ### scatter
 
@@ -241,9 +252,10 @@ Negative heights draw downward from zero. Name the positions with
 
 **Horizontal and stacked bars.** `orientation = Orientation::Horizontal` lays the
 bars along x (matplotlib's `barh`: positions on y, `height` the length), and
-`bottom` sets where each bar starts, one value or one per bar. Stacking is a bar
-call per layer, each with the previous tops as `bottom`; error bars hang off the
-bar's end, and `BarData::bottom` reads and sets the bases.
+`bottom` sets where each bar starts, one value or one per bar; error bars hang off
+the bar's end, and `BarData::bottom` reads and sets the bases. Stacking by hand is a
+bar call per layer, each with the previous tops as `bottom`; [`bar_stack()`](#bar_stack)
+does it in one object.
 
 ```cpp
 ax->bar(pos, a, {.color = Color::Blue, .orientation = Orientation::Horizontal, .name = "a"})
@@ -256,19 +268,21 @@ ax->bar(pos, a, {.color = Color::Blue, .orientation = Orientation::Horizontal, .
 ### hist
 
 A histogram is a bar plot whose bars come from binning, so it takes both option
-structs:
+structs. It is a free function, declared in `<sextant/derived.h>` (which
+`sextant.h` includes), that takes the axes first and returns it:
 
 ```cpp
-Axes& hist(std::span<const double> data, int bins = 10,
+Axes& hist(Axes& ax, std::span<const double> data, int bins = 10,
            BarOptions  bar_opts  = {.width = 1.0f},
            HistOptions hist_opts = {});
 ```
 
 ```cpp
-ax->hist(a, 40, {.color = sextant::Color::Blue, .width = 1.0f, .alpha = 0.6f,
-                 .name = "A"}, {.density = true})
-   .hist(b, 40, {.color = sextant::Color::Orange, .width = 1.0f, .alpha = 0.6f,
-                 .name = "B"}, {.density = true});
+sextant::hist(*ax, a, 40, {.color = sextant::Color::Blue, .width = 1.0f, .alpha = 0.6f,
+                           .name = "A"}, {.density = true});
+sextant::hist(*ax, b, 40, {.color = sextant::Color::Orange, .width = 1.0f, .alpha = 0.6f,
+                           .name = "B"}, {.density = true})
+    .legend();
 ```
 
 ![two overlaid densities](images/docs/hist.png)
@@ -283,6 +297,9 @@ yourself whenever you pass bar options to `hist()`.
 
 `hist()` takes no error bars: a bin height is a count sextant derived, not
 something you measured. `BarOptions::orientation` and `bottom` apply to it too.
+The result is an ordinary bar: it reads back through `bar_data()` (bin centres and
+counts), picks as `PickKind::Bar` and is removed as one. Empty data or `bins < 1`
+adds nothing.
 
 ### heatmap and imshow
 
@@ -290,8 +307,11 @@ something you measured. `BarOptions::orientation` and `bottom` apply to it too.
 Axes& heatmap(std::span<const double> data, int rows, int cols,
               Range xrange, Range yrange, HeatmapOptions opts = {});
 
-Axes& imshow(std::span<const double> data, int rows, int cols,
-             HeatmapOptions opts = {});
+// <sextant/derived.h>, free functions:
+Axes&    imshow(Axes& ax, std::span<const double> data, int rows, int cols,
+                HeatmapOptions opts = {});
+Plane2D& imshow(Plane2D& plane, std::span<const double> data, int rows, int cols,
+                HeatmapOptions opts = {});
 ```
 
 ```cpp
@@ -302,7 +322,7 @@ ax->heatmap(field, 90, 140, {400.0, 700.0}, {-1.0, 1.0},
    .set_xtitle("wavelength (nm)");
 
 // Or, when the indices *are* the coordinates:
-ax->imshow(field, rows, cols, {.colorbar = true});
+sextant::imshow(*ax, field, rows, cols, {.colorbar = true});
 ```
 
 ![a heatmap over a real extent](images/docs/heatmap.png)
@@ -314,7 +334,7 @@ are stored in single precision.
 **outer edges** of the mesh, not cell centres, so a cell is `(hi - lo) / count`
 across and a tick at 3 falls on the boundary between two cells. The mesh is
 uniform; there is no per-cell coordinate vector. `imshow()` is the case
-`{0, cols}` by `{0, rows}`: one unit per cell.
+`{0, cols}` by `{0, rows}`: one unit per cell, a heatmap for read-back and picks.
 
 A reversed range (`lo > hi`) mirrors that axis. A degenerate (`lo == hi`) or
 non-finite one throws.
@@ -422,7 +442,10 @@ per vertex: hover shows the interpolated value and the nearest vertex's label).
 
 It is a kind of its own: `heatmap_tri_count()`, `heatmap_tri_data(i)`
 (`HeatmapTriData`), `set_heatmap_tri_data(i, …)` with or without new triangles,
-`set_heatmap_tri_visible()` and `PickKind::HeatmapTri`. `heatmap_tri(x, y, values,
+`set_heatmap_tri_visible()` and `PickKind::HeatmapTri`. Without new triangles,
+`set_heatmap_tri_data(i, x, y, values)` keeps the triangles while x and y are
+unchanged and triangulates the points again when they move, so the vertex count may
+change. `heatmap_tri(x, y, values,
 {})` is ambiguous between the two forms: leave the options out or name a field.
 Mismatched lengths, fewer than 3 vertices, non-finite x or y, an index past the last
 vertex or an index count that is not a multiple of 3 throw `std::invalid_argument`.
@@ -430,13 +453,16 @@ vertex or an index count that is not a multiple of 3 throw `std::invalid_argumen
 
 ### hist2d
 
+A free function in `<sextant/derived.h>`, as `hist()`:
+
 ```cpp
-Axes& hist2d(std::span<const double> x, std::span<const double> y, Hist2dOptions opts = {});
+Axes& hist2d(Axes& ax, std::span<const double> x, std::span<const double> y,
+             Hist2dOptions opts = {});
 ```
 
 ```cpp
-ax->hist2d(px, py, {.xbins = 40, .ybins = 30, .cmin = 1.0,      // empty bins left blank
-                    .norm = sextant::ColorNorm::log(), .colorbar = true});
+sextant::hist2d(*ax, px, py, {.xbins = 40, .ybins = 30, .cmin = 1.0,   // empty bins left blank
+                              .norm = sextant::ColorNorm::log(), .colorbar = true});
 ```
 
 As matplotlib's `hist2d`: counts the points in each bin and adds a heatmap, or a
@@ -482,8 +508,8 @@ read and replace it, and the Data panel edits it. `Plane2D` has `fill()` too.
 
 ### stack
 
-Stacked areas, as matplotlib's `stackplot`: one fill per layer, each from the top of
-the layers below it.
+Stacked areas, as matplotlib's `stackplot`: each layer fills from the top of the
+layers below it.
 
 ```cpp
 Axes& stack(std::span<const double> x, std::span<const std::vector<double>> ys,
@@ -497,11 +523,47 @@ ax->stack(t, layers, {.baseline = StackBaseline::Wiggle, .names = {"a", "b", "c"
 ![a stack on a zero baseline, and a streamgraph](images/docs/stack.png)
 
 `baseline` is `Zero`, `Sym` (centred on zero), `Wiggle` or `WeightedWiggle`
-(streamgraphs). `colors` and `names` take one entry per layer, and `alpha`,
-`edgecolor`, `linewidth`, `linestyle` and `drawstyle` apply to all. The curves are
-computed once: afterwards each layer is an ordinary fill, read back and edited as
-one, and editing a layer does not restack the rest. A NaN carries up the stack.
-`Plane2D` has `stack()` too.
+(streamgraphs). `colors` and `names` take one entry per layer (the legend lists
+`names`), and `alpha`, `edgecolor`, `linewidth`, `linestyle` and `drawstyle` apply
+to all; `name` names the stack itself, in the Data panel and the hover. Layers of
+another length throw `std::invalid_argument`. A NaN carries up the stack.
+
+A stack is **one object**, a kind of its own: `stack_count()`, `stack_data(i)`
+(`StackData`: `x` and the layers `ys` as given, not stacked), `set_stack_data(i, …)`,
+`set_stack_visible()`, and `PickKind::Stack` with the layer in `pick_index`. The
+curves are worked out from the layers when drawn, so editing a layer restacks the
+ones above it. It is not a fill: `fill_count()` does not count it. `Plane2D` has
+`stack()` too.
+
+### bar_stack
+
+Stacked bars, one object for all the layers:
+
+```cpp
+Axes& bar_stack(std::span<const double> x, std::span<const std::vector<double>> heights,
+                BarStackOptions opts = {});
+```
+
+```cpp
+std::vector<std::vector<double>> sales = {north, south, west};   // one value per quarter each
+ax->bar_stack(quarter, sales, {.names = {"north", "south", "west"}, .width = 0.6f})
+   .legend();
+```
+
+Layer *k*'s bar *i* sits on the layers below it, `heights[k]` giving one value per
+position of `x`. Positive heights stack up from the bar's `bottom` (empty: 0, one
+value for every bar, or one per bar) and negative ones down from it, each on its own
+side; a NaN height draws no bar. `orientation = Orientation::Horizontal` lies the
+bars on y and stacks them along x. `colors` and `names` take one entry per layer, as
+for `stack()`; `width`, `alpha`, `edgecolor` and `linewidth` apply to every layer,
+`name` names the stack itself, and `hint_labels` take one entry per bar position.
+A layer of another length throws `std::invalid_argument`. It takes no error bars.
+
+It is a kind of its own: `bar_stack_count()`, `bar_stack_data(i)` (`BarStackData`:
+`x`, the `heights` as given and `bottom`), `set_bar_stack_data(i, …)`,
+`set_bar_stack_visible()`, and `PickKind::BarStack` with the layer in `pick_row` and
+the bar in `pick_col`; the hover names the layer. It is restacked when drawn, so
+editing a layer moves the ones above it. `Plane2D` has `bar_stack()` too.
 
 ### quiver
 
@@ -675,7 +737,8 @@ overload that takes no error bars, and the fields are spans, so name vectors
 rather than writing braced lists in place.
 
 `line`, `scatter`, `scatter_z` and `bar` take error bars in both directions;
-`hist` takes none. Every non-empty span must hold exactly one entry per point, or
+`hist` takes none. They can also be added, read back, replaced or removed after the
+call: see [reading back](#reading-back). Every non-empty span must hold exactly one entry per point, or
 the call throws. Without box data in a direction, the box is `boxwidth` pixels
 across. Automatic limits widen to fit the bars, so nothing is clipped. Hovering a
 point shows its offsets: `y=2.5 box ±0.3 cap +0.6/-0.5`.
@@ -715,38 +778,37 @@ Lines pass through **cell centres**, so a contour stops half a cell inside the
 image, and a heatmap smaller than 2×2 traces nothing. The traced geometry is in
 data space, so it follows the extent you gave the heatmap. `origin` is honoured.
 
-### contour and contourf
+### contour
 
 ```cpp
 Axes& contour(std::span<const double> x, std::span<const double> y, std::span<const double> z,
               ContourOptions opts = {});
-Axes& contourf(std::span<const double> x, std::span<const double> y, std::span<const double> z,
-               ContourOptions opts = {});
 ```
 
 ```cpp
-ax->contourf(xs, ys, z, {.nlevels = 10, .cmap = sextant::Colormap::RdBu, .colorbar = true})
+ax->contour(xs, ys, z, {.nlevels = 10, .filled = true,             // contourf
+                        .cmap = sextant::Colormap::RdBu, .colorbar = true})
    .contour(xs, ys, z, {.nlevels = 10, .line_color = Color::Black, .linewidth = 0.8f,
                         .labels = true});
 ```
 
-As matplotlib's `contour` / `contourf` with 1D x and y: `z` is row-major, one value
-per grid point (`z[i * x.size() + j]` at `(x[j], y[i])`), NaN allowed (its squares
+As matplotlib's `contour` with 1D x and y, and with `filled = true` its
+`contourf`: `z` is row-major, one value per grid point (`z[i * x.size() + j]` at `(x[j], y[i])`), NaN allowed (its squares
 are left out). x and y are finite and strictly monotone. `ContourOptions` sets
 `levels` (or `nlevels` nice values over z's range, 7 by default), the colormap,
 `norm`, `vmin` / `vmax`, `line_color` (one colour for every line), `linewidth`,
 `labels` and `fontsize`, colorbar, name, `visible` and `zorder`.
 
-A line is coloured at its level, a band at its midpoint. A `contourf` leaves values
-outside the first..last level unfilled and has a stepped colorbar, and a `contour`
-over a `contourf` of the same data follows the band edges. Labels break each line at
+A line is coloured at its level, a band at its midpoint. A filled contour leaves
+values outside the first..last level unfilled and has a stepped colorbar, and contour
+lines over filled contours of the same data follow the band edges. Labels break each line at
 its level. On a plane the lines are drawn without labels.
 
 It is a kind of its own: `contour_count()`, `contour_data(i)` (`ContourData`),
 `set_contour_data(i, …)` with or without new levels, `set_contour_visible()` and
 `PickKind::Contour`. Hover shows a band's value and levels, or a line's level. Wrong
 lengths, unordered or non-finite x or y, a non-finite level, `nlevels` out of range
-or a norm that doesn't fit throw `std::invalid_argument`. `Plane2D` has both.
+or a norm that doesn't fit throw `std::invalid_argument`. `Plane2D` has it too.
 
 ---
 
@@ -1076,7 +1138,7 @@ auto fig = sextant::Figure::create({.width = 1000, .height = 620,
                                     .subplot_row_gap = 10.0f});
 
 fig->add_subplot(2, 3, {1, 3})->line(x, y);   // the whole top row
-fig->add_subplot(4)->hist(n, 30);             // the grid shape is known by now
+sextant::hist(*fig->add_subplot(4), n, 30);   // the grid shape is known by now
 fig->add_subplot(5)->bar(bx, bh);
 fig->add_subplot(6)->heatmap(f, 40, 40, {-2, 2}, {-2, 2});
 ```
@@ -1288,6 +1350,48 @@ the program.
 
 ---
 
+## Style files
+
+A figure's looks can be written out as a readable YAML file and applied to another
+figure, shown or not:
+
+```cpp
+std::string style_yaml(StyleDetail detail = StyleDetail::Style) const;
+std::vector<std::string> apply_style_yaml(std::string_view yaml);
+void save_style(std::string_view path, StyleDetail detail = StyleDetail::Style) const;
+std::vector<std::string> load_style(std::string_view path);
+```
+
+```cpp
+fig->save_style("house.yaml");                                         // the looks only
+fig->save_style("run41.yaml", sextant::Figure::StyleDetail::State);    // and titles, limits, size
+
+auto other = sextant::Figure::create();
+other->axes()->line(x, y);
+for (const std::string& m : other->load_style("house.yaml"))
+    std::printf("skipped: %s\n", m.c_str());
+```
+
+`StyleDetail::Style` is how the figure looks: margins, gaps and background, each
+axes' style, grid, legend, colorbars, scales, tick formats and aspect, the 3D camera
+and box, polar rings, and every plot object's options. `State` adds what is
+content-like: titles and the suptitle, limits, tick positions and labels, and the
+figure size. Plot data is never written, nor annotation text or `dpi`. The file
+starts with `sextant_style: 1`, its format version. `style_yaml()` reads a shown
+figure with the window's pending edits folded in, as `refresh()` does.
+
+`apply_style_yaml()` and `load_style()` match axes by cell, then by kind, and plot
+objects by kind and index. What the file names and this figure lacks (another grid
+shape, a missing axes, fewer plots) and any bad value are skipped and described in
+the returned messages (empty: everything applied); what the file does not mention is
+left alone. On a shown figure the result is published, as `refresh()` does. Text
+that is not YAML, not a sextant style file, or a newer format version than this
+library reads throws `std::invalid_argument`; a file that cannot be read or written
+throws `std::system_error`. The window does the same from **File → Export Style…**
+and **Import Style…**.
+
+---
+
 ## The interactive window
 
 `fig->show()` opens a window with a **Cosmetic** panel and a **Data** panel
@@ -1300,6 +1404,7 @@ docked beside the plot. It always runs on its own thread.
 | **File → Save** | Write PNG or SVG at a chosen size, or at a chosen *plot-frame* size |
 | **File → Resize to plot frame** | Resize the live window so a plot area hits a target |
 | **File → Refit layout** | Re-measure tick labels after panning has widened them |
+| **File → Export Style… / Import Style…** | Write or apply a [style file](#style-files), for the whole figure or one axes, Style or State |
 | **View → Cosmetic Panel / Data Panel** | Show or hide either panel |
 | **Edit → Navigate** | Pan, zoom, box-zoom and orbit with the mouse |
 | **Edit → Back / Forward / Home** | Step through the views: pans, zooms, boxes and 3D camera moves |
@@ -1511,12 +1616,12 @@ either way, and a callback cannot suppress sextant's own handling.
 **Picking.** A press on a plot object also sends one `Pick` event. A point, marker,
 arrow or path vertex within the **pick radius** answers first, the nearest
 (`FigureOptions::pick_radius`, 12 pixels by default, or `Figure::set_pick_radius()`);
-otherwise the topmost bar, fill, heatmap cell, triangle, contour band, shape or pie
-slice the press is *inside*, whose position is the event's `xdata` / `ydata`. The
+otherwise the topmost bar, fill, stack layer, heatmap cell, triangle, contour band,
+shape or pie slice the press is *inside*, whose position is the event's `xdata` / `ydata`. The
 event carries:
 
 - `pick_kind`: `Line`, `Scatter`, `ScatterZ`, `Bar`, `Heatmap`, `HeatmapTri`,
-  `Contour`, `Quiver`, `Fill`, `Poly`, `Circle`, `Wedge`, `Pie`; `Bar3D`, `Surface`,
+  `Contour`, `Quiver`, `Fill`, `Stack`, `BarStack`, `Poly`, `Circle`, `Wedge`, `Pie`; `Bar3D`, `Surface`,
   `SurfaceTri`, `Scatter3D`, `Line3D`, `Quiver3D`.
 - `pick_object`: the object's [`ObjectId`](#objects-and-ids) (0 = none).
   `find_object(id)` on the axes, or on the `Plane2D`, gives its kind and its index
@@ -1524,8 +1629,9 @@ event carries:
   removed since. An id stays valid when other objects are removed.
 - `pick_index`: the point, bar, marker or vertex; the flat cell index of a heatmap
   or `bar3d`; a fill's segment *i*, between its points *i* and *i* + 1; a triangle
-  heatmap's triangle; a contour's level, or a filled contour's band; a pie's slice.
-  `pick_row` / `pick_col` for the grids.
+  heatmap's triangle; a contour's level, or a filled contour's band; a pie's slice; a
+  stack's layer; a bar stack's flat index (layer × bars + bar). `pick_row` /
+  `pick_col` for the grids, and a bar stack's layer and bar.
 - `pick_plane`: the plane's `ObjectId` for an object on a `Plane2D` (0 otherwise);
   `Axes3D::plane_index(id)` gives its index in `plane_at()`.
 - `pick_twin`: in a cell with twins, the axes to ask `find_object()`: 0 the axes'
@@ -1578,11 +1684,14 @@ while (!fig->wait_closed(1.0 / 60)) {   // until the user closes the window
 options, the axes' titles, limits and styles, and anything edited in the window.
 It exists for every kind (`set_line_data`, `set_scatter_data`,
 `set_scatter_z_data`, `set_bar_data`, `set_heatmap_data`, `set_fill_data`,
-`set_quiver_data`, `set_axline_data`, `set_axspan_data`, and the 3D ones), in two
+`set_stack_data`, `set_bar_stack_data`, `set_quiver_data`, `set_axline_data`,
+`set_axspan_data`, and the 3D ones), in two
 forms: the plotting call's own arguments as spans, or the struct `<kind>_data(i)`
 returns. It checks the data as the plotting call would and throws without
 changing anything if it is bad. Error bars and `hint_labels` stay while the point
-count is unchanged and are dropped otherwise.
+count is unchanged and are dropped otherwise; to change the count and keep error
+bars, pass them along: `set_line_data(i, data, err)` (see
+[reading back](#reading-back)).
 
 **Waiting for the window.**
 
@@ -1644,8 +1753,8 @@ end-to-end cost.
 ## Objects and ids
 
 Every object a plotting call makes has an **`ObjectId`** (an integer, never reused;
-0 means none). `last_object()` is the id of the object the latest call made (the last
-layer for `stack()`); keep it to change or remove the object later:
+0 means none). `last_object()` is the id of the object the latest call made; keep
+it to change or remove the object later:
 
 ```cpp
 ax->line(x, y, {.name = "fit"});
@@ -1690,16 +1799,15 @@ sextant::LineData d = ax->line_data(0);   // a copy: d.x, d.y
 
 Every kind has a `<kind>_count()` and a `<kind>_data(i)` returning a copy in a
 struct named after the kind (`LineData`, `ScatterData`, `ScatterZData`,
-`BarData`, `HeatmapData`, `HeatmapTriData`, `ContourData`, `FillData`, `QuiverData`,
-`AxLineData`, `AxSpanData`, `PolyData`, `CircleData`, `WedgeData`, `PieData`; in 3D
-`Bar3DData`, `SurfaceData`, `SurfaceTriData`, `Scatter3DData`, `Line3DData`,
-`Quiver3DData`), with fields named after the plotting call's arguments. A `stack()`
-reads back as its layers, each a fill. `bar_data` covers `hist()` too (bin centres
-and heights), and `heatmap_data` covers `imshow()`, `imshow_rgb()`, `heatmap_rec()`
+`BarData`, `HeatmapData`, `HeatmapTriData`, `ContourData`, `FillData`, `StackData`,
+`BarStackData`, `QuiverData`, `AxLineData`, `AxSpanData`, `PolyData`, `CircleData`,
+`WedgeData`, `PieData`; in 3D `Bar3DData`, `SurfaceData`, `SurfaceTriData`,
+`Scatter3DData`, `Line3DData`, `Quiver3DData`), with fields named after the plotting
+call's arguments. `bar_data` covers `hist()` too (bin centres and heights), and `heatmap_data` covers `imshow()`, `imshow_rgb()`, `heatmap_rec()`
 and `hist2d()`. Texts and annotations read back the same way:
 `text_count()`, `text_data(i)` (`TextData`; in 3D `Text3DData`) and
 `set_text_data(i, …)`. An index past the count throws `std::out_of_range`.
-Styles, error bars and `hint_labels` are not read back.
+`hint_labels` are not read back.
 
 The structs are exactly what `set_<kind>_data()` takes, so read, edit, write back
 is three lines:
@@ -1708,6 +1816,39 @@ is three lines:
 auto d = ax->line_data(0);
 for (double& v : d.y) v *= 2.0;
 ax->set_line_data(0, d);
+```
+
+**Error bars.** `line_errorbar(i)`, `scatter_errorbar(i)`, `scatter_z_errorbar(i)`
+and `bar_errorbar(i)` on `Axes` and `Plane2D` (`scatter3d_errorbar(i)` and
+`line3d_errorbar(i)` on `Axes3D`) return the object's error bars as given, in an
+`ErrorBarData` (`ErrorBar3DData`): every span empty means none. It converts to
+`ErrorBar`, so it can be passed back to any call taking one.
+`set_<kind>_errorbar(i, err)` adds, replaces or, with an empty `err`, removes them,
+keeping the points; each span is empty or one entry per point, else
+`std::invalid_argument`. `set_<kind>_data(i, data, err)` replaces the data and the
+error bars together, so the point count may change:
+
+```cpp
+std::vector<double> sigma(n, 0.2);
+ax->set_line_errorbar(0, {.y_box_lo = sigma});           // add them after the call
+ax->set_line_errorbar(0, {});                            // and take them off
+ax->set_line_data(0, longer, {.y_cap_lo = longer_err});  // new points, new error bars
+```
+
+**Options.** `<kind>_options(i)` returns the options an object holds: what its
+plotting call took, with the colour it took from the cycle filled in, and later
+edits (the panels, `set_<kind>_visible()`, `set_zorder()`). `set_<kind>_options(i,
+opts)` replaces them, checked as the plotting call checks them
+(`std::invalid_argument`, nothing changed); the data, error bars, id and index stay,
+an unset `color` keeps the object's, and its `hint_labels` are kept. There are both
+for `line`, `scatter`, `scatter_z`, `bar`, `heatmap` (with `heatmap_rec()` and the
+images), `heatmap_tri` and `contour` on `Axes` and `Plane2D`, and `surface`,
+`surface_tri`, `scatter3d` and `line3d` on `Axes3D`:
+
+```cpp
+auto o = ax->line_options(0);
+o.linewidth = 3.0f;
+ax->set_line_options(0, o);
 ```
 
 ---
@@ -1719,11 +1860,11 @@ draw a misleading plot is an exception rather than a best guess.
 
 | Thrown | When |
 |---|---|
-| `std::invalid_argument` | Mismatched lengths (`x`/`y`, `x`/`y`/`z`, `x`/`height`). An error-bar span that is not one entry per point. Heatmap `rows`/`cols` not positive, data too small, or a degenerate or non-finite range; an `origin` other than `"lower"`/`"upper"`. A non-finite contour level. A non-finite text or annotation coordinate. `fill()`, `stack()` and `quiver()` spans of different lengths. A non-finite `axline()` / `axspan()` value, `from` or `to`. `set_xlim()` / `set_ylim()` with an end <= 0 on a log axis; a heatmap on a log or symlog axis. A tick format without exactly one numeric conversion. `sharex()` / `sharey()` with an axes of another figure; `twinx()` on a twin; a negative or non-finite aspect ratio or pick radius. An invalid subplot index, a different grid shape, a cell already taken, a shape-less `add_subplot()` before any shape. Invalid grid weights. A non-positive size or dpi. An unknown `savefig` extension. A bad colour name or hex string. An empty event callback. In 3D, see [3d.md](3d.md#errors) |
+| `std::invalid_argument` | Mismatched lengths (`x`/`y`, `x`/`y`/`z`, `x`/`height`). An error-bar span that is not one entry per point. Heatmap `rows`/`cols` not positive, data too small, or a degenerate or non-finite range; an `origin` other than `"lower"`/`"upper"`. A non-finite contour level. A non-finite text or annotation coordinate. `fill()`, `stack()`, `bar_stack()` and `quiver()` spans of different lengths. Options passed to `set_*_options()` that the plotting call would refuse. A style file that is not YAML, not a sextant style file, or of a newer format version. A non-finite `axline()` / `axspan()` value, `from` or `to`. `set_xlim()` / `set_ylim()` with an end <= 0 on a log axis; a heatmap on a log or symlog axis. A tick format without exactly one numeric conversion. `sharex()` / `sharey()` with an axes of another figure; `twinx()` on a twin; a negative or non-finite aspect ratio or pick radius. An invalid subplot index, a different grid shape, a cell already taken, a shape-less `add_subplot()` before any shape. Invalid grid weights. A non-positive size or dpi. An unknown `savefig` extension. A bad colour name or hex string. An empty event callback. In 3D, see [3d.md](3d.md#errors) |
 | `std::out_of_range` | A read-back or `set_*_data()` index past the count |
 | `std::logic_error` | `refresh()` before `show()` or after the window closed; `poll_events()` off the main thread on macOS |
 | `std::runtime_error` | The window or OpenGL context could not be created |
-| `std::system_error` | Writing a file failed, including a full disk; on Windows, a file name containing `:` (`EINVAL`) |
+| `std::system_error` | Writing a file failed, including a full disk, or a style file could not be read; on Windows, a file name containing `:` (`EINVAL`) |
 
 **Warnings** that do not fail the call (math that does not parse, an export that
 hit its work bound, a fallback to a hidden window, a missing font) go to the

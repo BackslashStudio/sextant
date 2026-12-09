@@ -126,7 +126,7 @@ namespace sextant {
         // the flat cell index (row * columns + column) of a heatmap or bar3d; a
         // fill's segment i, between its points i and i + 1; a heatmap_tri's triangle t
         // (tri[3t] .. tri[3t + 2]); a contour's level index (the line near the press)
-        // or a contourf's band index (level i to i + 1); a pie's slice; a stack's layer;
+        // or a filled contour's band index (level i to i + 1); a pie's slice; a stack's layer;
         // a bar_stack's flat index (layer * bars + bar);
         // `pick_row`/`pick_col` for those grids (a bar_stack's layer and bar), else -1. `pick_plane` is the
         // plane's ObjectId (Axes3D::plane_index() maps it to the index in

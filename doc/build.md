@@ -82,7 +82,7 @@ CMake generator works.
 
 | | How it gets there |
 |---|---|
-| Dear ImGui, NanoVG, stb, GLAD | Vendored in `third_party/`, nothing to do. `scripts/setup_deps.sh` (or `setup_deps.bat`) fetches fresh copies of the first three if you want them |
+| Dear ImGui, NanoVG, stb, rapidyaml 0.16.0, GLAD | Vendored in `third_party/`, nothing to do. `scripts/setup_deps.sh` (or `setup_deps.bat`) fetches fresh copies of the first four if you want them. rapidyaml reads and writes style files and is private to the library: no installed header mentions it |
 | GLFW 3.4 | Downloaded at configure time, patched (`cmake/glfw/`), and linked statically into sextant |
 | FreeType, libpng | Optional. Windows: from vcpkg. Linux: the system packages. macOS: built from source into the library by default. `SEXTANT_BUNDLE_DEPS` builds them from source on any platform |
 
@@ -182,6 +182,7 @@ Pass any of these to the configure step as `-D<option>=<value>`.
 | `SEXTANT_BUILD_STATIC` | `ON` | Also build and install `sextant_static` |
 | `SEXTANT_BUILD_TESTS` | `ON` at top level | Build the test programs (not installed); off when sextant is a subproject |
 | `SEXTANT_LOCAL_INSTALL_PREFIX` | `<source>/dist` | Where `install_dist` installs |
+| `SEXTANT_WARNINGS_AS_ERRORS` | `OFF` | Fail the build on a warning in sextant's own code (`/WX`, `-Werror`). The library builds clean at `/W4` (MSVC) and `-Wall -Wextra -Wpedantic -Wshadow` (GCC, Clang); vendored code is not checked |
 | `VCPKG_TARGET_TRIPLET` | `x64-windows-static-md` on Windows | vcpkg triplet for FreeType and libpng; only read with the vcpkg toolchain |
 | `CMAKE_OSX_DEPLOYMENT_TARGET` | `11.0` | Oldest macOS the build runs on |
 | `SEXTANT_PACKAGE_BUILD` | `OFF` | For package managers (the vcpkg port): one `sextant` target following `BUILD_SHARED_LIBS`, dependencies from `find_package` |

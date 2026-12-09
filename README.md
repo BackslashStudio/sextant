@@ -8,7 +8,7 @@
 <p align="center"><b>Plotting for C++ that never gets in the way.</b></p>
 
 <p align="center">
-  <a href="https://github.com/BackslashStudio/sextant/actions/runs/40545100656"><img src="https://img.shields.io/badge/CI-passing%20(v1.3.0)-brightgreen" alt="CI"></a>
+  <a href="https://github.com/BackslashStudio/sextant/actions/runs/48276736358"><img src="https://img.shields.io/badge/CI-passing%20(v1.4.0)-brightgreen" alt="CI"></a>
   <a href="https://github.com/BackslashStudio/sextant/releases/latest"><img src="https://img.shields.io/github/v/release/BackslashStudio/sextant" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/C%2B%2B-20-blue" alt="C++20">
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows | Linux | macOS">
@@ -97,17 +97,18 @@ int main() {
 
 |                     |                                                                                                                           |
 |---------------------|---------------------------------------------------------------------------------------------------------------------------|
-| `line`              | Polylines, solid, dashed, dotted or dash-dot, any width, open or closed, optionally stepped. Millions of points.          |
+| `line`              | Polylines, solid, dashed, dotted or dash-dot, any width, open or closed, optionally stepped, with markers. Millions of points. |
 | `scatter`           | Sixteen marker shapes, per-series colour and size, or a size per point (bubble charts).                                   |
 | `scatter_z`         | Scatter whose colour comes from a third value, with a colorbar.                                                           |
 | `bar`               | Bar charts, vertical or horizontal, positive or diverging, stacked with `bottom`.                                         |
+| `bar_stack`         | Stacked bars from layers of heights, negative ones stacking downward; hover names the layer.                              |
 | `hist`              | Histograms: binning on top of the same bar plot, with `density` and `cumulative`.                                         |
 | `heatmap`, `imshow` | Colour-mapped matrices over real coordinates or indices, with traced and labelled **contour lines**, on linear, log or symlog axes. |
 | `imshow_rgb`        | RGB and RGBA images, drawn as given.                                                                                      |
 | `heatmap_rec`       | Cells of any size, between given edges (matplotlib's `pcolormesh`).                                                       |
 | `heatmap_tri`       | Values on a triangle mesh, smoothly shaded (`tripcolor`).                                                                 |
 | `hist2d`            | Points binned into a heatmap, evenly or by edges.                                                                         |
-| `contour`, `contourf` | Contour lines or filled bands of a gridded z, with labels and a stepped colorbar.                                       |
+| `contour`           | Contour lines or filled bands of a gridded z, with labels and a stepped colorbar.                                         |
 | `fill`              | The area between two curves, or down to a value; `Orientation::Vertical` fills across. Gaps, steps and crossings handled. |
 | `stack`             | Stacked areas with a zero, symmetric or streamgraph baseline.                                                             |
 | `quiver`            | An arrow per point or per grid cell, optionally coloured through a colormap with a colorbar.                              |
@@ -180,8 +181,11 @@ correctly per pixel in the PNG and per polygon in the SVG.
 - **Styling.** Figure and plot-area backgrounds (transparent if you like),
   hidden ticks per axis, an axis switched off entirely, marker outlines and hollow
   markers.
-- **Read-back.** Every plot's data, the titles and the limits as drawn can be read
-  back, including what the user edited in the window.
+- **Read-back.** Every plot's data, options and error bars, the titles and the
+  limits as drawn can be read back, including what the user edited in the window,
+  and replaced after the call.
+- **Style files.** `save_style()` writes a figure's look as readable YAML, and
+  `load_style()` applies it to another figure; the window's File menu does the same.
 - **Diagnostics.** `Figure::set_message_handler()` routes sextant's warnings to
   your logger instead of stderr.
 
@@ -236,7 +240,7 @@ sextant::Figure::run();   // deliver events until every window is closed
 ```
 
 A pick finds a point, marker or arrow within `pick_radius` pixels, or the bar,
-fill, heatmap cell, shape or pie slice the cursor is inside, and names it by its
+fill, stack layer, heatmap cell, shape or pie slice the cursor is inside, and names it by its
 `ObjectId`.
 
 ## Watch it run
@@ -372,6 +376,7 @@ a five-minute tour, every group, editing data, and how edits meet your program.
 | [NanoVG](https://github.com/memononen/nanovg)       | zlib                | vendored                            |
 | [stb](https://github.com/nothings/stb)              | public domain       | vendored                            |
 | [GLAD](https://glad.dav1d.de/)                      | MIT / public domain | vendored                            |
+| [rapidyaml](https://github.com/biojppm/rapidyaml)   | MIT                 | vendored (style files)              |
 | [Roboto](https://fonts.google.com/specimen/Roboto)  | Apache-2.0          | vendored (panel UI font)            |
 | [FreeType](https://freetype.org/)                   | FTL                 | system (fetched on macOS); optional |
 | [libpng](http://www.libpng.org/pub/png/libpng.html) | libpng              | system (fetched on macOS); optional |

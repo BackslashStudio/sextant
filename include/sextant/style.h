@@ -743,7 +743,7 @@ namespace sextant {
         bool labels = false;
         float fontsize = 10.0f; // pixels as drawn; not AxesStyle's
 
-        bool colorbar = false; // a contourf's is stepped, labelled at the levels
+        bool colorbar = false; // a filled one's is stepped, labelled at the levels
         std::string name;      // see HeatmapOptions::name
         bool visible = true;   // see LineOptions::visible
         double zorder = 0.0;   // see LineOptions::zorder

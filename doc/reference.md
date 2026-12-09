@@ -19,7 +19,8 @@ For how these are used, see the [API guide](api.md) and [3D plots](3d.md).
   [HeatmapOptions](#heatmapoptions) · [ImageOptions](#imageoptions) ·
   [HeatmapRecOptions](#heatmaprecoptions) · [HeatmapTriOptions](#heatmaptrioptions) ·
   [ContourOptions](#contouroptions) · [Hist2dOptions](#hist2doptions) · [ColorNorm](#colornorm) ·
-  [FillOptions](#filloptions) · [StackOptions](#stackoptions) · [QuiverOptions](#quiveroptions) ·
+  [FillOptions](#filloptions) · [StackOptions](#stackoptions) · [BarStackOptions](#barstackoptions) ·
+  [QuiverOptions](#quiveroptions) ·
   [AxLineOptions](#axlineoptions) · [AxSpanOptions](#axspanoptions) ·
   [PolyOptions](#polyoptions) · [CircleOptions](#circleoptions) · [WedgeOptions](#wedgeoptions) ·
   [PieOptions](#pieoptions) ·
@@ -173,6 +174,8 @@ Returned by `Figure::frame_stats()`; cumulative since `show()`.
 | `zorder` | `double` | `0` | Draw order: objects draw in ascending `zorder`, equal ones in call order. Finite. Also `Axes::set_zorder()` |
 | `alpha` | `float` | `1` | |
 | `loop` | `bool` | `false` | Add a closing segment from the last point to the first |
+| `marker` | `MarkerStyle` | `None` | Markers at the points, in the line's colour and alpha, over the stroke (matplotlib's `'o-'`); with `LineStyle::None` they draw alone; the legend key shows both. Not on `PolarAxes::plot()` |
+| `markersize` | `float` | `20` | Marker diameter, as `ScatterOptions::size`; finite and >= 0 |
 | `drawstyle` | `DrawStyle` | `Default` | `StepsPre`, `StepsMid`, `StepsPost` draw the line as steps |
 | `errorbar` | `ErrorBarOptions` | | Style of the error bars passed as an `ErrorBar` |
 | `hint_labels` | `std::vector<std::string>` | empty | Extra hover text per point |
@@ -219,7 +222,7 @@ Returned by `Figure::frame_stats()`; cumulative since `show()`.
 
 ### BarOptions
 
-Also the bar style of `hist()`.
+Also the bar style of `sextant::hist()`.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -238,6 +241,8 @@ Also the bar style of `hist()`.
 | `hint_labels` | `std::vector<std::string>` | empty | |
 
 ### HistOptions
+
+In `<sextant/derived.h>`; the binning of `sextant::hist()`.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -308,13 +313,13 @@ For `heatmap_tri()`.
 
 ### ContourOptions
 
-For `contour()` and `contourf()`.
+For `contour()`, lines or filled (matplotlib's `contourf` is `contour(x, y, z, {.filled = true})`).
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `levels` | `std::vector<double>` | empty | In z's units, sorted and de-duplicated; at most 16384. Empty = `nlevels` nice values over z's range |
 | `nlevels` | `int` | `7` | |
-| `filled` | `bool` | `false` | Bands between neighbouring levels instead of lines (set by `contourf()`) |
+| `filled` | `bool` | `false` | Bands between neighbouring levels instead of lines; a value outside the first..last level is not filled |
 | `cmap` | `Colormap` | `Viridis` | A line takes its level's colour, a band its midpoint's |
 | `norm` | `ColorNorm` | `linear()` | |
 | `vmin`, `vmax` | `std::optional<float>` | unset | Unset = the first and last level |
@@ -322,14 +327,14 @@ For `contour()` and `contourf()`.
 | `linewidth` | `float` | `1.5` | Lines only |
 | `labels` | `bool` | `false` | Write each level on its line, breaking it to fit |
 | `fontsize` | `float` | `10` | |
-| `colorbar` | `bool` | `false` | A `contourf`'s is stepped, labelled at the levels |
+| `colorbar` | `bool` | `false` | A filled contour's is stepped, labelled at the levels |
 | `name` | `std::string` | empty | Titles the colorbar |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
 | `zorder` | `double` | `0` | As `LineOptions::zorder` |
 
 ### Hist2dOptions
 
-For `hist2d()`.
+In `<sextant/derived.h>`; for `sextant::hist2d()`.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -364,7 +369,7 @@ A norm that doesn't fit its vmin / vmax throws `std::invalid_argument` at the ca
 
 ### FillOptions
 
-Passed to `fill()`; `stack()` builds one per layer.
+Passed to `fill()`.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -384,7 +389,7 @@ Passed to `fill()`; `stack()` builds one per layer.
 
 ### StackOptions
 
-Passed to `stack()`.
+Passed to `stack()`, which makes one object of its own kind.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -393,8 +398,27 @@ Passed to `stack()`.
 | `colors` | `std::vector<Color>` | empty | One per layer; empty = one cycle colour each |
 | `names` | `std::vector<std::string>` | empty | One legend name per layer |
 | `alpha`, `edgecolor`, `linewidth`, `linestyle`, `drawstyle` | | | As `FillOptions`, for every layer |
-| `show_legend`, `visible` | `bool` | `true` | For every layer |
-| `zorder` | `double` | `0` | Every layer's |
+| `name` | `std::string` | empty | Names the stack itself (the Data panel's tab, the hover's last line); the legend lists `names` |
+| `show_legend` | `bool` | `true` | |
+| `visible` | `bool` | `true` | As `LineOptions::visible` |
+| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+
+### BarStackOptions
+
+Passed to `bar_stack()`: one object, each layer's bars on the ones below; negative heights stack down from the bottom.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `orientation` | `Orientation` | `Vertical` | As `BarOptions`: `Horizontal` lays the bars on y and stacks along x |
+| `bottom` | `std::vector<double>` | empty | Where each bar's stack starts: empty = 0, one value, or one per bar. Kept as data: `BarStackData::bottom` |
+| `colors` | `std::vector<Color>` | empty | One per layer; empty = one cycle colour each |
+| `names` | `std::vector<std::string>` | empty | One legend name per layer |
+| `width`, `alpha`, `edgecolor`, `linewidth` | | `0.8`, `1`, `Black`, `0.5` | As `BarOptions`, for every layer |
+| `name` | `std::string` | empty | Names the stack itself (the Data panel's tab, the hover's last line); the legend lists `names` |
+| `show_legend` | `bool` | `true` | |
+| `visible` | `bool` | `true` | As `LineOptions::visible` |
+| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `hint_labels` | `std::vector<std::string>` | empty | One per bar position, shown for every layer's bar there |
 
 ### QuiverOptions
 
@@ -742,8 +766,8 @@ What a callback registered with `Figure::connect()` receives. One flat record; t
 | `width`, `height` | `int` | `Resize` | The new plot area |
 | `pick_kind` | `PickKind` | `Pick` | What was hit |
 | `pick_object` | `ObjectId` | `Pick` | The object's id (0 = none); `find_object()` on the axes or plane gives its kind and index |
-| `pick_index` | `int` | `Pick` | Point, bar, marker or vertex; a surface sample; the flat cell index of a heatmap or `bar3d`; a fill's segment *i* (between its points *i* and *i* + 1); a `heatmap_tri`'s triangle; a contour's level or a `contourf`'s band; a pie's slice |
-| `pick_row`, `pick_col` | `int` | `Pick` | For heatmap and `bar3d` grids, else -1 |
+| `pick_index` | `int` | `Pick` | Point, bar, marker or vertex; a surface sample; the flat cell index of a heatmap or `bar3d`; a fill's segment *i* (between its points *i* and *i* + 1); a `heatmap_tri`'s triangle; a contour's level or a filled contour's band; a pie's slice; a stack's layer; a `bar_stack`'s flat index (layer * bars + bar) |
+| `pick_row`, `pick_col` | `int` | `Pick` | For heatmap and `bar3d` grids, and a `bar_stack`'s layer and bar, else -1 |
 | `pick_plane` | `ObjectId` | `Pick` | The plane's id for an object on a `Plane2D`, else 0; `Axes3D::plane_index()` gives its index in `plane_at()` |
 | `pick_twin` | `int` | `Pick` | In a cell with twins, the axes to ask `find_object()`: 0 the axes' own, 1 its `twinx()`, 2 its `twiny()` |
 
@@ -975,9 +999,10 @@ Pixel sizes here are measured at the box centre.
 | `ThetaZero` | `E`, `N`, `W`, `S`, `NE`, `NW`, `SW`, `SE` |
 | `ArrowHead` | `None`, `Open`, `Filled`, `Bar` |
 | `EventKind` | `Close`, `MouseDown`, `MouseUp`, `MouseMove`, `Scroll`, `KeyDown`, `KeyUp`, `Resize`, `Pick` |
-| `PickKind` | `None`, `Line`, `Scatter`, `ScatterZ`, `Bar`, `Heatmap`, `Bar3D`, `Surface`, `SurfaceTri`, `Scatter3D`, `Line3D`, `Quiver`, `Fill`, `Poly`, `Circle`, `Wedge`, `HeatmapTri`, `Contour`, `Quiver3D`, `Pie` |
+| `PickKind` | `None`, `Line`, `Scatter`, `ScatterZ`, `Bar`, `Heatmap`, `Bar3D`, `Surface`, `SurfaceTri`, `Scatter3D`, `Line3D`, `Quiver`, `Fill`, `Poly`, `Circle`, `Wedge`, `HeatmapTri`, `Contour`, `Quiver3D`, `Pie`, `Stack`, `BarStack` |
 | `EventConsumed` | `None`, `Select`, `Navigate`, `GridDrag` |
 | `PanelTheme` | `Dark`, `Light`, `Classic` |
+| `Figure::StyleDetail` | `Style` (the looks), `State` (adds titles, limits, tick positions and labels, the suptitle, the figure size) |
 | `Projection` | `Orthographic`, `Perspective` |
 | `PlaneOrientation` | `XY`, `YZ`, `ZX` |
 
@@ -998,8 +1023,10 @@ field is a `std::vector` unless noted.
 | `LineData` | `x`, `y` (from `line(y)`, x is 0, 1, 2, …) |
 | `ScatterData` | `x`, `y`, `sizes` (empty = the options' `size`) |
 | `ScatterZData` | `x`, `y`, `z`, `sizes` |
-| `BarData` | `x`, `height` (from `hist()`, bin centres and heights), `bottom` (empty = every bar on 0) |
-| `FillData` | `x`, `y1`, `y2`, `exclude` (`std::vector<bool>`, empty = none); for `Vertical`, `x` holds y and `y1`, `y2` the x curves. A `stack()` reads back as one per layer |
+| `BarData` | `x`, `height` (from `sextant::hist()`, bin centres and heights), `bottom` (empty = every bar on 0) |
+| `FillData` | `x`, `y1`, `y2`, `exclude` (`std::vector<bool>`, empty = none); for `Vertical`, `x` holds y and `y1`, `y2` the x curves |
+| `StackData` | `x` (y for a `Vertical` stack), `ys` (`std::vector<std::vector<double>>`, one per layer, bottom first, as given, not stacked) |
+| `BarStackData` | `x`, `heights` (`std::vector<std::vector<double>>`, one per layer, bottom first, as given, not stacked), `bottom` (as `BarData::bottom`) |
 | `QuiverData` | `x`, `y`, `u`, `v`, `c` (empty = a flat colour) |
 | `AxLineData` | `value`, `slope` (`double`), `mode` (`AxLineMode`), `x`, `y`, `x2`, `y2` (`Pos`); the unused ones 0 |
 | `AxSpanData` | `lo`, `hi` (`double`) |
@@ -1016,5 +1043,7 @@ field is a `std::vector` unless noted.
 | `Scatter3DData` | `x`, `y`, `z`, `colors` (empty = flat), `sizes` |
 | `Line3DData` | `x`, `y`, `z`, `colors` (empty = flat) |
 | `Quiver3DData` | `x`, `y`, `z`, `u`, `v`, `w`, `c` (empty = a flat colour) |
+| `ErrorBarData` | From `<kind>_errorbar(i)` (line, scatter, scatter_z, bar): `x_cap_lo`, `x_cap_hi`, `x_box_lo`, `x_box_hi`, `y_cap_lo`, `y_cap_hi`, `y_box_lo`, `y_box_hi`, each empty or one per point; all empty = none. Converts to `ErrorBar` |
+| `ErrorBar3DData` | From `scatter3d_errorbar(i)`, `line3d_errorbar(i)`: as `ErrorBarData` plus the `z_*` four. Converts to `ErrorBar3D` |
 | `TextData` | `text` (`std::string`), `x`, `y` (`Pos`), `arrow` (`bool`), `px`, `py` (`double`, the arrow's point) |
 | `Text3DData` | `text`, `x`, `y`, `z` (`double`), `in_frame` (`bool`, a `text2d()`: x, y are frame fractions), `arrow` (`bool`, an `annotate()`), `dx`, `dy` (`double`, its pixel offset) |

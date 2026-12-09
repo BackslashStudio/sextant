@@ -2523,7 +2523,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     fig->show(true);
 }
 
-// v1.4.0 part 4: Axes::bar_stack() and Plane2D::bar_stack(): positive and negative
+// Axes::bar_stack() and Plane2D::bar_stack(): positive and negative
 // heights stacked apart, names and hint labels (hover names the layer), a
 // lying stack on a bottom, a NaN gap, a plane. The Data panel edits the layers,
 // the bottom and the style (per-layer colors, the width fraction).
@@ -2908,7 +2908,6 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     fig->wait_closed();
     printf("[main] done\n");
 }
-
 
 // Line styles, widths, transparency, markers drawn over a line, error bars and
 // a plane. (The step drawstyles are `part_line_steps`.)
