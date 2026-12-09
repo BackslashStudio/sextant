@@ -67,3 +67,9 @@ ehthumbs.db
 .clangd/
 compile_commands.json
 
+
+# ── Test output ──────────────────────────────────────────────────────────────
+# layout_test, smoke and window_test write their pictures into the cwd; run from
+# the repo root they would land here. No image is tracked at the root.
+/*.png
+/*.svg

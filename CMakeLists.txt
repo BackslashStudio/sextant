@@ -25,7 +25,7 @@ if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 endif()
 
-project(sextant VERSION 1.4.0 LANGUAGES CXX C)
+project(sextant VERSION 1.4.1 LANGUAGES CXX C)
 if(APPLE)
     # OBJCXX for src/platform/macos/. OBJC first: enabled alone, OBJCXX claims
     # .m files too and compiles GLFW's Cocoa sources as Objective-C++, which
@@ -73,11 +73,13 @@ function(sextant_warnings target)
     else()
         # -Wshadow matches what MSVC's /W4 already reports (C4456/C4458).
         set(_w -Wall -Wextra -Wpedantic -Wshadow -Wno-missing-field-initializers)
-        # GCC 13 (CI's ubuntu-24.04 g++) has two false positives GCC 14+ no longer reports, so they are
-        # left to the newer GCC: -Wdangling-reference on every `const T& x = visit_cell(fa, lambda)`,
-        # though the lambda returns a member of `fa`; -Wmaybe-uninitialized at -O3 on copies of structs
-        # holding a std::variant or std::optional (figure_edits.h, the snapshots).
-        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
+        # GCC's heuristic warnings are off on every GCC version: their results change between releases,
+        # so -Werror would need a new exception per GCC. -Wmaybe-uninitialized runs after inlining and
+        # flags copies of structs holding a std::variant or std::optional (GCC 13 and 15, mostly inside
+        # libstdc++); -Wdangling-reference flags every `const T& x = visit_cell(fa, lambda)` though the
+        # lambda returns a member of `fa` (GCC 13). Uninitialized reads stay covered by clang's
+        # -Wuninitialized, MSVC's C4701 and clang-tidy.
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             list(APPEND _w -Wno-dangling-reference -Wno-maybe-uninitialized)
         endif()
         set(_werr -Werror)

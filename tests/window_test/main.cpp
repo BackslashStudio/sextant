@@ -3919,27 +3919,48 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     part_wait_and_run();
 }
 
-int main() {
-    // test_axes_gallery();
-    // test_axes3d_gallery();
-    // test_figure_layout();
-    // test_aspect_scales();
-    // test_mathtext_gallery();
-    // test_decorations();
-    // test_polar();
-    // test_legend_colorbar();
-    // test_line();
-    // test_scatter();
-    test_bar();
-    // test_heatmap();
-    // test_fill();
-    // test_quiver();
-    // test_bar3d();
-    // test_surface();
-    // test_surface_tri();
-    // test_line3d();
-    // test_scatter3d();
-    // test_show_nonblocking();
-    // test_animation();
-    // test_events();
+// With no arguments every gallery runs, in this order; name some (e.g. `bar heatmap`) to run only those.
+int main(int argc, char** argv) {
+    struct Gallery { const char* name; void (*run)(); };
+    static const Gallery galleries[] = {
+        {"axes_gallery", test_axes_gallery},
+        {"axes3d_gallery", test_axes3d_gallery},
+        {"figure_layout", test_figure_layout},
+        {"aspect_scales", test_aspect_scales},
+        {"mathtext_gallery", test_mathtext_gallery},
+        {"decorations", test_decorations},
+        {"polar", test_polar},
+        {"legend_colorbar", test_legend_colorbar},
+        {"line", test_line},
+        {"scatter", test_scatter},
+        {"bar", test_bar},
+        {"heatmap", test_heatmap},
+        {"fill", test_fill},
+        {"quiver", test_quiver},
+        {"bar3d", test_bar3d},
+        {"surface", test_surface},
+        {"surface_tri", test_surface_tri},
+        {"line3d", test_line3d},
+        {"scatter3d", test_scatter3d},
+        {"show_nonblocking", test_show_nonblocking},
+        {"animation", test_animation},
+        {"events", test_events},
+    };
+    if (argc < 2) {
+        for (const auto& g : galleries) g.run();
+        return 0;
+    }
+    for (int i = 1; i < argc; ++i) {
+        const auto it = std::find_if(std::begin(galleries), std::end(galleries),
+                                     [&](const Gallery& g) { return std::string(argv[i]) == g.name; });
+        if (it == std::end(galleries)) {
+            std::fprintf(stderr, "unknown gallery '%s'; known:", argv[i]);
+            for (const auto& g : galleries) std::fprintf(stderr, " %s", g.name);
+            std::fprintf(stderr, "\n");
+            return 2;
+        }
+        it->run();
+    }
+    return 0;
 }
+
