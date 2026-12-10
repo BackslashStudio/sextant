@@ -7,6 +7,7 @@
 #include "coord_transform3d.h"
 #include "plot_objects.h"
 #include "polar_geometry.h"
+#include <array>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -160,12 +161,19 @@ namespace sextant {
         return out;
     }
 
-    // Each axis independent.
+    // Each axis independent, worked out in its scale space as in 2D: set limits
+    // the scale can't place (an end <= 0 on log, after a set_xscale()) read as
+    // automatic.
     inline ResolvedLimits3D resolve_limits(const RenderSnapshot3D& snap) {
         double xmin = snap.xmin, xmax = snap.xmax;
         double ymin = snap.ymin, ymax = snap.ymax;
         double zmin = snap.zmin, zmax = snap.zmax;
-        // Only with shown data: an empty axes keeps its declared 0..1.
+        const std::array<AxisScale, 3> scales{snap.xscale, snap.yscale, snap.zscale};
+        const bool xauto = snap.xlim_auto || !limits_fit(snap.xscale, xmin, xmax);
+        const bool yauto = snap.ylim_auto || !limits_fit(snap.yscale, ymin, ymax);
+        const bool zauto = snap.zlim_auto || !limits_fit(snap.zscale, zmin, zmax);
+        // Only with shown data: an empty axes keeps its declared 0..1 (1..base
+        // on log, which has no place for 0).
         bool has_data = any_shown(snap.bars3d) || any_shown(snap.surfaces) ||
                         any_shown(snap.scatter3d) || any_shown(snap.lines3d) ||
                         any_shown(snap.surface_tri) || any_shown(snap.quivers3d);
@@ -173,49 +181,59 @@ namespace sextant {
         // Origin pins on automatic axes are folded in before padding, as data
         // (as in 2D).
         const auto& st = snap.axes_style;
-        if (has_data && (snap.xlim_auto || snap.ylim_auto || snap.zlim_auto)) {
+        if (has_data && (xauto || yauto || zauto)) {
             const DataBounds3D b = auto_scale3d(snap.bars3d, snap.planes, snap.surfaces, snap.scatter3d,
                                                 snap.lines3d, snap.surface_tri, kAutoScalePad,
-                                                {snap.xlim_auto ? st.origin_x : std::nullopt,
-                                                 snap.ylim_auto ? st.origin_y : std::nullopt,
-                                                 snap.zlim_auto ? st.origin_z : std::nullopt},
-                                                snap.quivers3d);
-            if (snap.xlim_auto) {
+                                                {xauto ? st.origin_x : std::nullopt,
+                                                 yauto ? st.origin_y : std::nullopt,
+                                                 zauto ? st.origin_z : std::nullopt},
+                                                snap.quivers3d, scales);
+            if (xauto) {
                 xmin = b.xmin;
                 xmax = b.xmax;
             }
-            if (snap.ylim_auto) {
+            if (yauto) {
                 ymin = b.ymin;
                 ymax = b.ymax;
             }
-            if (snap.zlim_auto) {
+            if (zauto) {
                 zmin = b.zmin;
                 zmax = b.zmax;
             }
-        } else if (st.origin_x || st.origin_y || st.origin_z) {
-            // No data: the declared limits, widened to a pin on an automatic
-            // axis and padded.
-            struct PinnedAxis {
-                bool automatic;
-                const std::optional<double>* pin;
-                double* lo;
-                double* hi;
-            };
-            const PinnedAxis ax[3] = {
-                {snap.xlim_auto, &st.origin_x, &xmin, &xmax},
-                {snap.ylim_auto, &st.origin_y, &ymin, &ymax},
-                {snap.zlim_auto, &st.origin_z, &zmin, &zmax},
-            };
-            for (const PinnedAxis& a: ax) {
-                // Fixed limits are never widened or padded (the pin is clamped
-                // instead); an axes with no data keeps 0..1 unless the pin is on
-                // this axis.
-                if (!a.automatic || !a.pin->has_value()) continue;
-                widen_for_origin(*a.pin, true, *a.lo, *a.hi);
-                const double d = (*a.hi - *a.lo) * kAutoScalePad;
-                *a.lo -= d;
-                *a.hi += d;
+            return {xmin, xmax, ymin, ymax, zmin, zmax};
+        }
+        // No data: the declared limits, widened to a pin on an automatic axis
+        // and padded, in scale space.
+        struct PinnedAxis {
+            bool automatic;
+            const std::optional<double>* pin;
+            const AxisScale* scale;
+            double* lo;
+            double* hi;
+        };
+        const PinnedAxis ax[3] = {
+            {xauto, &st.origin_x, &snap.xscale, &xmin, &xmax},
+            {yauto, &st.origin_y, &snap.yscale, &ymin, &ymax},
+            {zauto, &st.origin_z, &snap.zscale, &zmin, &zmax},
+        };
+        for (const PinnedAxis& a: ax) {
+            if (!a.automatic) continue;
+            const AxisScale& sc = *a.scale;
+            // Declared 0..1 the scale can't place: one unit of scale space
+            // from 0 (1..base on log).
+            if (!limits_fit(sc, *a.lo, *a.hi)) {
+                *a.lo = sc.inv(0.0);
+                *a.hi = sc.inv(1.0);
             }
+            // Fixed limits are never widened or padded (the pin is clamped
+            // instead); an axes with no data keeps its declared limits unless
+            // the pin is on this axis.
+            if (!a.pin->has_value() || !sc.valid(**a.pin)) continue;
+            double lo = sc.fwd(*a.lo), hi = sc.fwd(*a.hi);
+            widen_for_origin(std::optional<double>(sc.fwd(**a.pin)), true, lo, hi);
+            const double d = (hi - lo) * kAutoScalePad;
+            *a.lo = sc.inv(lo - d);
+            *a.hi = sc.inv(hi + d);
         }
         return {xmin, xmax, ymin, ymax, zmin, zmax};
     }

@@ -35,12 +35,16 @@ namespace sextant {
     // Transform3D: data space -> box space
     // -------------------------------------------------------------------------
     // Maps each axis's resolved limits onto the origin-centred box (BoxAspect side
-    // lengths). A degenerate axis collapses to the box centre.
+    // lengths), in the axis' scale space (see AxisScale): a value goes through the
+    // scale first, so a log axis is linear in decades. A degenerate axis collapses
+    // to the box centre. Linear scales are the identity, so a linear box maps
+    // bit-identically to one without scales.
     struct Transform3D {
         double xmin = 0.0, xmax = 1.0;
         double ymin = 0.0, ymax = 1.0;
         double zmin = 0.0, zmax = 1.0;
         BoxAspect aspect;
+        AxisScale xs, ys, zs;
 
         static double axis_to_box(double v, double lo, double hi, double side) {
             const double span = hi - lo;
@@ -51,18 +55,24 @@ namespace sextant {
             return side != 0.0 ? lo + (b / side + 0.5) * (hi - lo) : lo;
         }
 
-        double box_x(double x) const { return axis_to_box(x, xmin, xmax, aspect.x); }
-        double box_y(double y) const { return axis_to_box(y, ymin, ymax, aspect.y); }
-        double box_z(double z) const { return axis_to_box(z, zmin, zmax, aspect.z); }
+        // Data -> scale space, per axis (what the GPU buffers hold).
+        double sx(double x) const { return xs.fwd(x); }
+        double sy(double y) const { return ys.fwd(y); }
+        double sz(double z) const { return zs.fwd(z); }
+        Vec3 to_scale(double x, double y, double z) const { return {sx(x), sy(y), sz(z)}; }
+
+        double box_x(double x) const { return axis_to_box(sx(x), sx(xmin), sx(xmax), aspect.x); }
+        double box_y(double y) const { return axis_to_box(sy(y), sy(ymin), sy(ymax), aspect.y); }
+        double box_z(double z) const { return axis_to_box(sz(z), sz(zmin), sz(zmax), aspect.z); }
 
         Vec3 to_box(double x, double y, double z) const {
             return {box_x(x), box_y(y), box_z(z)};
         }
 
         // Inverse, for hit-testing and placing box-space features on an axis.
-        double data_x(double bx) const { return box_to_axis(bx, xmin, xmax, aspect.x); }
-        double data_y(double by) const { return box_to_axis(by, ymin, ymax, aspect.y); }
-        double data_z(double bz) const { return box_to_axis(bz, zmin, zmax, aspect.z); }
+        double data_x(double bx) const { return xs.inv(box_to_axis(bx, sx(xmin), sx(xmax), aspect.x)); }
+        double data_y(double by) const { return ys.inv(box_to_axis(by, sy(ymin), sy(ymax), aspect.y)); }
+        double data_z(double bz) const { return zs.inv(box_to_axis(bz, sz(zmin), sz(zmax), aspect.z)); }
 
         // Half the side lengths: the coordinate of the +x/+y/+z faces.
         Vec3 half_extent() const { return {aspect.x * 0.5, aspect.y * 0.5, aspect.z * 0.5}; }
@@ -104,7 +114,11 @@ namespace sextant {
 
     // `pins` (origin pins, per box axis) are folded in before padding, like data.
     // Heatmaps on planes are not padded along their plane's two axes; see
-    // AutoAxis. `quivers` last, so callers without one leave it out.
+    // AutoAxis. `quivers` and `scales` last, so callers without them leave them
+    // out. Worked out in each axis' scale space (a value the scale has no place
+    // for, <= 0 on log, widens nothing), settled and padded there, then mapped
+    // back: a log axis pads by a share of its decades and an empty one reads
+    // 1..base.
     inline DataBounds3D auto_scale3d(const std::vector<Bar3DPlot>& bars,
                                      const std::vector<PlaneSnapshot>& planes,
                                      const std::vector<SurfacePlot>& surfaces,
@@ -113,7 +127,11 @@ namespace sextant {
                                      const std::vector<SurfaceTriPlot>& meshes,
                                      double pad = kAutoScalePad,
                                      const std::array<std::optional<double>, 3>& pins = {},
-                                     const std::vector<Quiver3DPlot>& quivers = {}) {
+                                     const std::vector<Quiver3DPlot>& quivers = {},
+                                     const std::array<AxisScale, 3>& scales = {}) {
+        // Into scale space; NaN (skipped by std::min/max as a second argument)
+        // where the scale has no place for v.
+        const auto f = [&scales](int a, double v) { return scales[static_cast<std::size_t>(a)].fwd_strict(v); };
         double lo[3] = {
             std::numeric_limits<double>::max(),
             std::numeric_limits<double>::max(),
@@ -131,17 +149,17 @@ namespace sextant {
             // The footprint, not just the grid coordinate.
             const double hu = b.u_width * 0.5, hv = b.v_width * 0.5;
             for (std::size_t i = 0; i < b.u.size(); ++i) {
-                lo[m.u] = std::min(lo[m.u], b.u[i] - hu);
-                hi[m.u] = std::max(hi[m.u], b.u[i] + hu);
+                lo[m.u] = std::min(lo[m.u], f(m.u, b.u[i] - hu));
+                hi[m.u] = std::max(hi[m.u], f(m.u, b.u[i] + hu));
             }
             for (std::size_t j = 0; j < b.v.size(); ++j) {
-                lo[m.v] = std::min(lo[m.v], b.v[j] - hv);
-                hi[m.v] = std::max(hi[m.v], b.v[j] + hv);
+                lo[m.v] = std::min(lo[m.v], f(m.v, b.v[j] - hv));
+                hi[m.v] = std::max(hi[m.v], f(m.v, b.v[j] + hv));
             }
             // Base to tip; unlike 2D bars, zero is not forced in.
             for (std::size_t k = 0; k < b.count(); ++k) {
-                lo[m.h] = std::min(lo[m.h], b.h_lo(k));
-                hi[m.h] = std::max(hi[m.h], b.h_hi(k));
+                lo[m.h] = std::min(lo[m.h], f(m.h, b.h_lo(k)));
+                hi[m.h] = std::max(hi[m.h], f(m.h, b.h_hi(k)));
             }
         }
 
@@ -151,16 +169,16 @@ namespace sextant {
             if (s.cell_count() == 0 || s.heights.size() < s.count()) continue;
             const Axis3Map m = axis_map(s.orient);
             for (std::size_t i = 0; i < s.u.size(); ++i) {
-                lo[m.u] = std::min(lo[m.u], s.u[i]);
-                hi[m.u] = std::max(hi[m.u], s.u[i]);
+                lo[m.u] = std::min(lo[m.u], f(m.u, s.u[i]));
+                hi[m.u] = std::max(hi[m.u], f(m.u, s.u[i]));
             }
             for (std::size_t j = 0; j < s.v.size(); ++j) {
-                lo[m.v] = std::min(lo[m.v], s.v[j]);
-                hi[m.v] = std::max(hi[m.v], s.v[j]);
+                lo[m.v] = std::min(lo[m.v], f(m.v, s.v[j]));
+                hi[m.v] = std::max(hi[m.v], f(m.v, s.v[j]));
             }
             for (std::size_t k = 0; k < s.count(); ++k) {
-                lo[m.h] = std::min(lo[m.h], s.height_at(k));
-                hi[m.h] = std::max(hi[m.h], s.height_at(k));
+                lo[m.h] = std::min(lo[m.h], f(m.h, s.height_at(k)));
+                hi[m.h] = std::max(hi[m.h], f(m.h, s.height_at(k)));
             }
         }
 
@@ -183,8 +201,8 @@ namespace sextant {
                         e.lo = std::max(e.lo, b.lo);
                         e.hi = std::max(e.hi, b.hi);
                     }
-                    lo[a] = std::min(lo[a], p[i] - e.lo);
-                    hi[a] = std::max(hi[a], p[i] + e.hi);
+                    lo[a] = std::min(lo[a], f(a, p[i] - e.lo));
+                    hi[a] = std::max(hi[a], f(a, p[i] + e.hi));
                 }
             }
         };
@@ -193,12 +211,12 @@ namespace sextant {
             if (!object_shown(s)) continue;
             grow_err(s.x, s.y, s.z, s.err);
             for (std::size_t i = 0; i < s.count(); ++i) {
-                lo[0] = std::min(lo[0], s.x[i]);
-                hi[0] = std::max(hi[0], s.x[i]);
-                lo[1] = std::min(lo[1], s.y[i]);
-                hi[1] = std::max(hi[1], s.y[i]);
-                lo[2] = std::min(lo[2], s.z[i]);
-                hi[2] = std::max(hi[2], s.z[i]);
+                lo[0] = std::min(lo[0], f(0, s.x[i]));
+                hi[0] = std::max(hi[0], f(0, s.x[i]));
+                lo[1] = std::min(lo[1], f(1, s.y[i]));
+                hi[1] = std::max(hi[1], f(1, s.y[i]));
+                lo[2] = std::min(lo[2], f(2, s.z[i]));
+                hi[2] = std::max(hi[2], f(2, s.z[i]));
             }
         }
 
@@ -208,12 +226,12 @@ namespace sextant {
             if (!object_shown(l)) continue;
             grow_err(l.x, l.y, l.z, l.err);
             for (std::size_t i = 0; i < l.count(); ++i) {
-                lo[0] = std::min(lo[0], l.x[i]);
-                hi[0] = std::max(hi[0], l.x[i]);
-                lo[1] = std::min(lo[1], l.y[i]);
-                hi[1] = std::max(hi[1], l.y[i]);
-                lo[2] = std::min(lo[2], l.z[i]);
-                hi[2] = std::max(hi[2], l.z[i]);
+                lo[0] = std::min(lo[0], f(0, l.x[i]));
+                hi[0] = std::max(hi[0], f(0, l.x[i]));
+                lo[1] = std::min(lo[1], f(1, l.y[i]));
+                hi[1] = std::max(hi[1], f(1, l.y[i]));
+                lo[2] = std::min(lo[2], f(2, l.z[i]));
+                hi[2] = std::max(hi[2], f(2, l.z[i]));
             }
         }
 
@@ -221,12 +239,12 @@ namespace sextant {
         for (const SurfaceTriPlot& m: meshes) {
             if (!object_shown(m)) continue;
             for (std::size_t i = 0; i < m.count(); ++i) {
-                lo[0] = std::min(lo[0], m.x[i]);
-                hi[0] = std::max(hi[0], m.x[i]);
-                lo[1] = std::min(lo[1], m.y[i]);
-                hi[1] = std::max(hi[1], m.y[i]);
-                lo[2] = std::min(lo[2], m.z[i]);
-                hi[2] = std::max(hi[2], m.z[i]);
+                lo[0] = std::min(lo[0], f(0, m.x[i]));
+                hi[0] = std::max(hi[0], f(0, m.x[i]));
+                lo[1] = std::min(lo[1], f(1, m.y[i]));
+                hi[1] = std::max(hi[1], f(1, m.y[i]));
+                lo[2] = std::min(lo[2], f(2, m.z[i]));
+                hi[2] = std::max(hi[2], f(2, m.z[i]));
             }
         }
 
@@ -235,7 +253,8 @@ namespace sextant {
         for (const Quiver3DPlot& q: quivers) {
             if (!object_shown(q)) continue;
             for_each_quiver3d_arrow(q, [&](std::size_t, Vec3 t, Vec3 h) {
-                const double tv[3] = {t.x, t.y, t.z}, hv[3] = {h.x, h.y, h.z};
+                const double tv[3] = {f(0, t.x), f(1, t.y), f(2, t.z)};
+                const double hv[3] = {f(0, h.x), f(1, h.y), f(2, h.z)};
                 for (int a = 0; a < 3; ++a) {
                     lo[a] = std::min({lo[a], tv[a], hv[a]});
                     hi[a] = std::max({hi[a], tv[a], hv[a]});
@@ -252,12 +271,14 @@ namespace sextant {
         for (const PlaneSnapshot& p: planes) {
             if (!plane_has_data(p)) continue;
             const Axis3Map m = axis_map(p.orient);
-            const AutoBounds b = auto_bounds(p.sheet.all());
+            const AutoBounds b = auto_bounds(p.sheet.all(), scales[static_cast<std::size_t>(m.u)],
+                                             scales[static_cast<std::size_t>(m.v)]);
             axes[m.u].loose.add(b.x.loose);
             axes[m.u].tight.add(b.x.tight);
             axes[m.v].loose.add(b.y.loose);
             axes[m.v].tight.add(b.y.tight);
-            axes[m.h].loose.add(p.offset);
+            const double off = f(m.h, p.offset);
+            if (!std::isnan(off)) axes[m.h].loose.add(off);
         }
 
         DataBounds3D out;
@@ -267,8 +288,14 @@ namespace sextant {
             // Settled first (a single plane of bars spans +-0.5), so a pin
             // widens a usable range.
             settle_axis(axes[a]);
-            if (pins[a]) axes[a].loose.add(*pins[a]);
+            if (pins[a]) {
+                const double pin = f(a, *pins[a]);
+                if (!std::isnan(pin)) axes[a].loose.add(pin);
+            }
             pad_axis(axes[a], pad, *omin[a], *omax[a]);
+            const AxisScale& sc = scales[static_cast<std::size_t>(a)];
+            *omin[a] = sc.inv(*omin[a]);
+            *omax[a] = sc.inv(*omax[a]);
         }
         return out;
     }
@@ -526,15 +553,17 @@ namespace sextant {
 
         // The data -> box step as a shader-side scale/offset:
         //
-        //     box = scale * (data - anchor_in_the_buffer) + offset
+        //     box = scale * (to_scale(data) - anchor_in_the_buffer) + offset
         //
-        // Anchored buffers keep float precision relative to the data's span.
+        // Buffers hold scale-space values (Transform3D::to_scale()) less an
+        // anchor in scale space, which keeps float precision relative to the
+        // data's span.
         // Computed in double, then narrowed.
         void box_affine(Vec3 anchor, float scale[3], float offset[3]) const {
             double A[3], b[3];
-            axis_affine(tf_.xmin, tf_.xmax, tf_.aspect.x, A[0], b[0]);
-            axis_affine(tf_.ymin, tf_.ymax, tf_.aspect.y, A[1], b[1]);
-            axis_affine(tf_.zmin, tf_.zmax, tf_.aspect.z, A[2], b[2]);
+            axis_affine(tf_.sx(tf_.xmin), tf_.sx(tf_.xmax), tf_.aspect.x, A[0], b[0]);
+            axis_affine(tf_.sy(tf_.ymin), tf_.sy(tf_.ymax), tf_.aspect.y, A[1], b[1]);
+            axis_affine(tf_.sz(tf_.zmin), tf_.sz(tf_.zmax), tf_.aspect.z, A[2], b[2]);
             const double a[3] = {anchor.x, anchor.y, anchor.z};
             for (int i = 0; i < 3; ++i) {
                 scale[i] = static_cast<float>(A[i]);
@@ -630,6 +659,13 @@ namespace sextant {
         double near_ = 1e-3; // perspective: the near plane, in eye depth
         double depth_near_ = 0.0, depth_far_ = 1.0; // what clip_matrix() maps to [-1, 1]
     };
+
+    // The middle of a data-space extent in scale space: the anchor a GPU buffer
+    // of scale-space values is held relative to (Projector3D::box_affine()).
+    inline Vec3 scale_anchor(const Transform3D& tf, const double lo[3], const double hi[3]) {
+        return {(tf.sx(lo[0]) + tf.sx(hi[0])) * 0.5, (tf.sy(lo[1]) + tf.sy(hi[1])) * 0.5,
+                (tf.sz(lo[2]) + tf.sz(hi[2])) * 0.5};
+    }
 
     // A point on an axis-aligned plane from its in-plane coordinates.
     inline Vec3 plane_point(PlaneOrientation orient, double u, double v, double offset) {

@@ -223,11 +223,6 @@ double bar_width_for(std::span<const double> x, const BarOptions& opts) {
     return spacing * static_cast<double>(opts.width);
 }
 
-void check_limits_fit(const AxisScale& s, double lo, double hi, const char* who) {
-    if (!limits_fit(s, lo, hi))
-        throw std::invalid_argument(std::string(who) + ": a log axis needs limits above 0");
-}
-
 // One axis' set_*scale(). Validates what the scale reads and drops set limits
 // the new scale can't place.
 // Takes fresh limit and tick stamps either way: a pan, zoom or panel scale
@@ -235,22 +230,7 @@ void check_limits_fit(const AxisScale& s, double lo, double hi, const char* who)
 void set_scale(AxisScale& slot, double lo, double hi, bool& lim_auto,
                unsigned long long& lim_stamp, unsigned long long& tick_stamp, Scale scale,
                const ScaleOptions& o, const char* who) {
-    const std::string w = who;
-    auto positive = [&w](double v, const char* field) {
-        if (!(std::isfinite(v) && v > 0.0))
-            throw std::invalid_argument(w + ": " + field + " must be finite and > 0");
-    };
-    if (scale != Scale::Linear) {
-        if (!(std::isfinite(o.base) && o.base > 1.0))
-            throw std::invalid_argument(w + ": base must be finite and > 1");
-        if (scale == Scale::Symlog) {
-            positive(o.linthresh, "linthresh");
-            positive(o.linscale, "linscale");
-        }
-    }
-    if (scale != Scale::Linear && scale != Scale::Log && scale != Scale::Symlog)
-        throw std::invalid_argument(w + ": unknown scale");
-    slot = make_axis_scale(scale, o);
+    slot = checked_axis_scale(scale, o, who);
     if (!lim_auto && !limits_fit(slot, lo, hi)) lim_auto = true;
     lim_stamp = next_snapshot_generation();
     tick_stamp = next_snapshot_generation();

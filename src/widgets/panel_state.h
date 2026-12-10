@@ -224,9 +224,10 @@ namespace sextant {
         bool grid_local = false;
         std::vector<Tick> xticks_scratch, yticks_scratch;
 
-        // 2D: each axis' scale and tick format as edited; a format the check
-        // refuses stays in its buffer, marked bad, and is not sent.
-        AxisScale xscale_local, yscale_local;
+        // Each axis' scale (z: 3D only) and, 2D, its tick format as edited; a
+        // format the check refuses stays in its buffer, marked bad, and is not
+        // sent.
+        AxisScale xscale_local, yscale_local, zscale_local;
         char xfmt_buf[64]{}, yfmt_buf[64]{};
         bool xfmt_bad = false, yfmt_bad = false;
 

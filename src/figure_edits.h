@@ -366,6 +366,8 @@ struct AxesEdit3D {
     LimitStamps lim_seen = LimitStamps::any();
     std::optional<std::vector<Tick>> xticks_override, yticks_override, zticks_override;
     StyleStamps style_seen = StyleStamps::any();   // as in AxesEdit
+    // As AxesEdit's, each in its axis' ticks group.
+    std::optional<AxisScale> xscale, yscale, zscale;
 
     std::optional<AxesStyle>   axes_style;
     std::optional<GridOptions> grid_opts;
@@ -482,6 +484,7 @@ inline bool is_navigation_only(const FigureEdits& f) {
             || e.xticks_override || e.yticks_override || e.zticks_override
             || e.axes_style || e.grid_opts || e.legend_enabled || e.legend_opts
             || e.colorbar_opts || e.box_style || e.aspect || !e.planes.empty()
+            || e.xscale || e.yscale || e.zscale
             || !e.bars3d.empty() || !e.surfaces.empty() || !e.scatter3d.empty()
             || !e.lines3d.empty() || !e.surface_tri.empty() || !e.texts.empty()
             || !e.quivers3d.empty() || !e.plot_ops.empty() || !e.plot_styles.empty())
@@ -1715,16 +1718,21 @@ void apply_style_edits(T& dst, const E& e, E* inv = nullptr) {
             }
             lim_auto = true;
         };
-        if (have.xticks <= seen.xticks) {
+        if (have.xticks <= seen.xticks)
             scale(dst.xscale, e.xscale, undo(&E::xscale), dst.xlim_auto, dst.xmin, dst.xmax,
                   undo(&E::xlim_auto), undo(&E::xmin), undo(&E::xmax));
-            put(dst.xtick_format, e.xtick_format, undo(&E::xtick_format));
-        }
-        if (have.yticks <= seen.yticks) {
+        if (have.yticks <= seen.yticks)
             scale(dst.yscale, e.yscale, undo(&E::yscale), dst.ylim_auto, dst.ymin, dst.ymax,
                   undo(&E::ylim_auto), undo(&E::ymin), undo(&E::ymax));
-            put(dst.ytick_format, e.ytick_format, undo(&E::ytick_format));
-        }
+        if constexpr (requires { dst.zscale; e.zscale; })
+            if (have.zticks <= seen.zticks)
+                scale(dst.zscale, e.zscale, undo(&E::zscale), dst.zlim_auto, dst.zmin, dst.zmax,
+                      undo(&E::zlim_auto), undo(&E::zmin), undo(&E::zmax));
+    }
+    // 2D only.
+    if constexpr (requires { dst.xtick_format; e.xtick_format; }) {
+        if (have.xticks <= seen.xticks) put(dst.xtick_format, e.xtick_format, undo(&E::xtick_format));
+        if (have.yticks <= seen.yticks) put(dst.ytick_format, e.ytick_format, undo(&E::ytick_format));
         // Both shared (a share id or group on each): no axis left to widen.
         if (e.aspect && have.aspect <= seen.aspect && !(e.aspect->datalim() && dst.xshare && dst.yshare))
             put(dst.aspect, e.aspect, undo(&E::aspect));
@@ -1886,6 +1894,10 @@ void merge_style_edits(E& dst, const E& src) {
     if constexpr (requires { src.xscale; }) {
         take_latest(dst.xscale, src.xscale, ds.xticks, ss.xticks);
         take_latest(dst.yscale, src.yscale, ds.yticks, ss.yticks);
+    }
+    if constexpr (requires { src.zscale; })
+        take_latest(dst.zscale, src.zscale, ds.zticks, ss.zticks);
+    if constexpr (requires { src.xtick_format; }) {
         take_latest(dst.xtick_format, src.xtick_format, ds.xticks, ss.xticks);
         take_latest(dst.ytick_format, src.ytick_format, ds.yticks, ss.yticks);
         take_latest(dst.axis_on, src.axis_on, ds.axis, ss.axis);
@@ -1933,7 +1945,11 @@ bool style_edits_empty(const E& e) {
                  && !e.legend_opts && !e.colorbar_opts && !e.xticks_override
                  && !e.yticks_override && !e.aspect && e.plot_styles.empty();
     if constexpr (requires { e.xscale; })
-        empty = empty && !e.xscale && !e.yscale && !e.xtick_format && !e.ytick_format && !e.axis_on
+        empty = empty && !e.xscale && !e.yscale;
+    if constexpr (requires { e.zscale; })
+        empty = empty && !e.zscale;
+    if constexpr (requires { e.xtick_format; })
+        empty = empty && !e.xtick_format && !e.ytick_format && !e.axis_on
                 && !e.polar_view && !e.polar_style;
     if constexpr (requires { e.box_style; })
         empty = empty && !e.zticks_override && !e.box_style && e.planes.empty()
@@ -2049,6 +2065,10 @@ void compose_axes_inverse(E& older, const E& newer) {
     if constexpr (requires { older.xscale; }) {
         keep_older(older.xscale, newer.xscale);
         keep_older(older.yscale, newer.yscale);
+    }
+    if constexpr (requires { older.zscale; })
+        keep_older(older.zscale, newer.zscale);
+    if constexpr (requires { older.xtick_format; }) {
         keep_older(older.xtick_format, newer.xtick_format);
         keep_older(older.ytick_format, newer.ytick_format);
         keep_older(older.axis_on, newer.axis_on);

@@ -554,6 +554,7 @@ namespace sextant {
 
     Axes3D& Axes3D::set_xlim(double lo, double hi) {
         check_limits("Axes3D::set_xlim", lo, hi);
+        check_limits_fit(d->xscale, lo, hi, "Axes3D::set_xlim");
         d->xmin = lo;
         d->xmax = hi;
         d->xlim_auto = false;
@@ -563,6 +564,7 @@ namespace sextant {
 
     Axes3D& Axes3D::set_ylim(double lo, double hi) {
         check_limits("Axes3D::set_ylim", lo, hi);
+        check_limits_fit(d->yscale, lo, hi, "Axes3D::set_ylim");
         d->ymin = lo;
         d->ymax = hi;
         d->ylim_auto = false;
@@ -572,10 +574,42 @@ namespace sextant {
 
     Axes3D& Axes3D::set_zlim(double lo, double hi) {
         check_limits("Axes3D::set_zlim", lo, hi);
+        check_limits_fit(d->zscale, lo, hi, "Axes3D::set_zlim");
         d->zmin = lo;
         d->zmax = hi;
         d->zlim_auto = false;
         d->limit_stamps.z = next_snapshot_generation();
+        return *this;
+    }
+
+    namespace {
+        // As 2D's set_scale(): set limits the new scale can't place go back to
+        // automatic, and the limit and tick lanes take fresh stamps.
+        void set_scale3d(AxisScale& slot, double lo, double hi, bool& lim_auto,
+                         unsigned long long& lim_stamp, unsigned long long& tick_stamp,
+                         Scale scale, const ScaleOptions& o, const char* who) {
+            slot = checked_axis_scale(scale, o, who);
+            if (!lim_auto && !limits_fit(slot, lo, hi)) lim_auto = true;
+            lim_stamp = next_snapshot_generation();
+            tick_stamp = next_snapshot_generation();
+        }
+    } // namespace
+
+    Axes3D& Axes3D::set_xscale(Scale scale, ScaleOptions opts) {
+        set_scale3d(d->xscale, d->xmin, d->xmax, d->xlim_auto, d->limit_stamps.x,
+                    d->style_stamps.xticks, scale, opts, "Axes3D::set_xscale");
+        return *this;
+    }
+
+    Axes3D& Axes3D::set_yscale(Scale scale, ScaleOptions opts) {
+        set_scale3d(d->yscale, d->ymin, d->ymax, d->ylim_auto, d->limit_stamps.y,
+                    d->style_stamps.yticks, scale, opts, "Axes3D::set_yscale");
+        return *this;
+    }
+
+    Axes3D& Axes3D::set_zscale(Scale scale, ScaleOptions opts) {
+        set_scale3d(d->zscale, d->zmin, d->zmax, d->zlim_auto, d->limit_stamps.z,
+                    d->style_stamps.zticks, scale, opts, "Axes3D::set_zscale");
         return *this;
     }
 
@@ -714,6 +748,10 @@ namespace sextant {
         const ResolvedLimits3D l = resolve_limits(d->build_snapshot());
         return { l.zmin, l.zmax };
     }
+
+    Scale Axes3D::xscale() const { return d->xscale.kind; }
+    Scale Axes3D::yscale() const { return d->yscale.kind; }
+    Scale Axes3D::zscale() const { return d->zscale.kind; }
 
     std::size_t Axes3D::bar3d_count() const       { return d->bars3d.size(); }
     std::size_t Axes3D::surface_count() const     { return d->surfaces.size(); }

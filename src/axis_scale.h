@@ -1,10 +1,12 @@
 #pragma once
-// One 2D axis' scale as a map between data and scale space, where the axis is
+// One axis' scale as a map between data and scale space, where the axis is
 // linear. Everything that turns data into pixels goes through it (via
 // CoordTransform), so a drawn object needs no scale logic of its own.
 #include "sextant/style.h"
 #include <cmath>
 #include <limits>
+#include <stdexcept>
+#include <string>
 
 namespace sextant {
     struct AxisScale {
@@ -92,5 +94,31 @@ namespace sextant {
 
     inline AxisScale make_axis_scale(Scale s, const ScaleOptions& o) {
         return {s, o.base, o.linthresh, o.linscale};
+    }
+
+    // set_xlim()'s check on a scaled axis (2D and 3D): `who` names the call.
+    inline void check_limits_fit(const AxisScale& s, double lo, double hi, const char* who) {
+        if (!limits_fit(s, lo, hi))
+            throw std::invalid_argument(std::string(who) + ": a log axis needs limits above 0");
+    }
+
+    // set_xscale()'s scale (2D and 3D), after checking what the scale reads.
+    inline AxisScale checked_axis_scale(Scale scale, const ScaleOptions& o, const char* who) {
+        const std::string w = who;
+        auto positive = [&w](double v, const char* field) {
+            if (!(std::isfinite(v) && v > 0.0))
+                throw std::invalid_argument(w + ": " + field + " must be finite and > 0");
+        };
+        if (scale != Scale::Linear) {
+            if (!(std::isfinite(o.base) && o.base > 1.0))
+                throw std::invalid_argument(w + ": base must be finite and > 1");
+            if (scale == Scale::Symlog) {
+                positive(o.linthresh, "linthresh");
+                positive(o.linscale, "linscale");
+            }
+        }
+        if (scale != Scale::Linear && scale != Scale::Log && scale != Scale::Symlog)
+            throw std::invalid_argument(w + ": unknown scale");
+        return make_axis_scale(scale, o);
     }
 } // namespace sextant

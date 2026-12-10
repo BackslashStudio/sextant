@@ -153,7 +153,7 @@ void place() {
         // The middle of the finite values' range (0 for none): the r
         // subtracted before float, so an r far from 0 keeps its digits.
         template <class It>
-        double mid_of(It first, It last) {
+        double mid_of(It first, It last) { // NOLINT(performance-unnecessary-value-param): iterators go by value; only MSVC Debug's checked iterators make it a copy worth flagging
             double lo = std::numeric_limits<double>::infinity(), hi = -lo;
             for (; first != last; ++first)
                 if (std::isfinite(*first)) {

@@ -1072,6 +1072,18 @@ namespace sextant {
 
         Axes3D& set_zlim(double lo, double hi);
 
+        // The axis' scale, as Axes::set_xscale(): the limits stay in data units,
+        // options the scale cannot use throw std::invalid_argument, switching to
+        // Log drops set limits that reach 0 or below back to automatic, and on
+        // a log axis set_xlim() throws for an end <= 0. Every 3D kind is drawn
+        // through it (a value <= 0 on log is clipped, as in 2D). Limits may be
+        // inverted (set_xlim(hi, lo)) on any scale.
+        Axes3D& set_xscale(Scale scale, ScaleOptions opts = {});
+
+        Axes3D& set_yscale(Scale scale, ScaleOptions opts = {});
+
+        Axes3D& set_zscale(Scale scale, ScaleOptions opts = {});
+
         Axes3D& set_xticks(std::span<const double> positions,
                            std::vector<std::string> labels = {});
 
@@ -1148,6 +1160,12 @@ namespace sextant {
         Range ylim() const;
 
         Range zlim() const;
+
+        Scale xscale() const;
+
+        Scale yscale() const;
+
+        Scale zscale() const;
 
         // The axes' own objects in the order they were added; a plane's are
         // read from the Plane2D. `*_data(i)` throws std::out_of_range for

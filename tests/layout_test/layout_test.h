@@ -614,6 +614,17 @@ namespace lt {
     // scale.cpp
     void test_scale();
 
+    // scale3d.cpp (the per-kind tests run in their kind's group)
+    void test_scale3d_api();
+    void test_scale3d_transform();
+    void test_scale3d_limits();
+    void test_scale3d_ticks();
+    void test_scale3d_edit();
+    void test_scatter3d_log();
+    void test_line3d_log();
+    void test_surface3d_log();
+    void test_surface_tri_log();
+
     // share.cpp
     void test_share();
 

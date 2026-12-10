@@ -54,6 +54,7 @@ namespace sextant {
 
         double xmin = 0, xmax = 1, ymin = 0, ymax = 1, zmin = 0, zmax = 1;
         bool xlim_auto = true, ylim_auto = true, zlim_auto = true;
+        AxisScale xscale, yscale, zscale;
         LimitStamps limit_stamps;
         StyleStamps style_stamps;
 
@@ -166,6 +167,9 @@ namespace sextant {
             s.xlim_auto = xlim_auto;
             s.ylim_auto = ylim_auto;
             s.zlim_auto = zlim_auto;
+            s.xscale = xscale;
+            s.yscale = yscale;
+            s.zscale = zscale;
             s.limit_stamps = limit_stamps;
             s.style_stamps = style_stamps;
             s.xticks_override = xticks_override;

@@ -435,6 +435,8 @@ private:
         int                verts = 0;
         unsigned long long data_generation = 0;
         Vec3               anchor{};
+        // The axes' scales the buffer's scale-space values were made with.
+        std::array<AxisScale, 3> scales{};
         float              shading = -1.0f;
         float              alpha   = -1.0f;
         Color              color{ 0, 0, 0, 0 };
@@ -460,6 +462,8 @@ private:
         int                verts = 0;
         unsigned long long data_generation = 0;
         Vec3               anchor{};
+        // The axes' scales the buffer's scale-space values were made with.
+        std::array<AxisScale, 3> scales{};
         float              shading = -1.0f;
         float              alpha   = -1.0f;
         Color              color{ 0, 0, 0, 0 };
@@ -483,6 +487,8 @@ private:
         int                points = 0;
         unsigned long long data_generation = 0;
         Vec3               anchor{};
+        // The axes' scales the buffer's scale-space values were made with.
+        std::array<AxisScale, 3> scales{};
         float              size  = -1.0f;
         float              alpha = -1.0f;
         Color              color{ 0, 0, 0, 0 };
@@ -505,6 +511,8 @@ private:
         int                segs = 0;
         unsigned long long data_generation = 0;
         Vec3               anchor{};
+        // The axes' scales the buffer's scale-space values were made with.
+        std::array<AxisScale, 3> scales{};
         float              alpha = -1.0f;
         Color              color{ 0, 0, 0, 0 };
         bool               colormapped = false;

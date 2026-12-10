@@ -4474,6 +4474,7 @@ void main() {
             const int signs = (tf.xmax < tf.xmin ? 1 : 0)
                               | (tf.ymax < tf.ymin ? 2 : 0)
                               | (tf.zmax < tf.zmin ? 4 : 0);
+            const std::array<AxisScale, 3> scales{tf.xs, tf.ys, tf.zs};
             const bool stale = c.vbo == 0 || data_generation_ == 0 ||
                                c.data_generation != data_generation_ ||
                                c.shading != s.opts.shading ||
@@ -4486,6 +4487,7 @@ void main() {
                                c.cmap != s.opts.cmap ||
                                c.vmin != vmin || c.vmax != vmax ||
                                c.axis_signs != signs ||
+                               c.scales != scales ||
                                c.edges != s.opts.edges;
 
             if (stale) {
@@ -4511,10 +4513,8 @@ void main() {
                     lo[m.h] = std::min(lo[m.h], s.height_at(k));
                     hi[m.h] = std::max(hi[m.h], s.height_at(k));
                 }
-                const Vec3 anchor{
-                    (lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5,
-                    (lo[2] + hi[2]) * 0.5
-                };
+                // In scale space, as the buffer's values.
+                const Vec3 anchor = scale_anchor(tf, lo, hi);
 
                 std::vector<float> verts;
                 std::vector<float> edges;
@@ -4529,9 +4529,9 @@ void main() {
                     // the buffer stays camera-independent.
                     const int tri[6] = {0, 1, 2, 0, 2, 3};
                     for (const int t: tri) {
-                        verts.push_back(static_cast<float>(cell.p[t].x - anchor.x));
-                        verts.push_back(static_cast<float>(cell.p[t].y - anchor.y));
-                        verts.push_back(static_cast<float>(cell.p[t].z - anchor.z));
+                        verts.push_back(static_cast<float>(tf.sx(cell.p[t].x) - anchor.x));
+                        verts.push_back(static_cast<float>(tf.sy(cell.p[t].y) - anchor.y));
+                        verts.push_back(static_cast<float>(tf.sz(cell.p[t].z) - anchor.z));
                         verts.push_back(col.r);
                         verts.push_back(col.g);
                         verts.push_back(col.b);
@@ -4543,9 +4543,9 @@ void main() {
                         surface_cell_edges(cell, seg);
                         for (const auto& e: seg)
                             for (const Vec3& p: e) {
-                                edges.push_back(static_cast<float>(p.x - anchor.x));
-                                edges.push_back(static_cast<float>(p.y - anchor.y));
-                                edges.push_back(static_cast<float>(p.z - anchor.z));
+                                edges.push_back(static_cast<float>(tf.sx(p.x) - anchor.x));
+                                edges.push_back(static_cast<float>(tf.sy(p.y) - anchor.y));
+                                edges.push_back(static_cast<float>(tf.sz(p.z) - anchor.z));
                             }
                     }
                 }
@@ -4573,6 +4573,7 @@ void main() {
                 c.alpha = s.opts.alpha;
                 c.color = *s.opts.color;
                 c.colormap = s.opts.colormap;
+                c.scales = scales;
                 c.cmap = s.opts.cmap;
                 c.vmin = vmin;
                 c.vmax = vmax;
@@ -4723,6 +4724,7 @@ void main() {
             const int signs = (tf.xmax < tf.xmin ? 1 : 0)
                               | (tf.ymax < tf.ymin ? 2 : 0)
                               | (tf.zmax < tf.zmin ? 4 : 0);
+            const std::array<AxisScale, 3> scales{tf.xs, tf.ys, tf.zs};
             const bool stale = c.vbo == 0 || data_generation_ == 0 ||
                                c.data_generation != data_generation_ ||
                                c.shading != s.opts.shading ||
@@ -4735,6 +4737,7 @@ void main() {
                                c.cmap != s.opts.cmap ||
                                c.vmin != vmin || c.vmax != vmax ||
                                c.axis_signs != signs ||
+                               c.scales != scales ||
                                c.edges != s.opts.edges;
 
             if (stale) {
@@ -4755,10 +4758,8 @@ void main() {
                         }
                     }
                 }
-                const Vec3 anchor{
-                    (lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5,
-                    (lo[2] + hi[2]) * 0.5
-                };
+                // In scale space, as the buffer's values.
+                const Vec3 anchor = scale_anchor(tf, lo, hi);
 
                 std::vector<float> verts;
                 std::vector<float> edges;
@@ -4774,9 +4775,9 @@ void main() {
                         const double t = s.colormapped()
                                              ? surface_tri_vertex_t(s, face.vert[k], vmin, vmax)
                                              : 0.0;
-                        verts.push_back(static_cast<float>(face.p[k].x - anchor.x));
-                        verts.push_back(static_cast<float>(face.p[k].y - anchor.y));
-                        verts.push_back(static_cast<float>(face.p[k].z - anchor.z));
+                        verts.push_back(static_cast<float>(tf.sx(face.p[k].x) - anchor.x));
+                        verts.push_back(static_cast<float>(tf.sy(face.p[k].y) - anchor.y));
+                        verts.push_back(static_cast<float>(tf.sz(face.p[k].z) - anchor.z));
                         verts.push_back(col.r);
                         verts.push_back(col.g);
                         verts.push_back(col.b);
@@ -4790,9 +4791,9 @@ void main() {
                         surface_tri_face_edges(face, seg);
                         for (const auto& e: seg)
                             for (const Vec3& p: e) {
-                                edges.push_back(static_cast<float>(p.x - anchor.x));
-                                edges.push_back(static_cast<float>(p.y - anchor.y));
-                                edges.push_back(static_cast<float>(p.z - anchor.z));
+                                edges.push_back(static_cast<float>(tf.sx(p.x) - anchor.x));
+                                edges.push_back(static_cast<float>(tf.sy(p.y) - anchor.y));
+                                edges.push_back(static_cast<float>(tf.sz(p.z) - anchor.z));
                             }
                     }
                 }
@@ -4820,6 +4821,7 @@ void main() {
                 c.alpha = s.opts.alpha;
                 c.color = *s.opts.color;
                 c.colormapped = s.colormapped();
+                c.scales = scales;
                 c.cmap = s.opts.cmap;
                 c.vmin = vmin;
                 c.vmax = vmax;
@@ -4991,6 +4993,8 @@ void main() {
             double vmin = 0.0, vmax = 1.0;
             scatter3d_value_range(s, vmin, vmax);
 
+            const Transform3D& tf = proj.transform();
+            const std::array<AxisScale, 3> scales{tf.xs, tf.ys, tf.zs};
             const bool stale = c.vbo == 0 || data_generation_ == 0 ||
                                c.data_generation != data_generation_ ||
                                c.size != s.opts.size ||
@@ -5001,7 +5005,8 @@ void main() {
                                c.color.a != s.opts.color->a ||
                                c.colormapped != s.colormapped() ||
                                c.cmap != s.opts.cmap ||
-                               c.vmin != vmin || c.vmax != vmax;
+                               c.vmin != vmin || c.vmax != vmax ||
+                               c.scales != scales;
 
             if (stale) {
                 // Anchor at the bounding-box centre, for float precision.
@@ -5022,18 +5027,16 @@ void main() {
                         hi[a] = std::max(hi[a], p[a]);
                     }
                 }
-                const Vec3 anchor{
-                    (lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5,
-                    (lo[2] + hi[2]) * 0.5
-                };
+                // In scale space, as the buffer's values.
+                const Vec3 anchor = scale_anchor(tf, lo, hi);
 
                 std::vector<float> verts;
                 verts.reserve(s.count() * 8);
                 for (std::size_t i = 0; i < s.count(); ++i) {
                     const Color col = scatter3d_point_color(s, i, vmin, vmax);
-                    verts.push_back(static_cast<float>(s.x[i] - anchor.x));
-                    verts.push_back(static_cast<float>(s.y[i] - anchor.y));
-                    verts.push_back(static_cast<float>(s.z[i] - anchor.z));
+                    verts.push_back(static_cast<float>(tf.sx(s.x[i]) - anchor.x));
+                    verts.push_back(static_cast<float>(tf.sy(s.y[i]) - anchor.y));
+                    verts.push_back(static_cast<float>(tf.sz(s.z[i]) - anchor.z));
                     verts.push_back(marker_size_at(s, i));   // 0 hides a point
                     verts.push_back(col.r);
                     verts.push_back(col.g);
@@ -5056,6 +5059,7 @@ void main() {
                 c.alpha = marker_face_alpha(s.opts);
                 c.color = *s.opts.color;
                 c.colormapped = s.colormapped();
+                c.scales = scales;
                 c.cmap = s.opts.cmap;
                 c.vmin = vmin;
                 c.vmax = vmax;
@@ -5187,6 +5191,8 @@ void main() {
             double vmin = 0.0, vmax = 1.0;
             line3d_value_range(l, vmin, vmax);
 
+            const Transform3D& tf = proj.transform();
+            const std::array<AxisScale, 3> scales{tf.xs, tf.ys, tf.zs};
             const bool stale = c.vbo == 0 || data_generation_ == 0 ||
                                c.data_generation != data_generation_ ||
                                c.alpha != l.opts.alpha ||
@@ -5197,7 +5203,8 @@ void main() {
                                c.colormapped != l.colormapped() ||
                                c.loop != l.opts.loop ||
                                c.cmap != l.opts.cmap ||
-                               c.vmin != vmin || c.vmax != vmax;
+                               c.vmin != vmin || c.vmax != vmax ||
+                               c.scales != scales;
 
             if (stale) {
                 // Anchor at the bounding-box centre, for float precision.
@@ -5218,17 +5225,15 @@ void main() {
                         hi[a] = std::max(hi[a], p[a]);
                     }
                 }
-                const Vec3 anchor{
-                    (lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5,
-                    (lo[2] + hi[2]) * 0.5
-                };
+                // In scale space, as the buffer's values.
+                const Vec3 anchor = scale_anchor(tf, lo, hi);
 
                 const std::size_t n = l.count();
                 const std::size_t segs = l.segment_count();
                 auto put = [&](std::vector<float>& v, std::size_t i) {
-                    v.push_back(static_cast<float>(l.x[i] - anchor.x));
-                    v.push_back(static_cast<float>(l.y[i] - anchor.y));
-                    v.push_back(static_cast<float>(l.z[i] - anchor.z));
+                    v.push_back(static_cast<float>(tf.sx(l.x[i]) - anchor.x));
+                    v.push_back(static_cast<float>(tf.sy(l.y[i]) - anchor.y));
+                    v.push_back(static_cast<float>(tf.sz(l.z[i]) - anchor.z));
                 };
 
                 std::vector<float> verts;
@@ -5283,6 +5288,7 @@ void main() {
                 c.alpha = l.opts.alpha;
                 c.color = *l.opts.color;
                 c.colormapped = l.colormapped();
+                c.scales = scales;
                 c.loop = l.opts.loop;
                 c.cmap = l.opts.cmap;
                 c.vmin = vmin;

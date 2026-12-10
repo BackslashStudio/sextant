@@ -565,6 +565,9 @@ Node axes3d_node(const A3& d, bool state) {
     put_section(m, "box_style", d.box_style);
     put_section(m, "aspect", d.aspect);
     put_section(m, "camera", d.camera);
+    m.add("xscale", scale_node(d.xscale));
+    m.add("yscale", scale_node(d.yscale));
+    m.add("zscale", scale_node(d.zscale));
 
     if (d.plane_count() > 0) {
         Node planes = Node::make_seq();
@@ -612,6 +615,9 @@ void axes3d_read(Obj& o, const A3& cur, AxesEdit3D& e) {
     o.section("box_style", cur.box_style, e.box_style);
     o.section("aspect", cur.aspect, e.aspect);
     o.section("camera", cur.camera, e.camera);
+    if (const Node* n = o.at("xscale")) scale_read(*n, e.xscale, o.is, o.sub("xscale"));
+    if (const Node* n = o.at("yscale")) scale_read(*n, e.yscale, o.is, o.sub("yscale"));
+    if (const Node* n = o.at("zscale")) scale_read(*n, e.zscale, o.is, o.sub("zscale"));
 
     if (const Node* pn = o.at("planes")) {
         const std::string here = o.sub("planes");

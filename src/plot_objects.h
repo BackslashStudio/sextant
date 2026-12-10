@@ -1216,6 +1216,8 @@ struct RenderSnapshot3D {
 
     double xmin = 0, xmax = 1, ymin = 0, ymax = 1, zmin = 0, zmax = 1;
     bool   xlim_auto = true, ylim_auto = true, zlim_auto = true;
+    // Axes3D::set_xscale()/set_yscale()/set_zscale(); limits stay in data units.
+    AxisScale xscale, yscale, zscale;
     LimitStamps limit_stamps;
     StyleStamps style_stamps;
 

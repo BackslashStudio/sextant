@@ -286,6 +286,9 @@ void seed_cosmetic(CosmeticState& c, const RenderSnapshot3D& sn) {
     c.xticks_scratch = sn.xticks_override.value_or(std::vector<Tick>{});
     c.yticks_scratch = sn.yticks_override.value_or(std::vector<Tick>{});
     c.zticks_scratch = sn.zticks_override.value_or(std::vector<Tick>{});
+    c.xscale_local = sn.xscale;
+    c.yscale_local = sn.yscale;
+    c.zscale_local = sn.zscale;
     c.axes_style_local = sn.axes_style;
     c.origin_x_scratch = sn.axes_style.origin_x.value_or(0.0);
     c.origin_y_scratch = sn.axes_style.origin_y.value_or(0.0);
@@ -977,6 +980,51 @@ void draw_cosmetic_3d(CosmeticRefs& st, const RenderSnapshot3D& sn,
         // Limits set the data range the box spans, not its size.
         ImGui::TextDisabled("Limits set the range the box spans.");
         ImGui::TextDisabled("Its size is under View: Box aspect and the camera.");
+
+        // Per axis, as the 2D panel's Scale rows.
+        ImGui::SeparatorText("Scale");
+        {
+            struct ScaleAxis3 {
+                const char* id;
+                AxisScale* scale;
+                std::optional<AxisScale> AxesEdit3D::* field;
+            };
+            auto& c = st.cosmetic;
+            const ScaleAxis3 scale_axes[3] = {
+                {"X", &c.xscale_local, &AxesEdit3D::xscale},
+                {"Y", &c.yscale_local, &AxesEdit3D::yscale},
+                {"Z", &c.zscale_local, &AxesEdit3D::zscale},
+            };
+            if (begin_field_table("scale3d", 2)) {
+                for (const ScaleAxis3& a : scale_axes) {
+                    ImGui::PushID(a.id);
+                    auto push_scale = [&]{
+                        const AxisScale v = *a.scale;
+                        edit_box.update3d(idx, [&](AxesEdit3D& e){ e.*a.field = v; });
+                    };
+                    field_row(a.id);
+                    if (scale_combo("##scale", a.scale->kind)) push_scale();
+                    if (!a.scale->linear()) {
+                        field_next("Base");
+                        double b = a.scale->base;
+                        if (drag_double("##base", &b, 0.05f, "%.4g") && std::isfinite(b) && b > 1.0) {
+                            a.scale->base = b;
+                            push_scale();
+                        }
+                        if (a.scale->kind == Scale::Symlog) {
+                            field_row("Linear to");
+                            double t = a.scale->linthresh;
+                            if (drag_double("##linthresh", &t, 0.01f, "%.4g") && std::isfinite(t) && t > 0.0) {
+                                a.scale->linthresh = t;
+                                push_scale();
+                            }
+                        }
+                    }
+                    ImGui::PopID();
+                }
+                end_field_table();
+            }
+        }
         ImGui::SeparatorText("Ticks & labels");
         // Per axis: marks and labels together (the grid stays).
         if (begin_field_table("tickshow3d", 3)) {

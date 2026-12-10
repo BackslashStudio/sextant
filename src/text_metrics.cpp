@@ -199,7 +199,7 @@ float kern_advance([[maybe_unused]] const stbtt_fontinfo& info,
     if (prev == -1) return 0.0f;
     // FONSstate::spacing is 0 for every call sextant makes.
     const float adv = static_cast<float>(stbtt_GetGlyphKernAdvance(&info, prev, glyph)) * scale;
-    return static_cast<float>(static_cast<int>(adv + 0.5f));
+    return static_cast<float>(static_cast<int>(adv + 0.5f)); // NOLINT(bugprone-incorrect-roundings): fontstash rounds kerning this way; matching it keeps our metrics equal to its layout
 #endif
 }
 

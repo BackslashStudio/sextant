@@ -47,15 +47,8 @@ namespace sextant {
             return buf;
         }
 
-        // The ticks actually drawn (override or generated); layout must measure these.
-        std::vector<Tick> ticks_for(const std::optional<std::vector<Tick>>& override_,
-                                    double lo, double hi) {
-            if (override_) return *override_;
-            return generate_ticks(lo, hi);
-        }
-
-        // A 2D axis' drawn ticks: set_xticks() ones (relabelled by a tick
-        // format), or the scale's.
+        // An axis' drawn ticks (layout must measure these): set_xticks() ones
+        // (relabelled by a tick format), or the scale's.
         std::vector<Tick> ticks_for(const std::optional<std::vector<Tick>>& override_,
                                     double lo, double hi, const AxisScale& s, const std::string& fmt) {
             if (override_) return relabel_ticks(*override_, fmt);
@@ -183,10 +176,10 @@ namespace sextant {
             const double xmin = l.xmin, xmax = l.xmax, ymin = l.ymin, ymax = l.ymax;
             const double zmin = l.zmin, zmax = l.zmax;
             p.limits = {xmin, xmax, ymin, ymax};
-            p.xticks = ticks_for(snap.xticks_override, xmin, xmax);
-            p.yticks = ticks_for(snap.yticks_override, ymin, ymax);
-            p.zticks = ticks_for(snap.zticks_override, zmin, zmax);
-            p.tf3 = {xmin, xmax, ymin, ymax, zmin, zmax, snap.aspect};
+            p.xticks = ticks_for(snap.xticks_override, xmin, xmax, snap.xscale, {});
+            p.yticks = ticks_for(snap.yticks_override, ymin, ymax, snap.yscale, {});
+            p.zticks = ticks_for(snap.zticks_override, zmin, zmax, snap.zscale, {});
+            p.tf3 = {xmin, xmax, ymin, ymax, zmin, zmax, snap.aspect, snap.xscale, snap.yscale, snap.zscale};
             return p;
         }
 
