@@ -11,6 +11,7 @@ namespace sextant {
     // faces). A sheet is two-sided, so shading uses the normal's absolute value.
     struct SurfaceCell {
         Vec3 p[4]; // corners, in ring order: (i,j) (i+1,j) (i+1,j+1) (i,j+1)
+        bool placed = true; // false: a corner a log axis can't place; the cell isn't drawn
         Vec3 normal; // unit, box space, sign arbitrary
         float shade = 1.0f; // multiplies the cell's colour
         double value = 0.0; // the height the colormap is sampled at

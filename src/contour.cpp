@@ -310,7 +310,7 @@ std::vector<PlaneContourDraw> plan_plane_contours(
                       : (traced = trace_contours(hp));
 
             PlaneContourDraw d;
-            d.draw = plan_contours(set, ContourProjector(proj, pl.orient, pl.offset),
+            d.draw = plan_contours(set, ContourProjector(proj, pl.orient, plane_offset(proj.transform(), pl.orient, pl.offset)),
                                    hp.opts, font_path);
             if (d.draw.runs.empty()) continue;
             d.color     = hp.opts.contour_color;

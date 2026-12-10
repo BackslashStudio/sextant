@@ -33,13 +33,14 @@ namespace sextant {
             -std::numeric_limits<double>::max()
         };
         for (std::size_t i = 0; i < l.count(); ++i) {
+            if (!tf.placeable(l.x[i], l.y[i], l.z[i])) continue;
             const double p[3] = {l.x[i], l.y[i], l.z[i]};
             for (int a = 0; a < 3; ++a) {
                 lo[a] = std::min(lo[a], p[a]);
                 hi[a] = std::max(hi[a], p[a]);
             }
         }
-        const Vec3 c{(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5};
+        const Vec3 c = scale_mid(tf, lo, hi);
         return length(tf.to_box(c.x, c.y, c.z) - eye_coord(proj));
     }
 
@@ -90,6 +91,8 @@ namespace sextant {
             for (std::size_t s = 0; s < l.segment_count(); ++s) {
                 std::size_t ia = 0, ib = 0;
                 l.segment_ends(s, ia, ib);
+                // An end a log axis can't place breaks the path there.
+                if (!tf.placeable(l.x[ia], l.y[ia], l.z[ia]) || !tf.placeable(l.x[ib], l.y[ib], l.z[ib])) continue;
                 const Vec3 ba = tf.to_box(l.x[ia], l.y[ia], l.z[ia]);
                 const Vec3 bb = tf.to_box(l.x[ib], l.y[ib], l.z[ib]);
                 // Drop a segment with either end behind the eye (clipping would need

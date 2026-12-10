@@ -26,6 +26,8 @@ namespace sextant {
         out.p[1] = sample_point(s, m, i + 1, j);
         out.p[2] = sample_point(s, m, i + 1, j + 1);
         out.p[3] = sample_point(s, m, i, j + 1);
+        out.placed = true;
+        for (const Vec3& p: out.p) out.placed = out.placed && tf.placeable(p.x, p.y, p.z);
 
         out.value = 0.25 * (comp(out.p[0], m.h) + comp(out.p[1], m.h)
                             + comp(out.p[2], m.h) + comp(out.p[3], m.h));
@@ -82,6 +84,7 @@ namespace sextant {
 
         SurfaceCell cell;
         surface_cell(s, i, j, proj.transform(), cell);
+        if (!cell.placed) return false;
 
         const Transform3D& tf = proj.transform();
         Vec3 b[4];
@@ -183,7 +186,8 @@ namespace sextant {
         // Bounding-box centre (mean of two opposite corners), not the sample mean.
         const Vec3 a = sample_point(s, m, 0, 0);
         const Vec3 b = sample_point(s, m, s.u.size() - 1, s.v.size() - 1);
-        const Vec3 c = (a + b) * 0.5;
+        const double lo[3] = {a.x, a.y, a.z}, hi[3] = {b.x, b.y, b.z};
+        const Vec3 c = scale_mid(tf, lo, hi);
         return length(tf.to_box(c.x, c.y, c.z) - eye_coord(proj));
     }
 
@@ -229,6 +233,7 @@ namespace sextant {
             for (const std::size_t k: order) {
                 const std::size_t ci = k / nc, cj = k % nc;
                 surface_cell(s, ci, cj, tf, cell);
+                if (!cell.placed) continue;
 
                 box_ring.clear();
                 for (const Vec3& p: cell.p) box_ring.push_back(tf.to_box(p.x, p.y, p.z));

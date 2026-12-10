@@ -1047,6 +1047,13 @@ void main() {
             }
         }
 
+        // A box-space cache's key part for what places its pieces: the limits and scales.
+        void append_transform_key(const Transform3D& tf, std::vector<double>& key) {
+            key.insert(key.end(), {tf.xmin, tf.xmax, tf.ymin, tf.ymax, tf.zmin, tf.zmax});
+            for (const AxisScale* sc: {&tf.xs, &tf.ys, &tf.zs})
+                key.insert(key.end(), {static_cast<double>(sc->kind), sc->base, sc->linthresh, sc->linscale});
+        }
+
         // One axis-aligned pixel-space rectangle as two triangles.
         void push_px_rect(float x0, float y0, float x1, float y1,
                           std::vector<float>& out) {
@@ -3522,14 +3529,13 @@ void main() {
             glUniform1f(pu.alpha, std::clamp(planes[pi].opts.alpha, 0.0f, 1.0f));
             glBindTexture(GL_TEXTURE_2D, c.tex);
 
-            // Rebuilt per draw (four corners); anchored at the quad's centre for
-            // precision.
+            // Rebuilt per draw (four corners, in scale space); anchored at the quad's
+            // centre for precision.
             const PlaneRaster& q = rasters[pi];
-            const Vec3 anchor{
-                (q.p[0].x + q.p[2].x) * 0.5,
-                (q.p[0].y + q.p[2].y) * 0.5,
-                (q.p[0].z + q.p[2].z) * 0.5
-            };
+            const Transform3D& tf = proj.transform();
+            Vec3 sp[4];
+            for (int k = 0; k < 4; ++k) sp[k] = tf.to_scale(q.p[k].x, q.p[k].y, q.p[k].z);
+            const Vec3 anchor = (sp[0] + sp[2]) * 0.5;
             float box_scale[3], box_offset[3];
             proj.box_affine(anchor, box_scale, box_offset);
             glUniform3fv(pu.box_scale, 1, box_scale);
@@ -3540,9 +3546,9 @@ void main() {
             for (int t = 0; t < 6; ++t) {
                 const int k = tri[t];
                 float* v = &verts[t * 5];
-                v[0] = static_cast<float>(q.p[k].x - anchor.x);
-                v[1] = static_cast<float>(q.p[k].y - anchor.y);
-                v[2] = static_cast<float>(q.p[k].z - anchor.z);
+                v[0] = static_cast<float>(sp[k].x - anchor.x);
+                v[1] = static_cast<float>(sp[k].y - anchor.y);
+                v[2] = static_cast<float>(sp[k].z - anchor.z);
                 v[3] = q.uv[k][0];
                 v[4] = q.uv[k][1];
             }
@@ -4032,9 +4038,14 @@ void main() {
             // With the anchor at p0, `offset` is p0 in box space and the edges are
             // the scaled spans (precision relative to the data span).
             float sc[3], off[3];
-            proj.box_affine(q.p[0], sc, off);
-            const Vec3 e_u{q.p[1].x - q.p[0].x, q.p[1].y - q.p[0].y, q.p[1].z - q.p[0].z};
-            const Vec3 e_v{q.p[3].x - q.p[0].x, q.p[3].y - q.p[0].y, q.p[3].z - q.p[0].z};
+            // Corners in scale space, as box_affine() takes them.
+            const Transform3D& tf = proj.transform();
+            const Vec3 s0 = tf.to_scale(q.p[0].x, q.p[0].y, q.p[0].z);
+            const Vec3 s1 = tf.to_scale(q.p[1].x, q.p[1].y, q.p[1].z);
+            const Vec3 s3 = tf.to_scale(q.p[3].x, q.p[3].y, q.p[3].z);
+            proj.box_affine(s0, sc, off);
+            const Vec3 e_u = s1 - s0;
+            const Vec3 e_v = s3 - s0;
             for (int k = 0; k < 3; ++k) {
                 origin[i * 3 + k] = off[k];
                 du[i * 3 + k] = sc[k] * static_cast<float>((&e_u.x)[k]);
@@ -4113,7 +4124,8 @@ void main() {
         // Exact transform equality, as in the 2D caches.
         const bool same_tr = c.tr.xmin == raster.tr.xmin && c.tr.xmax == raster.tr.xmax
                              && c.tr.ymin == raster.tr.ymin && c.tr.ymax == raster.tr.ymax
-                             && c.tr.pw == raster.tr.pw && c.tr.ph == raster.tr.ph;
+                             && c.tr.pw == raster.tr.pw && c.tr.ph == raster.tr.ph
+                             && c.tr.xs == raster.tr.xs && c.tr.ys == raster.tr.ys;
         const bool stale = !c.valid || c.w != rw || c.h != rh || !same_tr
                            || data_generation_ == 0 || c.data_generation != data_generation_
                            || c.style_generation != pl.style_generation;
@@ -4221,19 +4233,26 @@ void main() {
 
             // The key holds what's baked; camera and limits are uniforms, so an
             // orbit costs one draw and no upload.
-            const int signs = (proj.transform().xmax < proj.transform().xmin ? 1 : 0)
-                              | (proj.transform().ymax < proj.transform().ymin ? 2 : 0)
-                              | (proj.transform().zmax < proj.transform().zmin ? 4 : 0);
+            const Transform3D& tf = proj.transform();
+            const std::array<AxisScale, 3> scales{tf.xs, tf.ys, tf.zs};
+            // Where an end a log axis can't place stands: baked, so part of the key.
+            std::array<double, 3> floors{};
+            for (int a = 0; a < 3; ++a)
+                floors[static_cast<std::size_t>(a)] = tf.scale(a).kind == Scale::Log ? tf.low(a) : 0.0;
+            const int signs = (tf.xmax < tf.xmin ? 1 : 0)
+                              | (tf.ymax < tf.ymin ? 2 : 0)
+                              | (tf.zmax < tf.zmin ? 4 : 0);
             const bool stale = c.vbo == 0 || data_generation_ == 0 ||
                                c.data_generation != data_generation_ ||
                                c.u_width != b.u_width || c.v_width != b.v_width ||
                                c.bottom != b.opts.bottom ||
                                c.shading != b.opts.shading ||
                                c.axis_signs != signs ||
+                               c.scales != scales || c.floors != floors ||
                                c.edges != b.opts.edges;
 
             if (stale) {
-                // Anchor at the data's middle, for float precision.
+                // Anchor at the data's middle in scale space, for float precision.
                 Vec3 anchor{}; {
                     const Axis3Map m = axis_map(b.orient);
                     double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
@@ -4252,7 +4271,11 @@ void main() {
                         lo[m.h] = std::min(lo[m.h], b.h_lo(k));
                         hi[m.h] = std::max(hi[m.h], b.h_hi(k));
                     }
-                    anchor = {(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5};
+                    for (int a = 0; a < 3; ++a) {
+                        lo[a] = tf.placed(a, lo[a]);
+                        hi[a] = tf.placed(a, hi[a]);
+                    }
+                    anchor = scale_anchor(tf, lo, hi);
                 }
 
                 std::vector<float> verts;
@@ -4264,11 +4287,11 @@ void main() {
                 // spanned axes, so each of the twelve edges appears once.
                 Bar3DFace faces[6];
                 for (std::size_t k = 0; k < n; ++k) {
-                    bar3d_faces(b, k, proj.transform(), faces);
+                    bar3d_faces(b, k, tf, faces);
                     for (const Bar3DFace& f: faces) {
                         const int tri[6] = {0, 1, 2, 0, 2, 3};
                         for (int t: tri) {
-                            const Vec3 p = f.p[t];
+                            const Vec3 p = tf.to_scale(f.p[t].x, f.p[t].y, f.p[t].z);
                             verts.push_back(static_cast<float>(p.x - anchor.x));
                             verts.push_back(static_cast<float>(p.y - anchor.y));
                             verts.push_back(static_cast<float>(p.z - anchor.z));
@@ -4280,7 +4303,8 @@ void main() {
                         Vec3 seg[12][2];
                         bar3d_edges(faces, seg);
                         for (const auto& e: seg)
-                            for (const Vec3& p: e) {
+                            for (const Vec3& d: e) {
+                                const Vec3 p = tf.to_scale(d.x, d.y, d.z);
                                 edges.push_back(static_cast<float>(p.x - anchor.x));
                                 edges.push_back(static_cast<float>(p.y - anchor.y));
                                 edges.push_back(static_cast<float>(p.z - anchor.z));
@@ -4313,6 +4337,8 @@ void main() {
                 c.shading = b.opts.shading;
                 c.edges = b.opts.edges;
                 c.axis_signs = signs;
+                c.scales = scales;
+                c.floors = floors;
             }
 
             float box_scale[3], box_offset[3];
@@ -4520,9 +4546,19 @@ void main() {
                 std::vector<float> edges;
                 verts.reserve(s.cell_count() * 6 * 7);
 
+                c.slot.clear();
                 SurfaceCell cell;
                 for (std::size_t k = 0; k < s.cell_count(); ++k) {
                     surface_cell(s, k / nc, k % nc, tf, cell);
+                    if (!cell.placed) {
+                        if (c.slot.empty()) {
+                            c.slot.resize(s.cell_count());
+                            for (std::size_t q = 0; q < k; ++q) c.slot[q] = static_cast<std::uint32_t>(q);
+                        }
+                        c.slot[k] = kNoSlot;
+                        continue;
+                    }
+                    if (!c.slot.empty()) c.slot[k] = static_cast<std::uint32_t>(verts.size() / (6 * 7));
                     const Color col = surface_cell_color(s, cell, vmin, vmax);
 
                     // Two triangles on the 0-2 diagonal, fixed in data space so
@@ -4606,9 +4642,12 @@ void main() {
                 surface_draw_order(s, proj, order);
                 indices.clear();
                 indices.reserve(order.size() * 6);
-                for (const std::size_t k: order)
+                for (const std::size_t k: order) {
+                    const std::size_t at = c.slot.empty() ? k : c.slot[k];
+                    if (at == kNoSlot) continue;
                     for (int t = 0; t < 6; ++t)
-                        indices.push_back(static_cast<std::uint32_t>(k * 6 + t));
+                        indices.push_back(static_cast<std::uint32_t>(at * 6 + t));
+                }
                 if (!c.index_ebo) glGenBuffers(1, &c.index_ebo);
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, c.index_ebo);
                 glBufferData(GL_ELEMENT_ARRAY_BUFFER,
@@ -4765,9 +4804,19 @@ void main() {
                 std::vector<float> edges;
                 verts.reserve(s.face_count() * 3 * 9);
 
+                c.slot.clear();
                 SurfaceTriFace face;
                 for (std::size_t f = 0; f < s.face_count(); ++f) {
                     surface_tri_face(s, f, tf, face);
+                    if (!face.placed) {
+                        if (c.slot.empty()) {
+                            c.slot.resize(s.face_count());
+                            for (std::size_t q = 0; q < f; ++q) c.slot[q] = static_cast<std::uint32_t>(q);
+                        }
+                        c.slot[f] = kNoSlot;
+                        continue;
+                    }
+                    if (!c.slot.empty()) c.slot[f] = static_cast<std::uint32_t>(verts.size() / (3 * 9));
                     // Expanded to 3 vertices per face (per-face shade), so `tri`
                     // is never uploaded.
                     for (int k = 0; k < 3; ++k) {
@@ -4881,9 +4930,12 @@ void main() {
                 surface_tri_draw_order(s, proj, order);
                 indices.clear();
                 indices.reserve(order.size() * 3);
-                for (const std::size_t f: order)
+                for (const std::size_t f: order) {
+                    const std::size_t at = c.slot.empty() ? f : c.slot[f];
+                    if (at == kNoSlot) continue;
                     for (int k = 0; k < 3; ++k)
-                        indices.push_back(static_cast<std::uint32_t>(f * 3 + k));
+                        indices.push_back(static_cast<std::uint32_t>(at * 3 + k));
+                }
                 if (!c.index_ebo) glGenBuffers(1, &c.index_ebo);
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, c.index_ebo);
                 glBufferData(GL_ELEMENT_ARRAY_BUFFER,
@@ -5021,6 +5073,7 @@ void main() {
                     -std::numeric_limits<double>::max()
                 };
                 for (std::size_t i = 0; i < s.count(); ++i) {
+                    if (!tf.placeable(s.x[i], s.y[i], s.z[i])) continue;
                     const double p[3] = {s.x[i], s.y[i], s.z[i]};
                     for (int a = 0; a < 3; ++a) {
                         lo[a] = std::min(lo[a], p[a]);
@@ -5034,10 +5087,12 @@ void main() {
                 verts.reserve(s.count() * 8);
                 for (std::size_t i = 0; i < s.count(); ++i) {
                     const Color col = scatter3d_point_color(s, i, vmin, vmax);
+                    const bool placed = tf.placeable(s.x[i], s.y[i], s.z[i]);
                     verts.push_back(static_cast<float>(tf.sx(s.x[i]) - anchor.x));
                     verts.push_back(static_cast<float>(tf.sy(s.y[i]) - anchor.y));
                     verts.push_back(static_cast<float>(tf.sz(s.z[i]) - anchor.z));
-                    verts.push_back(marker_size_at(s, i));   // 0 hides a point
+                    // 0 hides a point, as one a log axis can't place.
+                    verts.push_back(placed ? marker_size_at(s, i) : 0.0f);
                     verts.push_back(col.r);
                     verts.push_back(col.g);
                     verts.push_back(col.b);
@@ -5218,7 +5273,9 @@ void main() {
                     -std::numeric_limits<double>::max(),
                     -std::numeric_limits<double>::max()
                 };
+                const auto placed = [&](std::size_t i) { return tf.placeable(l.x[i], l.y[i], l.z[i]); };
                 for (std::size_t i = 0; i < l.count(); ++i) {
+                    if (!placed(i)) continue;
                     const double p[3] = {l.x[i], l.y[i], l.z[i]};
                     for (int a = 0; a < 3; ++a) {
                         lo[a] = std::min(lo[a], p[a]);
@@ -5238,15 +5295,28 @@ void main() {
 
                 std::vector<float> verts;
                 verts.reserve(segs * kStride);
+                c.slot.clear();
                 for (std::size_t s = 0; s < segs; ++s) {
                     std::size_t a = 0, b = 0;
                     l.segment_ends(s, a, b);
-                    // A missing neighbour is written as the end point itself, which
-                    // makes that end square in the shader.
-                    const std::size_t prev = (a == 0) ? (l.opts.loop ? n - 1 : a) : a - 1;
-                    const std::size_t next = (b + 1 >= n)
-                                                 ? (l.opts.loop ? (b + 1) % n : b)
-                                                 : b + 1;
+                    // An end a log axis can't place breaks the path there.
+                    if (!placed(a) || !placed(b)) {
+                        if (c.slot.empty()) {
+                            c.slot.resize(segs);
+                            for (std::size_t q = 0; q < s; ++q) c.slot[q] = static_cast<std::uint32_t>(q);
+                        }
+                        c.slot[s] = kNoSlot;
+                        continue;
+                    }
+                    if (!c.slot.empty()) c.slot[s] = static_cast<std::uint32_t>(verts.size() / kStride);
+                    // A missing neighbour (or one dropped as above) is written as the
+                    // end point itself, which makes that end square in the shader.
+                    std::size_t prev = (a == 0) ? (l.opts.loop ? n - 1 : a) : a - 1;
+                    std::size_t next = (b + 1 >= n)
+                                           ? (l.opts.loop ? (b + 1) % n : b)
+                                           : b + 1;
+                    if (!placed(prev)) prev = a;
+                    if (!placed(next)) next = b;
                     put(verts, prev);
                     put(verts, a);
                     put(verts, b);
@@ -5280,7 +5350,7 @@ void main() {
                 glBufferData(GL_ARRAY_BUFFER,
                              static_cast<GLsizeiptr>(verts.size() * sizeof(float)),
                              verts.data(), GL_STATIC_DRAW);
-                c.segs = static_cast<int>(segs);
+                c.segs = static_cast<int>(verts.size() / kStride);
                 c.host = translucent ? std::move(verts) : std::vector<float>{};
 
                 c.data_generation = data_generation_;
@@ -5349,7 +5419,9 @@ void main() {
                 sorted.clear();
                 sorted.reserve(order.size() * kStride);
                 for (const std::size_t k: order) {
-                    const std::size_t b = k * kStride;
+                    const std::size_t at = c.slot.empty() ? k : c.slot[k];
+                    if (at == kNoSlot) continue;
+                    const std::size_t b = at * kStride;
                     if (b + kStride > c.host.size()) continue;
                     sorted.insert(sorted.end(), c.host.begin() + static_cast<std::ptrdiff_t>(b),
                                   c.host.begin() + static_cast<std::ptrdiff_t>(b + kStride));
@@ -5480,7 +5552,7 @@ void main() {
             // Everything besides data the triangles depend on (view, style,
             // color), compared whole.
             std::vector<double> view;
-            view.reserve(40);
+            view.reserve(64);
             for (float v: clip) view.push_back(v);
             view.insert(view.end(), {
                             eye.x, eye.y, eye.z,
@@ -5494,6 +5566,7 @@ void main() {
                             static_cast<double>(col.r), static_cast<double>(col.g),
                             static_cast<double>(col.b), static_cast<double>(col.a)
                         });
+            append_transform_key(proj.transform(), view);
 
             const CacheKey key{
                 axes_index_, is_scatter ? 0 : 1,
@@ -5644,7 +5717,7 @@ void main() {
             // generation alone.
             const Quiver3DOptions& o = q.opts;
             std::vector<double> view;
-            view.reserve(48 + o.norm.bounds.size());
+            view.reserve(72 + o.norm.bounds.size());
             for (float v: clip) view.push_back(v);
             view.insert(view.end(), {
                             eye.x, eye.y, eye.z,
@@ -5661,6 +5734,7 @@ void main() {
                             static_cast<double>(o.head_length)
                         });
             view.insert(view.end(), o.norm.bounds.begin(), o.norm.bounds.end());
+            append_transform_key(proj.transform(), view);
 
             const CacheKey key{axes_index_, 0, static_cast<int>(k)};
             Quiver3DCache& c = quiver3d_cache_[key];

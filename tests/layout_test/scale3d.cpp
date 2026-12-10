@@ -1,12 +1,23 @@
 // Axis scales on an Axes3D: the setters and their refusals, Transform3D placing
 // data through the scale, auto limits worked out in scale space, log ticks on the
-// box, the panel's edit lane and the style file; and per point kind (scatter3d,
-// line3d, surface, surface_tri) a render whose pixels sit where the log scale,
-// not the linear one, puts them. Part of sextant_layout_test.
+// box, the panel's edit lane and the style file; and per kind (scatter3d, line3d,
+// surface, surface_tri, bar3d, error bars, quiver3d, planes) a check that it sits
+// where the log scale, not the linear one, puts it, and that a value the log axis
+// can't place is dropped or stands on the axis' low end. Part of sextant_layout_test.
 #include "layout_test.h"
 #include "axis_limits.h"
 #include "figure_impl.h"
 #include "figure_export.h"
+#include "axis_placement.h"
+#include "hint.h"
+#include "renderer/bar3d.h"
+#include "renderer/error_bar3d.h"
+#include "renderer/plane2d.h"
+#include "renderer/line3d.h"
+#include "renderer/quiver3d.h"
+#include "renderer/scatter3d.h"
+#include "renderer/surface.h"
+#include "renderer/surface_tri.h"
 
 #include <cmath>
 #include <cstdint>
@@ -278,6 +289,22 @@ namespace lt {
         check(ax2->zscale() == Scale::Log && ax2->yscale() == Scale::Symlog && fig2->style_yaml() == text,
               "3D scale: and round-trips");
         check(same_render(fig->render_rgba(), fig2->render_rgba()), "3D scale: the two figures draw the same");
+
+        // A scale the setter would refuse (base 1) is reported and leaves the axis as it was.
+        std::string bad = text;
+        const std::size_t zs = bad.find("zscale");
+        // The default base (10) isn't written: add one after the kind.
+        const std::size_t kp = bad.find("kind:", zs);
+        const std::size_t eol = kp == std::string::npos ? kp : bad.find('\n', kp);
+        const std::size_t bp = eol;
+        if (zs != std::string::npos && eol != std::string::npos)
+            bad.insert(eol + 1, std::string(kp - bad.rfind('\n', kp) - 1, ' ') + "base: 1\n");
+        auto fig3 = Figure::create({.width = 480, .height = 360});
+        auto ax3 = fig3->add_subplot3d(1, 1, 1);
+        ax3->scatter3d(x, y, z);
+        const auto msgs3 = fig3->apply_style_yaml(bad);
+        check(bp != std::string::npos && !msgs3.empty() && ax3->zscale() == Scale::Linear,
+              "3D scale: a file's scale the setter would refuse (base 1) is reported, not applied");
     }
 
     // ---- Per kind: rendered pixels sit where the log scale puts them.
@@ -311,6 +338,19 @@ namespace lt {
             ax->set_xticks(std::vector<double>{}).set_yticks(std::vector<double>{}).set_zticks(std::vector<double>{});
             ax->set_xlim(0.0, 1.0).set_ylim(0.0, 1.0).set_zscale(Scale::Log).set_zlim(1.0, 1000.0);
             return fig;
+        }
+
+        // Bright where a viridis 1 sits, dark where a 0 does (the default colormap).
+        bool bright_at(const RgbaImage& img, float x, float y) {
+            const int xi = static_cast<int>(std::lround(x)), yi = static_cast<int>(std::lround(y));
+            if (xi < 0 || yi < 0 || xi >= img.width || yi >= img.height) return false;
+            return img.pixels[(static_cast<std::size_t>(yi) * img.width + xi) * 4 + 1] > 180;
+        }
+        bool dark_at(const RgbaImage& img, float x, float y) {
+            const int xi = static_cast<int>(std::lround(x)), yi = static_cast<int>(std::lround(y));
+            if (xi < 0 || yi < 0 || xi >= img.width || yi >= img.height) return false;
+            const std::uint8_t* p = &img.pixels[(static_cast<std::size_t>(yi) * img.width + xi) * 4];
+            return p[1] < 80 && p[2] > 40; // viridis 0 is (68, 1, 84)
         }
 
         // Red where the log scale puts (y, z) and not where a linear z would.
@@ -364,5 +404,301 @@ namespace lt {
         const std::vector<std::uint32_t> tri{0, 1, 3, 0, 3, 2};
         ax->surface_tri(x, y, z, tri, {.color = Color::Red});
         check_placed(*fig, 0.5, std::sqrt(1000.0), "surface_tri");
+    }
+
+    void test_bar3d_log() {
+        std::printf("\n[3D scales: bar3d on a log axis]\n");
+        std::shared_ptr<Axes3D> ax;
+        auto fig = log_z_fig(ax);
+        // Base 0 (the default) on log z 1..1000: the bar stands on the floor.
+        const std::vector<double> u{0.5}, v{0.5}, h{100.0};
+        ax->bar3d(PlaneOrientation::XY, u, v, h, {.color = Color::Red});
+
+        const auto s = snap_of(*fig);
+        const FigureLayout lay = compute_figure_layout(*s, RW, RH);
+        const Projector3D& proj = lay.cells[0].box3d->proj;
+        const Transform3D& tf = proj.transform();
+        const Bar3DPlot& b = s->axes[0].snap3d()->bars3d[0];
+        double lo[3], hi[3];
+        bar3d_placed_bounds(b, 0, tf, lo, hi);
+        check(lo[2] == 1.0 && hi[2] == 100.0, "bar3d log: a base of 0 stands on the axis' low end (1), the tip at 100");
+        Bar3DFace f[6];
+        bar3d_faces(b, 0, tf, f);
+        double zmin = 1e300;
+        for (const Bar3DFace& face: f)
+            for (const Vec3& p: face.p) zmin = std::min(zmin, p.z);
+        check(zmin == 1.0, "bar3d log: no face reaches below the floor");
+
+        const RgbaImage img = fig->render_rgba({.dpi = 96.0f});
+        const Px3 mid = proj.project(0.5, 0.5, 10.0);     // a third of the way up on log
+        const Px3 low = proj.project(0.5, 0.5, 1.5);
+        const Px3 over = proj.project(0.5, 0.5, 300.0);   // above the tip
+        check(red_at(img, mid.x, mid.y) && red_at(img, low.x, low.y),
+              "bar3d log: drawn from the floor to z = 100 as the log scale places them");
+        check(!red_at(img, over.x, over.y), "bar3d log: nothing above the tip");
+        float depth = 0.0f;
+        check(bar3d_ray_hit(b, 0, proj, mid.x, mid.y, depth) && !bar3d_ray_hit(b, 0, proj, over.x, over.y, depth),
+              "bar3d log: hover meets the bar where it is drawn");
+    }
+
+    void test_errorbar3d_log() {
+        std::printf("\n[3D scales: error bars on a log axis]\n");
+        std::shared_ptr<Axes3D> ax;
+        auto fig = log_z_fig(ax);
+        // Point 0 at z = 10: its low end (10 - 20) is not on a log axis, its high end is 100.
+        // Point 1 at z = -1 is off the box, and so are its bars (its high end, 4, included).
+        const std::vector<double> x{0.5, 0.5}, y{0.5, 0.5}, z{10.0, -1.0};
+        const std::vector<double> lo{20.0, 0.5}, hi{90.0, 5.0};
+        ax->scatter3d(x, y, z, ErrorBar3D{.z_cap_lo = lo, .z_cap_hi = hi}, {.color = Color::Red});
+        const std::vector<double> lo2{5.0, 0.5};
+        ax->scatter3d(x, y, z, ErrorBar3D{.z_cap_lo = lo2, .z_cap_hi = hi}, {.color = Color::Red});
+
+        const auto s = snap_of(*fig);
+        const FigureLayout lay = compute_figure_layout(*s, RW, RH);
+        const Projector3D& proj = lay.cells[0].box3d->proj;
+        const Transform3D& tf = proj.transform();
+        std::vector<ErrorBar3DPiece> cut, whole;
+        errorbar3d_pieces(proj, s->axes[0].snap3d()->scatter3d[0], 0, cut);
+        errorbar3d_pieces(proj, s->axes[0].snap3d()->scatter3d[1], 1, whole);
+
+        bool only_p0 = !cut.empty(), in_range = true, reaches_hi = false;
+        const double b10 = tf.box_z(10.0), b100 = tf.box_z(100.0);
+        for (const ErrorBar3DPiece& p: cut) {
+            only_p0 = only_p0 && p.point == 0;
+            for (int i = 0; i < 2; ++i) {
+                in_range = in_range && p.p[i].z >= b10 - 1e-9 && p.p[i].z <= b100 + 1e-9;
+                reaches_hi = reaches_hi || std::fabs(p.p[i].z - b100) < 1e-9;
+            }
+        }
+        check(only_p0, "errorbar3d log: a point a log axis can't place has no bars");
+        check(in_range && reaches_hi, "errorbar3d log: the whisker runs from the point to its high end (100), mapped");
+        check(cut.size() < whole.size(), "errorbar3d log: an end <= 0 is dropped (no low half, no low cap)");
+    }
+
+    void test_quiver3d_log() {
+        std::printf("\n[3D scales: quiver3d on a log axis]\n");
+        std::shared_ptr<Axes3D> ax;
+        auto fig = log_z_fig(ax);
+        // Arrow 0 runs 10 -> 100 on log z; arrow 1's tail (z = -5) is not on the axis.
+        const std::vector<double> x{0.5, 0.5}, y{0.5, 0.5}, z{10.0, -5.0};
+        const std::vector<double> u{0.0, 0.0}, v{0.0, 0.0}, w{90.0, 50.0};
+        Quiver3DOptions qo;
+        qo.amp = 1.0;
+        qo.color = Color::Red;
+        ax->quiver3d(x, y, z, u, v, w, qo);
+
+        const auto s = snap_of(*fig);
+        const FigureLayout lay = compute_figure_layout(*s, RW, RH);
+        const Projector3D& proj = lay.cells[0].box3d->proj;
+        const Transform3D& tf = proj.transform();
+        std::vector<Quiver3DArrow> arrows;
+        quiver3d_arrows(proj, s->axes[0].snap3d()->quivers3d[0], 0, arrows);
+        check(arrows.size() == 1 && arrows[0].arrow == 0, "quiver3d log: an arrow with an end <= 0 is not drawn");
+        if (arrows.size() == 1 && arrows[0].points == 7) {
+            check(std::fabs(arrows[0].p[3].z - tf.box_z(100.0)) < 1e-9,
+                  "quiver3d log: the tip lands where the log scale puts z = 100");
+        } else {
+            check(false, "quiver3d log: one full arrow");
+        }
+        const RgbaImage img = fig->render_rgba({.dpi = 96.0f});
+        const Px3 mid = proj.project(0.5, 0.5, std::sqrt(1000.0) * 0.9);
+        const Px3 lin = proj.project_box({tf.box_x(0.5), tf.box_y(0.5), -0.5 + (95.0 - 1.0) / 999.0 * 0.5});
+        check(red_at(img, mid.x, mid.y) && !red_at(img, lin.x, lin.y),
+              "quiver3d log: the shaft is drawn where the log scale places it");
+    }
+
+    void test_plane2d_log() {
+        std::printf("\n[3D scales: planes on a log axis]\n");
+        // ---- Offset through the scale; one a log axis can't place stands on its low end.
+        {
+            Transform3D tf;
+            tf.xmin = 1.0;
+            tf.xmax = 1000.0;
+            tf.xs = log10s();
+            const PlaneRaster r = plane_raster(tf, PlaneOrientation::YZ, 100.0, 64);
+            check(r.offset == 100.0 && near(tf.box_x(r.p[0].x), 2.0 / 3.0 - 0.5),
+                  "plane log: a YZ plane at x = 100 stands two thirds along a log x 1..1000");
+            check(plane_raster(tf, PlaneOrientation::YZ, 0.0, 64).offset == 1.0 &&
+                  plane_raster(tf, PlaneOrientation::YZ, -3.0, 64).offset == 1.0,
+                  "plane log: an offset <= 0 stands on the axis' low end");
+            const PlaneRaster xy = plane_raster(tf, PlaneOrientation::XY, 0.5, 64);
+            check(xy.tr.xs == tf.xs && xy.tr.ys.linear(), "plane log: the sheet keeps the parent's in-plane scales");
+        }
+
+        // ---- A YZ plane at x = 0.5 under log z 1..1000, eye on +x: cell edges on the decades.
+        std::shared_ptr<Axes3D> ax;
+        auto fig = log_z_fig(ax);
+        auto pl = ax->plane(PlaneOrientation::YZ, 0.5);
+        pl->heatmap_rec(std::vector<double>{0, 1, 0}, 3, 1, std::vector<double>{0.2, 0.8},
+                        std::vector<double>{1, 10, 100, 1000});
+        const auto s = snap_of(*fig);
+        const FigureLayout lay = compute_figure_layout(*s, RW, RH);
+        const Projector3D& proj = lay.cells[0].box3d->proj;
+        const RgbaImage img = fig->render_rgba({.dpi = 96.0f});
+        auto at = [&](double z) { return proj.project(0.5, 0.5, z); };
+        const Px3 r0 = at(std::sqrt(10.0)), r1 = at(std::pow(10.0, 1.5)), r2 = at(std::pow(10.0, 2.5));
+        check(dark_at(img, r0.x, r0.y) && bright_at(img, r1.x, r1.y) && dark_at(img, r2.x, r2.y),
+              "plane log PNG: each decade row is drawn on its own third of the box");
+
+        const std::vector<PlanePlanItem> plan = plan_planes3d(proj, s->axes[0].snap3d()->planes);
+        bool on_decade = false;
+        const Px3 e10 = proj.project(0.5, 0.2, 10.0);
+        for (const PlanePlanItem& it: plan)
+            for (const auto& poly: it.polys)
+                for (std::size_t i = 0; i + 1 < poly.xy.size(); i += 2)
+                    on_decade = on_decade || (std::fabs(poly.xy[i] - e10.x) < 0.5f && std::fabs(poly.xy[i + 1] - e10.y) < 0.5f);
+        check(on_decade, "plane log SVG: a cell corner sits on the z = 10 tick");
+
+        // ---- An even heatmap on the log axis: cells even in data, so uneven on the box.
+        std::shared_ptr<Axes3D> ax2;
+        auto fig2 = log_z_fig(ax2);
+        auto pl2 = ax2->plane(PlaneOrientation::YZ, 0.5);
+        pl2->heatmap(std::vector<double>{0, 1, 0}, 3, 1, {0.2, 0.8}, {1.0, 1000.0});
+        const auto s2 = snap_of(*fig2);
+        const FigureLayout lay2 = compute_figure_layout(*s2, RW, RH);
+        const Projector3D& proj2 = lay2.cells[0].box3d->proj;
+        const RgbaImage img2 = fig2->render_rgba({.dpi = 96.0f});
+        // Rows 1..334, 334..667, 667..1000: z = 200 in row 0, 500 in row 1, 800 in row 2.
+        const Px3 q0 = proj2.project(0.5, 0.5, 200.0), q1 = proj2.project(0.5, 0.5, 500.0),
+                  q2 = proj2.project(0.5, 0.5, 800.0);
+        check(dark_at(img2, q0.x, q0.y) && bright_at(img2, q1.x, q1.y) && dark_at(img2, q2.x, q2.y),
+              "plane log PNG: an even heatmap's rows follow the scale");
+        const std::vector<PlanePlanItem> plan2 = plan_planes3d(proj2, s2->axes[0].snap3d()->planes);
+        check(plan2.size() == 1 && plan2[0].form == PlanePlanItem::Form::Polys && plan2[0].polys.size() == 3,
+              "plane log SVG: an even heatmap on a log axis is cell polygons, not an affine <image>");
+
+        // Over the cell cap: an even resampling in scale space, with a warning.
+        std::shared_ptr<Axes3D> ax3;
+        auto fig3 = log_z_fig(ax3);
+        auto pl3 = ax3->plane(PlaneOrientation::YZ, 0.5);
+        const int n = 150; // 22500 cells, over kPlane3DCellCap
+        std::vector<double> big(static_cast<std::size_t>(n) * n);
+        for (int r = 0; r < n; ++r)
+            for (int c = 0; c < n; ++c) big[static_cast<std::size_t>(r) * n + c] = r < n / 3 ? 0.0 : 1.0;
+        // Its range starts at 0: only the visible decades (1..1000) are sampled.
+        pl3->heatmap(big, n, n, {0.2, 0.8}, {0.0, 1000.0});
+        const auto s3 = snap_of(*fig3);
+        const FigureLayout lay3 = compute_figure_layout(*s3, RW, RH);
+        const std::vector<PlanePlanItem> plan3 = plan_planes3d(lay3.cells[0].box3d->proj, s3->axes[0].snap3d()->planes);
+        check(plan3.size() == 1 && plan3[0].form == PlanePlanItem::Form::Image &&
+              plan3[0].warning.find("non-linear axis") != std::string::npos,
+              "plane log SVG: over the cell cap, an image resampled in scale space, with a warning");
+        if (plan3.size() == 1) {
+            const Projector3D& p3 = lay3.cells[0].box3d->proj;
+            const float span = p3.project(0.5, 0.2, 1.0).y - p3.project(0.5, 0.2, 1000.0).y;
+            check(std::fabs(plan3[0].matrix[3] - span) < 1.0f,
+                  "plane log SVG: the resampled image spans only the visible decades");
+        }
+    }
+
+
+    void test_scale3d_drops() {
+        std::printf("\n[3D scales: what a log axis can't place widens nothing, draws nothing, picks nothing]\n");
+
+        // ---- Automatic limits.
+        {
+            auto limits = [](auto plot) {
+                auto f = Figure::create({.width = 400, .height = 400});
+                auto a = f->add_subplot3d(1, 1, 1);
+                a->set_zscale(Scale::Log);
+                plot(*a);
+                return resolve_limits(*snap_of(*f)->axes[0].snap3d());
+            };
+            // A bar with base 0 on log z: the tip still widens the axis.
+            const ResolvedLimits3D r = limits([](Axes3D& a) {
+                a.bar3d(PlaneOrientation::XY, std::vector<double>{0.5}, std::vector<double>{0.5},
+                        std::vector<double>{100.0});
+            });
+            check(r.zmax >= 100.0, "3D scale limits: a bar whose base log can't place keeps its tip in");
+
+            // The bars of a point log can't place widen nothing.
+            const ResolvedLimits3D re = limits([](Axes3D& a) {
+                const std::vector<double> x{0.5, 0.5}, y{0.5, 0.5}, z{10.0, -1.0};
+                const std::vector<double> lo{1.0, 0.0}, hi{10.0, 5000.0};
+                a.scatter3d(x, y, z, ErrorBar3D{.z_cap_lo = lo, .z_cap_hi = hi});
+            });
+            check(re.zmax < 1000.0, "3D scale limits: the bars of a point log can't place widen nothing");
+
+            // An arrow with an end log can't place widens nothing, its other end (5000) included.
+            const ResolvedLimits3D rq = limits([](Axes3D& a) {
+                const std::vector<double> x{0.5, 0.5}, y{0.5, 0.5}, z{10.0, 5000.0};
+                const std::vector<double> u{0.0, 0.0}, v{0.0, 0.0}, w{90.0, -6000.0};
+                Quiver3DOptions qo;
+                qo.amp = 1.0;
+                a.quiver3d(x, y, z, u, v, w, qo);
+            });
+            check(rq.zmax < 1000.0 && rq.zmin > 1.0, "3D scale limits: an arrow log can't place widens nothing");
+
+            // A surface sample whose height log can't place is left out, its u and v too.
+            const ResolvedLimits3D rs = limits([](Axes3D& a) {
+                a.surface(PlaneOrientation::XY, std::vector<double>{0.0, 1.0, 5.0}, std::vector<double>{0.0, 1.0},
+                          std::vector<double>{10.0, 100.0, 10.0, 100.0, -1.0, -1.0});
+            });
+            // u = 5 holds only heights log can't place: x stops near 1.
+            check(rs.zmin > 5.0 && rs.zmax < 200.0 && rs.xmax < 3.0, "3D scale limits: a surface sample log can't place is left out");
+        }
+
+        // ---- Drawn and picked: scatter, line, surface, surface_tri, quiver.
+        std::shared_ptr<Axes3D> ax;
+        auto fig = log_z_fig(ax);
+        const std::vector<double> sx{0.5, 0.5}, sy{0.3, 0.7}, sz{100.0, -1.0};
+        ax->scatter3d(sx, sy, sz, {.color = Color::Red, .size = 12.0f});
+        // 10 -> 100 -> -1 -> 100: only the first segment stays.
+        const std::vector<double> lx{0.5, 0.5, 0.5, 0.5}, ly{0.1, 0.2, 0.3, 0.4}, lz{10.0, 100.0, -1.0, 100.0};
+        ax->line3d(lx, ly, lz, {.color = Color::Red});
+        const std::vector<double> u{0.2, 0.5, 0.8}, v{10.0, 100.0};
+        ax->surface(PlaneOrientation::YZ, u, v, std::vector<double>{0.5, 0.5, 0.5, 0.5, 0.5, 0.5});
+        const std::vector<double> mx{0.5, 0.5, 0.5, 0.5}, my{0.2, 0.8, 0.2, 0.8}, mz{10.0, 10.0, -1.0, 100.0};
+        const std::vector<std::uint32_t> tri{0, 1, 3, 0, 3, 2};
+        ax->surface_tri(mx, my, mz, tri);
+        const std::vector<double> qx{0.5}, qy{0.9}, qz{10.0}, qu{0.0}, qv{0.0}, qw{-50.0};
+        Quiver3DOptions qo;
+        qo.amp = 1.0;
+        ax->quiver3d(qx, qy, qz, qu, qv, qw, qo);
+
+        const auto s = snap_of(*fig);
+        const FigureLayout lay = compute_figure_layout(*s, RW, RH);
+        const Projector3D& proj = lay.cells[0].box3d->proj;
+        const RenderSnapshot3D& s3 = *s->axes[0].snap3d();
+
+        const auto marks = plan_scatter3d(proj, s3.scatter3d);
+        check(marks.size() == 1, "3D scale draw: a scatter point log can't place has no marker");
+        check(plan_lines3d(proj, s3.lines3d).size() == 1,
+              "3D scale draw: a line breaks at a vertex log can't place (both its segments go)");
+
+        // The surface's u (y) and v (z) on a linear and log axis; set one height <= 0
+        // on a second surface with log on its height axis.
+        std::shared_ptr<Axes3D> axs;
+        auto figs = log_z_fig(axs);
+        const std::vector<double> su{0.2, 0.5, 0.8}, sv{0.2, 0.8};
+        axs->surface(PlaneOrientation::XY, su, sv, std::vector<double>{10.0, 10.0, 10.0, 10.0, 10.0, 10.0});
+        axs->surface(PlaneOrientation::XY, su, sv, std::vector<double>{10.0, 10.0, 10.0, 10.0, 10.0, -1.0});
+        const auto ss = snap_of(*figs);
+        const FigureLayout lays = compute_figure_layout(*ss, RW, RH);
+        const Projector3D& projs = lays.cells[0].box3d->proj;
+        const RenderSnapshot3D& ss3 = *ss->axes[0].snap3d();
+        const std::size_t whole = plan_surfaces3d(projs, {ss3.surfaces[0]}).size();
+        const std::size_t cut = plan_surfaces3d(projs, {ss3.surfaces[1]}).size();
+        check(whole > 0 && cut * 2 == whole, "3D scale draw: a surface cell with a corner log can't place is not drawn");
+        check(plan_surface_tri3d(proj, s3.surface_tri).size() == 1,
+              "3D scale draw: a surface_tri face with a corner log can't place is not drawn");
+
+        std::vector<Quiver3DArrow> arrows;
+        quiver3d_arrows(proj, s3.quivers3d[0], 0, arrows);
+        check(arrows.empty(), "3D scale draw: an arrow whose head log can't place is not drawn");
+        const Px3 tail = proj.project(0.5, 0.9, 10.0);
+        const auto qhit = find_pick3d(s3, proj, tail.x, tail.y, nullptr, 5.0f);
+        check(!qhit || qhit->kind != PickKind::Quiver3D, "3D scale pick: an arrow not drawn is not picked");
+
+        // The GPU picture still shows the scatter point log can place.
+        const RgbaImage img = fig->render_rgba({.dpi = 96.0f});
+        const Px3 at = proj.project(0.5, 0.3, 100.0);
+        check(red_at(img, at.x, at.y), "3D scale draw: the points log can place are drawn where it puts them");
+
+        // ---- Mid on a log axis is the middle of the box, in decades.
+        const AxisCoord3D mid = place_axis3d(AxisPosition::Mid, std::nullopt, 1.0, 1000.0, log10s());
+        check(near(mid.at.pos, std::sqrt(1000.0)), "3D scale: Mid on log 1..1000 is 10^1.5");
+        const AxisCoord3D inv = place_axis3d(AxisPosition::Auto, std::optional<double>{2.5}, 10.0, 0.0);
+        check(inv.at.pos == 2.5, "3D axis: a pin inside inverted limits stays");
     }
 } // namespace lt

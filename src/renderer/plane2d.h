@@ -50,6 +50,9 @@ namespace sextant {
         // Box units per raster pixel (square). Shared with the SVG writer so stroke
         // widths on a plane match in both outputs.
         double box_per_px = 1.0;
+
+        // Where the plane stands on its normal axis (plane_offset()).
+        double offset = 0.0;
     };
 
     // The raster's longer side in logical pixels, from the frame.
@@ -118,11 +121,12 @@ namespace sextant {
 
     // Everything on `p`, in 2D draw order (draw_order()). Used by the SVG
     // writer only; the raster path draws into the plane's framebuffer instead.
-    // `raster_tr` is the plane's raster transform (plane_raster()), in which shapes
-    // and spans are laid out as the raster path lays them out; null = a stand-in.
+    // `raster` is the plane's raster (plane_raster()): its transform, in which shapes
+    // and spans are laid out as the raster path lays them out, and its offset; null =
+    // a stand-in transform and the plane's own offset.
     // Markers are drawn into the plane, so they foreshorten with it; `size` is in
     // raster pixels.
-    PlaneGeometry plane_geometry(const PlaneSnapshot& p, const CoordTransform* raster_tr = nullptr);
+    PlaneGeometry plane_geometry(const PlaneSnapshot& p, const PlaneRaster* raster = nullptr);
 
     // Distance of the plane's centre from the eye; the whole-object heuristic,
     // comparable with bar3d_plot_distance().

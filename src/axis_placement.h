@@ -25,7 +25,7 @@ namespace sextant {
                                     double lo, double hi, const AxisScale& s = {}) {
         AxisPlacement a;
         if (pin) {
-            a.pos = std::clamp(*pin, lo, hi);
+            a.pos = std::clamp(*pin, std::min(lo, hi), std::max(lo, hi));
         } else {
             switch (p) {
                 case AxisPosition::Mid:
@@ -56,14 +56,14 @@ namespace sextant {
     // Low/High are absolute (a fixed box face) and don't follow the camera. The
     // caller converts to box space with its Transform3D.
     inline AxisCoord3D place_axis3d(AxisPosition p, const std::optional<double>& pin,
-                                    double lo, double hi) {
+                                    double lo, double hi, const AxisScale& s = {}) {
         AxisCoord3D c;
         // A pin wins over the enum and clamps per coordinate.
         if (p == AxisPosition::Auto && !pin) {
             c.camera = true;
             return c;
         }
-        c.at = place_axis(p, pin, lo, hi);
+        c.at = place_axis(p, pin, lo, hi, s);
         return c;
     }
 

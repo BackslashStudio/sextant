@@ -31,13 +31,19 @@ inline float bar3d_shade(Vec3 normal_box, float shading) {
 // Shared by face building and hover ray casting.
 void bar3d_bounds(const Bar3DPlot& b, std::size_t k, double lo[3], double hi[3]);
 
+// bar3d_bounds() with every end a log axis can't place (<= 0) moved to that axis'
+// low end (Transform3D::placed()): what is drawn and hit.
+void bar3d_placed_bounds(const Bar3DPlot& b, std::size_t k, const Transform3D& tf,
+                         double lo[3], double hi[3]);
+
 // Ray/bar intersection depth (Px3::depth, comparable with plane_ray_hit()),
 // via slab tests. False on a miss or behind a perspective eye.
 bool bar3d_ray_hit(const Bar3DPlot& b, std::size_t k, const Projector3D& proj,
                    float px, float py, float& depth);
 
 // The six faces of bar `k` (k = i * |v| + j), ordered -x, +x, -y, +y, -z, +z in
-// box axes. `tf` only supplies each axis's sign (reversed limits flip faces).
+// box axes, in data space. `tf` supplies each axis's sign (reversed limits flip faces)
+// and where an end a log axis can't place stands (bar3d_placed_bounds()).
 void bar3d_faces(const Bar3DPlot& b, std::size_t k, const Transform3D& tf,
                  Bar3DFace out[6]);
 

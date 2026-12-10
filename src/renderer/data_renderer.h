@@ -9,6 +9,7 @@
 #include "../shape_geometry.h"
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <span>
 #include <unordered_map>
@@ -416,6 +417,8 @@ private:
         double             u_width = -1.0, v_width = -1.0, bottom = 0.0;
         float              shading = -1.0f;
         int                axis_signs = 0;
+        std::array<AxisScale, 3> scales{};
+        std::array<double, 3>    floors{}; // each log axis' low end (Transform3D::placed())
         // Edge ribbons (box-space endpoints expanded in the shader). `edges`
         // records what the buffer was built for, so edges can be turned back
         // on.
@@ -427,6 +430,10 @@ private:
         int                indices    = 0;
     };
     std::unordered_map<CacheKey, Bar3DCache, CacheKeyHash> bar3d_cache_;
+
+    // A cell, face or segment with a value a log axis can't place has no place in
+    // its buffer: kNoSlot in the cache's `slot`.
+    static constexpr std::uint32_t kNoSlot = std::numeric_limits<std::uint32_t>::max();
 
     // 3D surfaces: 6 vertices per cell (corner - anchor, RGBA), color constant
     // per cell (matching the SVG's per-cell fill). No camera in the key.
@@ -450,6 +457,8 @@ private:
         int                edge_segs = 0;
         unsigned int       index_ebo = 0;
         int                indices   = 0;
+        // Cell -> its place in `vbo`; empty when every cell is there (see kNoSlot).
+        std::vector<std::uint32_t> slot;
     };
     std::unordered_map<CacheKey, SurfaceCache, CacheKeyHash> surface_cache_;
 
@@ -477,6 +486,8 @@ private:
         int                edge_segs = 0;
         unsigned int       index_ebo = 0;
         int                indices   = 0;
+        // Face -> its place in `vbo` (see SurfaceCache::slot).
+        std::vector<std::uint32_t> slot;
     };
     std::unordered_map<CacheKey, SurfaceTriCache, CacheKeyHash> surface_tri_cache_;
 
@@ -522,6 +533,8 @@ private:
         // Translucent only, rebuilt per frame (see Scatter3DCache::order_vbo).
         unsigned int       order_vbo = 0;
         std::vector<float> host;
+        // Segment -> its place in `vbo` (see SurfaceCache::slot).
+        std::vector<std::uint32_t> slot;
     };
     std::unordered_map<CacheKey, Line3DCache, CacheKeyHash> line3d_cache_;
 

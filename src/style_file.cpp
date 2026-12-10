@@ -5,6 +5,7 @@
 // knows how a field is stored. Option structs go through yaml_describe.h; the
 // few types describe() does not cover (ticks, limits, scales, aspect, polar
 // view and rings) are written by hand below.
+#include "axis_scale.h"
 #include "figure_edits.h"
 #include "figure_impl.h"
 #include "style_file.h"
@@ -267,7 +268,13 @@ void scale_read(const Node& n, std::optional<AxisScale>& dst, Issues& is, const 
     o.leaf("linthresh", s.linthresh);
     o.leaf("linscale", s.linscale);
     o.finish();
-    dst = s;
+    // The setters' rules (base > 1, ...); a scale they would refuse is reported
+    // and leaves the current one.
+    try {
+        dst = checked_axis_scale(s.kind, ScaleOptions{s.base, s.linthresh, s.linscale}, at.c_str());
+    } catch (const std::invalid_argument& e) {
+        is.add(e.what());
+    }
 }
 
 Node aspect_node(const AxesAspect& a) {

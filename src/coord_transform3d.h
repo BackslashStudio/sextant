@@ -61,6 +61,24 @@ namespace sextant {
         double sz(double z) const { return zs.fwd(z); }
         Vec3 to_scale(double x, double y, double z) const { return {sx(x), sy(y), sz(z)}; }
 
+        // Axis a (0 x, 1 y, 2 z): its scale and its low and high ends in data units.
+        const AxisScale& scale(int a) const { return a == 0 ? xs : a == 1 ? ys : zs; }
+        double low(int a) const {
+            return a == 0 ? std::min(xmin, xmax) : a == 1 ? std::min(ymin, ymax) : std::min(zmin, zmax);
+        }
+        double high(int a) const {
+            return a == 0 ? std::max(xmin, xmax) : a == 1 ? std::max(ymin, ymax) : std::max(zmin, zmax);
+        }
+        // A value the axis' scale can't place (<= 0 on log) moved to the axis' low end:
+        // where a bar's base of 0 stands on a log axis.
+        double placed(int a, double v) const { return scale(a).valid(v) ? v : low(a); }
+        // Every axis linear: data and scale space are the same.
+        bool linear() const { return xs.linear() && ys.linear() && zs.linear(); }
+        // False when a log axis can't place one of the point's values.
+        bool placeable(double x, double y, double z) const {
+            return xs.valid(x) && ys.valid(y) && zs.valid(z);
+        }
+
         double box_x(double x) const { return axis_to_box(sx(x), sx(xmin), sx(xmax), aspect.x); }
         double box_y(double y) const { return axis_to_box(sy(y), sy(ymin), sy(ymax), aspect.y); }
         double box_z(double z) const { return axis_to_box(sz(z), sz(zmin), sz(zmax), aspect.z); }
@@ -142,6 +160,18 @@ namespace sextant {
             -std::numeric_limits<double>::max(),
             -std::numeric_limits<double>::max()
         };
+        // Each value to both ends: a bar whose base the scale can't place still
+        // has its tip.
+        const auto grow = [&](int a, double v) {
+            const double s = f(a, v);
+            lo[a] = std::min(lo[a], s);
+            hi[a] = std::max(hi[a], s);
+        };
+        // A point a scale can't place on one of its axes isn't drawn, so it
+        // widens no axis.
+        const auto ok = [&scales](double x, double y, double z) {
+            return scales[0].valid(x) && scales[1].valid(y) && scales[2].valid(z);
+        };
 
         for (const Bar3DPlot& b: bars) {
             if (!object_shown(b)) continue;
@@ -149,17 +179,17 @@ namespace sextant {
             // The footprint, not just the grid coordinate.
             const double hu = b.u_width * 0.5, hv = b.v_width * 0.5;
             for (std::size_t i = 0; i < b.u.size(); ++i) {
-                lo[m.u] = std::min(lo[m.u], f(m.u, b.u[i] - hu));
-                hi[m.u] = std::max(hi[m.u], f(m.u, b.u[i] + hu));
+                grow(m.u, b.u[i] - hu);
+                grow(m.u, b.u[i] + hu);
             }
             for (std::size_t j = 0; j < b.v.size(); ++j) {
-                lo[m.v] = std::min(lo[m.v], f(m.v, b.v[j] - hv));
-                hi[m.v] = std::max(hi[m.v], f(m.v, b.v[j] + hv));
+                grow(m.v, b.v[j] - hv);
+                grow(m.v, b.v[j] + hv);
             }
             // Base to tip; unlike 2D bars, zero is not forced in.
             for (std::size_t k = 0; k < b.count(); ++k) {
-                lo[m.h] = std::min(lo[m.h], f(m.h, b.h_lo(k)));
-                hi[m.h] = std::max(hi[m.h], f(m.h, b.h_hi(k)));
+                grow(m.h, b.h_lo(k));
+                grow(m.h, b.h_hi(k));
             }
         }
 
@@ -168,18 +198,15 @@ namespace sextant {
             if (!object_shown(s)) continue;
             if (s.cell_count() == 0 || s.heights.size() < s.count()) continue;
             const Axis3Map m = axis_map(s.orient);
-            for (std::size_t i = 0; i < s.u.size(); ++i) {
-                lo[m.u] = std::min(lo[m.u], f(m.u, s.u[i]));
-                hi[m.u] = std::max(hi[m.u], f(m.u, s.u[i]));
-            }
-            for (std::size_t j = 0; j < s.v.size(); ++j) {
-                lo[m.v] = std::min(lo[m.v], f(m.v, s.v[j]));
-                hi[m.v] = std::max(hi[m.v], f(m.v, s.v[j]));
-            }
-            for (std::size_t k = 0; k < s.count(); ++k) {
-                lo[m.h] = std::min(lo[m.h], f(m.h, s.height_at(k)));
-                hi[m.h] = std::max(hi[m.h], f(m.h, s.height_at(k)));
-            }
+            for (std::size_t i = 0; i < s.u.size(); ++i)
+                for (std::size_t j = 0; j < s.v.size(); ++j) {
+                    double c[3];
+                    c[m.u] = s.u[i];
+                    c[m.v] = s.v[j];
+                    c[m.h] = s.height_at(s.index_of(i, j));
+                    if (!ok(c[0], c[1], c[2])) continue;
+                    for (int a = 0; a < 3; ++a) grow(a, c[a]);
+                }
         }
 
         // Scatter points are their extent (pixel-sized markers add nothing). Error
@@ -194,6 +221,7 @@ namespace sextant {
                 const bool cap = err.has_cap(a), box = err.has_box(a);
                 if (!cap && !box) continue;
                 for (std::size_t i = 0; i < p.size(); ++i) {
+                    if (!ok(xs[i], ys[i], zs[i])) continue;
                     ErrOffsets e{};
                     if (cap) e = err.cap(a, i);
                     if (box) {
@@ -211,12 +239,10 @@ namespace sextant {
             if (!object_shown(s)) continue;
             grow_err(s.x, s.y, s.z, s.err);
             for (std::size_t i = 0; i < s.count(); ++i) {
-                lo[0] = std::min(lo[0], f(0, s.x[i]));
-                hi[0] = std::max(hi[0], f(0, s.x[i]));
-                lo[1] = std::min(lo[1], f(1, s.y[i]));
-                hi[1] = std::max(hi[1], f(1, s.y[i]));
-                lo[2] = std::min(lo[2], f(2, s.z[i]));
-                hi[2] = std::max(hi[2], f(2, s.z[i]));
+                if (!ok(s.x[i], s.y[i], s.z[i])) continue;
+                grow(0, s.x[i]);
+                grow(1, s.y[i]);
+                grow(2, s.z[i]);
             }
         }
 
@@ -226,12 +252,10 @@ namespace sextant {
             if (!object_shown(l)) continue;
             grow_err(l.x, l.y, l.z, l.err);
             for (std::size_t i = 0; i < l.count(); ++i) {
-                lo[0] = std::min(lo[0], f(0, l.x[i]));
-                hi[0] = std::max(hi[0], f(0, l.x[i]));
-                lo[1] = std::min(lo[1], f(1, l.y[i]));
-                hi[1] = std::max(hi[1], f(1, l.y[i]));
-                lo[2] = std::min(lo[2], f(2, l.z[i]));
-                hi[2] = std::max(hi[2], f(2, l.z[i]));
+                if (!ok(l.x[i], l.y[i], l.z[i])) continue;
+                grow(0, l.x[i]);
+                grow(1, l.y[i]);
+                grow(2, l.z[i]);
             }
         }
 
@@ -239,12 +263,10 @@ namespace sextant {
         for (const SurfaceTriPlot& m: meshes) {
             if (!object_shown(m)) continue;
             for (std::size_t i = 0; i < m.count(); ++i) {
-                lo[0] = std::min(lo[0], f(0, m.x[i]));
-                hi[0] = std::max(hi[0], f(0, m.x[i]));
-                lo[1] = std::min(lo[1], f(1, m.y[i]));
-                hi[1] = std::max(hi[1], f(1, m.y[i]));
-                lo[2] = std::min(lo[2], f(2, m.z[i]));
-                hi[2] = std::max(hi[2], f(2, m.z[i]));
+                if (!ok(m.x[i], m.y[i], m.z[i])) continue;
+                grow(0, m.x[i]);
+                grow(1, m.y[i]);
+                grow(2, m.z[i]);
             }
         }
 
@@ -253,6 +275,7 @@ namespace sextant {
         for (const Quiver3DPlot& q: quivers) {
             if (!object_shown(q)) continue;
             for_each_quiver3d_arrow(q, [&](std::size_t, Vec3 t, Vec3 h) {
+                if (!ok(t.x, t.y, t.z) || !ok(h.x, h.y, h.z)) return;
                 const double tv[3] = {f(0, t.x), f(1, t.y), f(2, t.z)};
                 const double hv[3] = {f(0, h.x), f(1, h.y), f(2, h.z)};
                 for (int a = 0; a < 3; ++a) {
@@ -661,10 +684,19 @@ namespace sextant {
     };
 
     // The middle of a data-space extent in scale space: the anchor a GPU buffer
-    // of scale-space values is held relative to (Projector3D::box_affine()).
+    // of scale-space values is held relative to (Projector3D::box_affine()). An
+    // end the scale can't place counts as the axis' low end (Transform3D::placed()).
     inline Vec3 scale_anchor(const Transform3D& tf, const double lo[3], const double hi[3]) {
-        return {(tf.sx(lo[0]) + tf.sx(hi[0])) * 0.5, (tf.sy(lo[1]) + tf.sy(hi[1])) * 0.5,
-                (tf.sz(lo[2]) + tf.sz(hi[2])) * 0.5};
+        double c[3];
+        for (int a = 0; a < 3; ++a)
+            c[a] = (tf.scale(a).fwd(tf.placed(a, lo[a])) + tf.scale(a).fwd(tf.placed(a, hi[a]))) * 0.5;
+        return {c[0], c[1], c[2]};
+    }
+
+    // That middle back in data units: an extent's centre as the box lays it out.
+    inline Vec3 scale_mid(const Transform3D& tf, const double lo[3], const double hi[3]) {
+        const Vec3 c = scale_anchor(tf, lo, hi);
+        return {tf.xs.inv(c.x), tf.ys.inv(c.y), tf.zs.inv(c.z)};
     }
 
     // A point on an axis-aligned plane from its in-plane coordinates.
@@ -675,6 +707,12 @@ namespace sextant {
         c[m.v] = v;
         c[m.h] = offset;
         return {c[0], c[1], c[2]};
+    }
+
+    // Where a plane at `offset` stands: an offset its axis' log scale can't place
+    // (<= 0) on that axis' low end, as a bar's base.
+    inline double plane_offset(const Transform3D& tf, PlaneOrientation orient, double offset) {
+        return tf.placed(axis_map(orient).h, offset);
     }
 
     // Vec3 component by box-axis index.

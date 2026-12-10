@@ -34,13 +34,14 @@ namespace sextant {
             -std::numeric_limits<double>::max()
         };
         for (std::size_t i = 0; i < s.count(); ++i) {
+            if (!tf.placeable(s.x[i], s.y[i], s.z[i])) continue;
             const double p[3] = {s.x[i], s.y[i], s.z[i]};
             for (int a = 0; a < 3; ++a) {
                 lo[a] = std::min(lo[a], p[a]);
                 hi[a] = std::max(hi[a], p[a]);
             }
         }
-        const Vec3 c{(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5};
+        const Vec3 c = scale_mid(tf, lo, hi);
         return length(tf.to_box(c.x, c.y, c.z) - eye_coord(proj));
     }
 
@@ -78,7 +79,7 @@ namespace sextant {
             double vmin = 0.0, vmax = 1.0;
             scatter3d_value_range(s, vmin, vmax);
             for (std::size_t i = 0; i < s.count(); ++i) {
-                if (marker_hidden(s, i)) continue;
+                if (marker_hidden(s, i) || !tf.placeable(s.x[i], s.y[i], s.z[i])) continue;
                 const Vec3 b = tf.to_box(s.x[i], s.y[i], s.z[i]);
                 // Drop points behind a perspective eye.
                 if (!proj.in_front(b)) continue;

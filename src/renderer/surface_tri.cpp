@@ -15,6 +15,8 @@ namespace sextant {
         out.p[0] = s.vertex(a);
         out.p[1] = s.vertex(b);
         out.p[2] = s.vertex(c);
+        out.placed = true;
+        for (const Vec3& p: out.p) out.placed = out.placed && tf.placeable(p.x, p.y, p.z);
 
         // Normal in box space (accounts for reversed limits and BoxAspect).
         const Vec3 b0 = tf.to_box(out.p[0].x, out.p[0].y, out.p[0].z);
@@ -86,7 +88,13 @@ namespace sextant {
                 (pa.y + pb.y + pc.y) / 3.0,
                 (pa.z + pb.z + pc.z) / 3.0
             };
-            depth[f] = proj.project_box(tf.to_box(cen.x, cen.y, cen.z)).depth;
+            // On a non-linear axis the drawn face's centre is the mean of its
+            // placed corners, not the place of the mean.
+            const Vec3 box = tf.linear()
+                                 ? tf.to_box(cen.x, cen.y, cen.z)
+                                 : (tf.to_box(pa.x, pa.y, pa.z) + tf.to_box(pb.x, pb.y, pb.z) +
+                                    tf.to_box(pc.x, pc.y, pc.z)) * (1.0 / 3.0);
+            depth[f] = proj.project_box(box).depth;
         }
 
         // Far to near, stable.
@@ -110,13 +118,14 @@ namespace sextant {
         };
         for (std::size_t i = 0; i < s.count(); ++i) {
             const Vec3 p = s.vertex(i);
+            if (!tf.placeable(p.x, p.y, p.z)) continue;
             const double c[3] = {p.x, p.y, p.z};
             for (int a = 0; a < 3; ++a) {
                 lo[a] = std::min(lo[a], c[a]);
                 hi[a] = std::max(hi[a], c[a]);
             }
         }
-        const Vec3 c{(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5};
+        const Vec3 c = scale_mid(tf, lo, hi);
         return length(tf.to_box(c.x, c.y, c.z) - eye_coord(proj));
     }
 
@@ -131,6 +140,7 @@ namespace sextant {
         Vec3 b[3];
         for (int c = 0; c < 3; ++c) {
             const Vec3 p = s.vertex(vi[c]);
+            if (!tf.placeable(p.x, p.y, p.z)) return false;
             b[c] = tf.to_box(p.x, p.y, p.z);
         }
 
@@ -211,6 +221,7 @@ namespace sextant {
             SurfaceTriFace face;
             for (const std::size_t f: order) {
                 surface_tri_face(s, f, tf, face);
+                if (!face.placed) continue;
 
                 box_ring.clear();
                 for (const Vec3& p: face.p) box_ring.push_back(tf.to_box(p.x, p.y, p.z));

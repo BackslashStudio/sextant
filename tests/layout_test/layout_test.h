@@ -624,6 +624,11 @@ namespace lt {
     void test_line3d_log();
     void test_surface3d_log();
     void test_surface_tri_log();
+    void test_bar3d_log();
+    void test_errorbar3d_log();
+    void test_quiver3d_log();
+    void test_plane2d_log();
+    void test_scale3d_drops();
 
     // share.cpp
     void test_share();

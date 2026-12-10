@@ -971,7 +971,7 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
         if (!plane_drawn(pl)) continue;
         double u = 0.0, v = 0.0;
         float  depth = 0.0f;
-        if (!plane_ray_hit(proj, pl.orient, pl.offset, cursor_x, cursor_y, u, v, depth))
+        if (!plane_ray_hit(proj, pl.orient, plane_offset(proj.transform(), pl.orient, pl.offset), cursor_x, cursor_y, u, v, depth))
             continue;
         hits.push_back({ What::Plane, i, 0, depth });
     }
@@ -1022,7 +1022,7 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
         if (s.opts.marker == MarkerStyle::None) continue;
         const Transform3D& tf = proj.transform();
         for (std::size_t i = 0; i < s.count(); ++i) {
-            if (marker_hidden(s, i)) continue;
+            if (marker_hidden(s, i) || !tf.placeable(s.x[i], s.y[i], s.z[i])) continue;
             const float r = std::max(marker_size_at(s, i) * 0.5f, radius);
             const Vec3 b = tf.to_box(s.x[i], s.y[i], s.z[i]);
             if (!proj.in_front(b)) continue;
@@ -1042,6 +1042,7 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
         const float r = std::max(l.opts.linewidth * 0.5f, radius);
         const Transform3D& tf = proj.transform();
         for (std::size_t i = 0; i < l.count(); ++i) {
+            if (!tf.placeable(l.x[i], l.y[i], l.z[i])) continue;
             const Vec3 b = tf.to_box(l.x[i], l.y[i], l.z[i]);
             if (!proj.in_front(b)) continue;
             const Px3 q = proj.project_box(b);
@@ -1058,7 +1059,9 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
         if (!object_shown(qp)) continue;
         const float r = std::max(qp.opts.width * 0.5f, radius);
         const Transform3D& tf = proj.transform();
-        for_each_quiver3d_arrow(qp, [&](std::size_t i, Vec3, Vec3) {
+        for_each_quiver3d_arrow(qp, [&](std::size_t i, Vec3 t, Vec3 h) {
+            // As drawn (quiver3d_arrows()): not when a log axis can't place an end.
+            if (!tf.placeable(t.x, t.y, t.z) || !tf.placeable(h.x, h.y, h.z)) return;
             const Vec3 b = tf.to_box(qp.x[i], qp.y[i], qp.z[i]);
             if (!proj.in_front(b)) return;
             const Px3 q = proj.project_box(b);
@@ -1102,7 +1105,7 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
         }
         const PlaneSnapshot& pl = snap.planes[c.object];
         if (index) index->set_plane(static_cast<int>(c.object));
-        if (auto r = find_pick(pl.sheet, HintProjector(proj, pl.orient, pl.offset),
+        if (auto r = find_pick(pl.sheet, HintProjector(proj, pl.orient, plane_offset(proj.transform(), pl.orient, pl.offset)),
                                cursor_x, cursor_y, index, radius)) {
             r->plane = static_cast<int>(c.object);
             return r;

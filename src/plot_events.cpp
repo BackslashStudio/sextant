@@ -65,9 +65,10 @@ PointLocation locate_point(const FigureSnapshot& fsnap,
             if (!plane_drawn(pl)) continue;
             double u = 0.0, v = 0.0;
             float depth = 0.0f;
-            if (!plane_ray_hit(*cell->proj3d, pl.orient, pl.offset, x, y, u, v, depth)) continue;
+            const double offset = plane_offset(cell->proj3d->transform(), pl.orient, pl.offset);
+            if (!plane_ray_hit(*cell->proj3d, pl.orient, offset, x, y, u, v, depth)) continue;
             if (loc.has_data && depth >= best_depth) continue;
-            const Vec3 p = plane_point(pl.orient, u, v, pl.offset);
+            const Vec3 p = plane_point(pl.orient, u, v, offset);
             loc.has_data = true;
             best_depth = depth;
             loc.x = p.x; loc.y = p.y; loc.z = p.z;

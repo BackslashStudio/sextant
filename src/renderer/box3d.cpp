@@ -148,16 +148,16 @@ namespace sextant {
         const auto coord = [&](AxisPosition p, const std::optional<double>& pin,
                                double lo, double hi,
                                double (Transform3D::*to_box)(double) const,
-                               double auto_box) {
-            const AxisCoord3D c = place_axis3d(p, pin, lo, hi);
+                               double auto_box, const AxisScale& s) {
+            const AxisCoord3D c = place_axis3d(p, pin, lo, hi, s);
             return c.camera ? auto_box : (tf.*to_box)(c.at.pos);
         };
-        const double xax_y = coord(st.xaxis_y, st.origin_y, tf.ymin, tf.ymax, &Transform3D::box_y, -by);
-        const double xax_z = coord(st.xaxis_z, st.origin_z, tf.zmin, tf.zmax, &Transform3D::box_z, bz);
-        const double yax_x = coord(st.yaxis_x, st.origin_x, tf.xmin, tf.xmax, &Transform3D::box_x, -bx);
-        const double yax_z = coord(st.yaxis_z, st.origin_z, tf.zmin, tf.zmax, &Transform3D::box_z, bz);
-        const double zax_x = coord(st.zaxis_x, st.origin_x, tf.xmin, tf.xmax, &Transform3D::box_x, bx);
-        const double zax_y = coord(st.zaxis_y, st.origin_y, tf.ymin, tf.ymax, &Transform3D::box_y, -by);
+        const double xax_y = coord(st.xaxis_y, st.origin_y, tf.ymin, tf.ymax, &Transform3D::box_y, -by, tf.ys);
+        const double xax_z = coord(st.xaxis_z, st.origin_z, tf.zmin, tf.zmax, &Transform3D::box_z, bz, tf.zs);
+        const double yax_x = coord(st.yaxis_x, st.origin_x, tf.xmin, tf.xmax, &Transform3D::box_x, -bx, tf.xs);
+        const double yax_z = coord(st.yaxis_z, st.origin_z, tf.zmin, tf.zmax, &Transform3D::box_z, bz, tf.zs);
+        const double zax_x = coord(st.zaxis_x, st.origin_x, tf.xmin, tf.xmax, &Transform3D::box_x, bx, tf.xs);
+        const double zax_y = coord(st.zaxis_y, st.origin_y, tf.ymin, tf.ymax, &Transform3D::box_y, -by, tf.ys);
 
         const AxisEdge edges[3] = {
             {

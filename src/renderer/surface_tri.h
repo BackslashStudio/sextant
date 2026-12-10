@@ -30,6 +30,7 @@ namespace sextant {
     // a value per vertex since mesh colors interpolate.
     struct SurfaceTriFace {
         Vec3 p[3]; // corners, in the winding `tri` gave
+        bool placed = true; // false: a corner a log axis can't place; the face isn't drawn
         std::size_t vert[3] = {0, 0, 0}; // which vertices they are
         Vec3 normal; // unit, box space, sign arbitrary
         float shade = 1.0f; // multiplies the face's colour, flat

@@ -29,11 +29,20 @@ void bar3d_bounds(const Bar3DPlot& b, std::size_t k, double lo[3], double hi[3])
     lo[m.h] = b.h_lo(k);             hi[m.h] = b.h_hi(k);
 }
 
+void bar3d_placed_bounds(const Bar3DPlot& b, std::size_t k, const Transform3D& tf,
+                         double lo[3], double hi[3]) {
+    bar3d_bounds(b, k, lo, hi);
+    for (int a = 0; a < 3; ++a) {
+        lo[a] = tf.placed(a, lo[a]);
+        hi[a] = tf.placed(a, hi[a]);
+    }
+}
+
 bool bar3d_ray_hit(const Bar3DPlot& b, std::size_t k, const Projector3D& proj,
                    float px, float py, float& depth) {
     if (k >= b.count()) return false;
     double lo[3], hi[3];
-    bar3d_bounds(b, k, lo, hi);
+    bar3d_placed_bounds(b, k, proj.transform(), lo, hi);
     return box_ray_hit(proj, lo, hi, px, py, depth);
 }
 
@@ -41,7 +50,7 @@ void bar3d_faces(const Bar3DPlot& b, std::size_t k, const Transform3D& tf,
                  Bar3DFace out[6]) {
     // The box, in data space, one interval per box axis.
     double lo[3], hi[3];
-    bar3d_bounds(b, k, lo, hi);
+    bar3d_placed_bounds(b, k, tf, lo, hi);
 
     // A reversed limit mirrors its axis, flipping which way (and so whether)
     // a face is lit; take the sign from the transform.

@@ -69,6 +69,7 @@ namespace sextant {
 
         PlaneRaster r;
         r.normal_axis = m.h;
+        r.offset = plane_offset(tf, orient, offset);
 
         // Raster shape from the plane's box-space extent (not the frame's aspect),
         // so texels are square and markers stay circular.
@@ -97,11 +98,14 @@ namespace sextant {
         r.tr.ph = static_cast<float>(r.h);
         r.tr.win_w = r.tr.pw;
         r.tr.win_h = r.tr.ph;
+        // The in-plane axes keep the parent's scales: the 2D kinds place through them.
+        r.tr.xs = tf.scale(m.u);
+        r.tr.ys = tf.scale(m.v);
 
         const double uu[4] = {r.tr.xmin, r.tr.xmax, r.tr.xmax, r.tr.xmin};
         const double vv[4] = {r.tr.ymin, r.tr.ymin, r.tr.ymax, r.tr.ymax};
         for (int i = 0; i < 4; ++i) {
-            r.p[i] = plane_point(orient, uu[i], vv[i], offset);
+            r.p[i] = plane_point(orient, uu[i], vv[i], r.offset);
             r.uv[i][0] = (i == 1 || i == 2) ? 1.0f : 0.0f;
             // Opposite v to plane_heatmap_quad(): this samples a rendered
             // framebuffer (row 0 at the bottom), not an uploaded image.
@@ -133,10 +137,13 @@ namespace sextant {
     double plane_distance(const PlaneSnapshot& p, const Projector3D& proj) {
         // Centre of the plane's contents (from the sheet's 2D bounds), not its face.
         const DataBounds b = auto_scale(p.sheet.all(), 0.0);
-        const Vec3 mid = plane_point(p.orient, (b.xmin + b.xmax) * 0.5,
-                                     (b.ymin + b.ymax) * 0.5, p.offset);
+        const Transform3D& tf = proj.transform();
+        const double off = plane_offset(tf, p.orient, p.offset);
+        const Vec3 a = plane_point(p.orient, b.xmin, b.ymin, off), z = plane_point(p.orient, b.xmax, b.ymax, off);
+        const double lo[3] = {a.x, a.y, a.z}, hi[3] = {z.x, z.y, z.z};
+        const Vec3 mid = scale_mid(tf, lo, hi);
         // Distance from eye_coord(), comparable with bar3d_plot_distance().
-        const Vec3 box = proj.transform().to_box(mid.x, mid.y, mid.z);
+        const Vec3 box = tf.to_box(mid.x, mid.y, mid.z);
         return length(box - eye_coord(proj));
     }
 
@@ -278,13 +285,14 @@ namespace sextant {
         }
     } // namespace
 
-    PlaneGeometry plane_geometry(const PlaneSnapshot& p, const CoordTransform* raster_tr) {
+    PlaneGeometry plane_geometry(const PlaneSnapshot& p, const PlaneRaster* raster) {
         const RenderSnapshot& s = p.sheet;
         using Kind = PlaneGeometry::Batch::Kind;
 
         GeometryBuilder b;
         b.orient = p.orient;
-        b.offset = p.offset;
+        const double offset = raster ? raster->offset : p.offset;
+        b.offset = offset;
 
         // Error-bar pixel lengths are resolved against the plane's extent per
         // in-plane axis (approximate).
@@ -297,8 +305,8 @@ namespace sextant {
         // the plane's own, else (no projector) a 400 px stand-in over the sheet's
         // extent. Its pixels are taken back to plane coordinates.
         CoordTransform st{};
-        if (raster_tr) {
-            st = *raster_tr;
+        if (raster) {
+            st = raster->tr;
         } else {
             st.xmin = ext.xmin; st.xmax = ext.xmax; st.ymin = ext.ymin; st.ymax = ext.ymax;
             st.px = 0.0f; st.py = 0.0f; st.pw = kPixelsAcross; st.ph = kPixelsAcross;
@@ -311,7 +319,7 @@ namespace sextant {
             if (err.empty()) return;
             GeometryBuilder fills, strokes;
             fills.orient = strokes.orient = p.orient;
-            fills.offset = strokes.offset = p.offset;
+            fills.offset = strokes.offset = offset;
             error_bars(fills, strokes, xs, ys, err, style, fallback, alpha, ErrScale{px_u, px_v});
             b.open(Kind::Tri);
             b.g.tris.insert(b.g.tris.end(), fills.g.tris.begin(), fills.g.tris.end());
@@ -670,24 +678,38 @@ namespace sextant {
             }
         }
 
-        // A mesh over the cell cap as an even grid for the affine <image>: up to
-        // four samples per cell along each axis (2048 at most), each the cell
-        // under its centre.
-        HeatmapPlot resampled_mesh(const HeatmapPlot& hp) {
+        // A mesh, or a heatmap on a non-linear axis, over the cell cap as an even
+        // grid for the affine <image>: up to four samples per cell along each axis
+        // (2048 at most), each the cell under its centre. Even in scale space
+        // (`us`, `vs`: the plane's in-plane scales), as the box lays it out, over
+        // `xr` x `yr`.
+        HeatmapPlot resampled_mesh(const HeatmapPlot& hp, const AxisScale& us, const AxisScale& vs,
+                                   Range xr, Range yr) {
             HeatmapPlot even = hp;
             even.x_edges = std::vector<double>{};
             even.y_edges = std::vector<double>{};
+            even.xrange = xr;
+            even.yrange = yr;
             even.cols = std::min(2048, 4 * hp.cols);
             even.rows = std::min(2048, 4 * hp.rows);
             const std::size_t n = static_cast<std::size_t>(hp.channels);
             std::vector<float> data(static_cast<std::size_t>(even.rows) * even.cols * n);
+            // Sample k's centre in data units: linear as before, else even in scale space.
+            auto centre = [](const AxisScale& sc, Range r, double at, int count) {
+                const double t = at / count;
+                const double a = sc.fwd(r.lo), b = sc.fwd(r.hi);
+                return sc.inv(a + (b - a) * t);
+            };
             std::vector<std::size_t> col_of(static_cast<std::size_t>(even.cols));
-            for (int i = 0; i < even.cols; ++i)
+            for (int i = 0; i < even.cols; ++i) {
+                const double x = us.linear() ? even.x_at(i + 0.5) : centre(us, even.xrange, i + 0.5, even.cols);
                 col_of[static_cast<std::size_t>(i)] = static_cast<std::size_t>(std::clamp(
-                    static_cast<int>(hp.col_at(even.x_at(i + 0.5))), 0, hp.cols - 1));
+                    static_cast<int>(hp.col_at(x)), 0, hp.cols - 1));
+            }
             for (int j = 0; j < even.rows; ++j) {
+                const double y = vs.linear() ? even.y_at(j + 0.5) : centre(vs, even.yrange, j + 0.5, even.rows);
                 const auto r = static_cast<std::size_t>(std::clamp(
-                    static_cast<int>(hp.row_at(even.y_at(j + 0.5))), 0, hp.rows - 1));
+                    static_cast<int>(hp.row_at(y)), 0, hp.rows - 1));
                 for (int i = 0; i < even.cols; ++i) {
                     const std::size_t src = (r * static_cast<std::size_t>(hp.cols) + col_of[static_cast<std::size_t>(i)]) * n;
                     const std::size_t dst = (static_cast<std::size_t>(j) * even.cols + static_cast<std::size_t>(i)) * n;
@@ -699,9 +721,9 @@ namespace sextant {
         }
 
         // One heatmap as an item: an affine <image> under orthographic, cell
-        // polygons under perspective (up to kPlane3DCellCap). A mesh is cell
-        // polygons in both projections; over the cap, an even resampling as an
-        // <image>.
+        // polygons under perspective (up to kPlane3DCellCap). A mesh, or a heatmap
+        // on a non-linear in-plane axis, is cell polygons in both projections; over
+        // the cap, an even resampling (in scale space) as an <image>.
         // `hi` is the object's index in its kind, for the item's provenance.
         void append_heatmap_item(std::vector<PlanePlanItem>& out, const PlaneSnapshot& pl,
                                  std::size_t pi, const HeatmapPlot& hp, std::size_t hi, float depth,
@@ -715,22 +737,42 @@ namespace sextant {
             item.plot = hi;
 
             const std::size_t cells = static_cast<std::size_t>(hp.rows) * hp.cols;
-            const PlaneQuad q = plane_heatmap_quad(hp, pl.orient, pl.offset);
+            const double offset = plane_offset(proj.transform(), pl.orient, pl.offset);
+            const PlaneQuad q = plane_heatmap_quad(hp, pl.orient, offset);
 
-            if (hp.mesh()) {
+            const Axis3Map m = axis_map(pl.orient);
+            const AxisScale& us = proj.transform().scale(m.u);
+            const AxisScale& vs = proj.transform().scale(m.v);
+            const bool scaled = !us.linear() || !vs.linear();
+            if (hp.mesh() || scaled) {
                 if (cells <= kPlane3DCellCap) {
-                    fill_cell_form(item, hp, pl.orient, pl.offset, proj);
+                    fill_cell_form(item, hp, pl.orient, offset, proj);
                 } else {
-                    fill_image_form(item, resampled_mesh(hp), q, proj);
-                    item.warning = "plane " + std::to_string(pi) + ": " +
-                                   std::to_string(cells) + " cells of a heatmap_rec() exceed the " +
+                    // On a non-linear axis only the visible part is sampled: an edge
+                    // <= 0 on log would otherwise spread the samples over hundreds
+                    // of decades off the box.
+                    const Transform3D& tf = proj.transform();
+                    auto visible = [&](Range r, const AxisScale& sc, int a) {
+                        if (sc.linear()) return r;
+                        const double r0 = std::min(r.lo, r.hi), r1 = std::max(r.lo, r.hi);
+                        const Range v{std::max(r0, tf.low(a)), std::min(r1, tf.high(a))};
+                        if (!(v.lo < v.hi)) return r;
+                        return r.lo <= r.hi ? v : Range{v.hi, v.lo};
+                    };
+                    HeatmapPlot even = resampled_mesh(hp, us, vs, visible(hp.xrange, us, m.u),
+                                                      visible(hp.yrange, vs, m.v));
+                    const PlaneQuad eq = plane_heatmap_quad(even, pl.orient, offset);
+                    fill_image_form(item, even, eq, proj);
+                    item.warning = "plane " + std::to_string(pi) + ": " + std::to_string(cells) +
+                                   (hp.mesh() ? " cells of a heatmap_rec() exceed the "
+                                              : " cells of a heatmap on a non-linear axis exceed the ") +
                                    std::to_string(kPlane3DCellCap) +
                                    "-cell cap for cell polygons; resampled to an even <image>";
                 }
             } else if (!proj.is_perspective()) {
                 fill_image_form(item, hp, q, proj);
             } else if (cells <= kPlane3DCellCap) {
-                fill_cell_form(item, hp, pl.orient, pl.offset, proj);
+                fill_cell_form(item, hp, pl.orient, offset, proj);
             } else {
                 fill_image_form(item, hp, q, proj);
                 item.warning = "plane " + std::to_string(pi) + ": " +
@@ -746,7 +788,7 @@ namespace sextant {
         void append_geometry_items(std::vector<PlanePlanItem>& out, const PlaneSnapshot& pl,
                                    std::size_t pi, float depth, const Projector3D& proj) {
             const PlaneRaster raster = plane_raster(proj, pl.orient, pl.offset);
-            const PlaneGeometry g = plane_geometry(pl, &raster.tr);
+            const PlaneGeometry g = plane_geometry(pl, &raster);
             if (g.empty()) return;
 
             const Transform3D& tf = proj.transform();

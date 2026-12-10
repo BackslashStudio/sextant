@@ -49,6 +49,8 @@ namespace sextant {
         if (!(k > 0.0)) return;
         const Quiver3DColoring coloring = quiver3d_coloring(q);
         for_each_quiver3d_arrow(q, [&](std::size_t i, Vec3 td, Vec3 hd) {
+            // An end a log axis can't place: the arrow isn't drawn (2D's rule).
+            if (!tf.placeable(td.x, td.y, td.z) || !tf.placeable(hd.x, hd.y, hd.z)) return;
             const Vec3 t = tf.to_box(td.x, td.y, td.z), h = tf.to_box(hd.x, hd.y, hd.z);
             const Vec3 mid = (t + h) * 0.5;
             const Vec3 facing = proj.has_eye_point() ? normalize(proj.eye_point() - mid)
@@ -76,7 +78,9 @@ namespace sextant {
             -std::numeric_limits<double>::max()
         };
         bool any = false;
+        const Transform3D& tf = proj.transform();
         for_each_quiver3d_arrow(q, [&](std::size_t, Vec3 t, Vec3 h) {
+            if (!tf.placeable(t.x, t.y, t.z) || !tf.placeable(h.x, h.y, h.z)) return;
             const double tv[3] = {t.x, t.y, t.z}, hv[3] = {h.x, h.y, h.z};
             for (int a = 0; a < 3; ++a) {
                 lo[a] = std::min({lo[a], tv[a], hv[a]});
@@ -86,7 +90,7 @@ namespace sextant {
         });
         if (!any) return 0.0;
         const Vec3 c{(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5};
-        return length(proj.transform().to_box(c.x, c.y, c.z) - eye_coord(proj));
+        return length(tf.to_box(c.x, c.y, c.z) - eye_coord(proj));
     }
 
     std::vector<Quiver3DPolygon> plan_quivers3d(const Projector3D& proj, const std::vector<Quiver3DPlot>& quivers) {

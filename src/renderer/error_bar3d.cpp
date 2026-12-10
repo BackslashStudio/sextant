@@ -36,6 +36,8 @@ namespace sextant {
             const std::size_t n = std::min({xs.size(), ys.size(), zs.size()});
             for (std::size_t i = 0; i < n; ++i) {
                 const double d[3] = {xs[i], ys[i], zs[i]};
+                // A point a log axis can't place is off the box, and so are its bars.
+                if (!tf.placeable(d[0], d[1], d[2])) continue;
                 const Vec3 P = tf.to_box(d[0], d[1], d[2]);
                 const Vec3 facing = proj.has_eye_point()
                                         ? normalize(proj.eye_point() - P)
@@ -56,8 +58,10 @@ namespace sextant {
                 };
 
                 // Box coordinate on axis `a` for data value `v` (others held at the
-                // point), so a zero offset lands exactly on the point.
+                // point), so a zero offset lands exactly on the point. An end a log
+                // axis can't place (<= 0) is the point's own: nothing on that side.
                 auto along = [&](int a, double v) {
+                    if (!tf.scale(a).valid(v)) return comp(P, a);
                     double q[3] = {d[0], d[1], d[2]};
                     q[a] = v;
                     return comp(tf.to_box(q[0], q[1], q[2]), a);
