@@ -31,4 +31,9 @@ namespace sextant {
         }
         return ticks;
     }
+
+    // A 3D box's unlabelled minor tick positions per axis (AxesStyle::minor_xticks).
+    struct MinorTicks3D {
+        std::vector<double> x, y, z;
+    };
 } // namespace sextant

@@ -361,6 +361,7 @@ namespace sextant {
             stroke_group(vg_, plan.pane_edges, snap.box_style.pane_edge_color, 1.0f, true);
         }
 
+        stroke_group(vg_, plan.minor_grid, snap.grid_opts.minor_color, snap.grid_opts.linewidth, false);
         stroke_group(vg_, plan.grid, snap.grid_opts.color, snap.grid_opts.linewidth, false);
         nvgRestore(vg_);
     }
@@ -370,8 +371,9 @@ namespace sextant {
 
         // Unscissored: labels and titles sit in the frame's margin.
         stroke_group(vg_, plan.axis_lines, st.spine_color, st.spine_linewidth, false);
-        for (const TickRun& run: tick_runs(plan, st))
-            stroke_group(vg_, run.marks, run.color, run.linewidth, false);
+        for (const bool minor: {true, false})
+            for (const TickRun& run: tick_runs(plan, st, minor))
+                stroke_group(vg_, run.marks, run.color, run.linewidth, false);
 
         if (font_ == -1) return;
         for (const auto* group: {&plan.tick_labels, &plan.axis_titles})

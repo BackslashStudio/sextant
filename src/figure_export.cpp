@@ -144,7 +144,7 @@ std::string render_figure_svg(const FigureSnapshot& fsnap,
         if (const RenderSnapshot3D* s3 = fsnap.axes[i].snap3d()) {
             // Same plan_box3d() call as render_frame(), so both outputs agree.
             const Box3DLayout& b = *sd.layout.box3d;
-            sd.box3d           = plan_box3d(b.proj, *s3, b.xticks, b.yticks, b.zticks);
+            sd.box3d           = plan_box3d(b.proj, *s3, b.xticks, b.yticks, b.zticks, b.minors);
             sd.bars3d          = plan_bars3d(b.proj, s3->bars3d);
             sd.surfaces3d      = plan_surfaces3d(b.proj, s3->surfaces);
             sd.planes3d        = plan_planes3d(b.proj, s3->planes);

@@ -288,13 +288,18 @@ ShapeGeom shape_geom_of(const RenderSnapshot& snap, PlotKind kind, std::size_t o
 
 // Whether the cursor (pixel, and data (cx, cy)) is inside shape (kind, o). On a
 // plane only a shape in plane units has a place: it is laid out on a stand-in
-// transform fitted to its own box, where the cursor's data position lands.
+// transform fitted to its own box and the cursor, through the plane's scales
+// (as the plane's raster lays it out), where the cursor's data position lands.
+// A vertex the scale can't place is left out of the box (the transform still
+// clips it as the raster does), so the cursor keeps a shape that lost one wide.
 bool shape_covers(const RenderSnapshot& snap, const HintProjector& proj, PlotKind kind, std::size_t o,
                   float px, float py, double cx, double cy) {
     if (const CoordTransform* tr = proj.transform())
         return shape_contains(shape_geom_of(snap, kind, o, *tr), px, py);
     double lo_x = 1e300, hi_x = -1e300, lo_y = 1e300, hi_y = -1e300;
+    const AxisScale xs = proj.x_scale(), ys = proj.y_scale();
     const auto grow = [&](double x, double y) {
+        if (!xs.valid(x) || !ys.valid(y)) return; // no place on the plane's scale
         lo_x = std::min(lo_x, x); hi_x = std::max(hi_x, x);
         lo_y = std::min(lo_y, y); hi_y = std::max(hi_y, y);
     };
@@ -303,10 +308,12 @@ bool shape_covers(const RenderSnapshot& snap, const HintProjector& proj, PlotKin
         case PlotKind::Circle: shape_limit_points(snap.circles[o], grow); break;
         default: shape_limit_points(snap.wedges[o], grow); break;
     }
+    grow(cx, cy);
     if (!(lo_x < hi_x) || !(lo_y < hi_y)) return false;
     CoordTransform st{};
     st.xmin = lo_x; st.xmax = hi_x; st.ymin = lo_y; st.ymax = hi_y;
     st.px = 0.0f; st.py = 0.0f; st.pw = 1000.0f; st.ph = 1000.0f;
+    st.xs = xs; st.ys = ys;
     return shape_contains(shape_geom_of(snap, kind, o, st), st.to_px(cx), st.to_py(cy));
 }
 

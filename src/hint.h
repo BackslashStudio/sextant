@@ -35,7 +35,8 @@ class HintProjector {
 public:
     HintProjector(const CoordTransform& tr) : tr_(&tr) {}
     HintProjector(const Projector3D& proj, PlaneOrientation orient, double offset)
-        : proj_(&proj), orient_(orient), offset_(offset) {}
+        : proj_(&proj), orient_(orient), offset_(offset),
+          us_(proj.transform().scale(axis_map(orient).u)), vs_(proj.transform().scale(axis_map(orient).v)) {}
 
     struct Pt { float x = 0.0f, y = 0.0f; bool in_front = true; };
 
@@ -84,10 +85,10 @@ public:
         return true;
     }
 
-    // The scales between data and the drawing: the axes' own; identities on a
-    // plane, which has none.
-    AxisScale x_scale() const { return tr_ ? tr_->xs : AxisScale{}; }
-    AxisScale y_scale() const { return tr_ ? tr_->ys : AxisScale{}; }
+    // The scales between data and the drawing: the axes' own; on a plane, the
+    // parent's on its in-plane axes (what its contents are laid out in).
+    AxisScale x_scale() const { return tr_ ? tr_->xs : us_; }
+    AxisScale y_scale() const { return tr_ ? tr_->ys : vs_; }
 
     // The 2D transform, null on a plane (seen through a projector).
     const CoordTransform* transform() const { return tr_; }
@@ -97,6 +98,7 @@ private:
     const Projector3D*    proj_ = nullptr;
     PlaneOrientation      orient_ = PlaneOrientation::XY;
     double                offset_ = 0.0;
+    AxisScale             us_{}, vs_{};
 };
 
 // What a hover or a click found, before any text is made of it. `object` indexes

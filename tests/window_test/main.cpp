@@ -3865,11 +3865,6 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     part_twins();
 }
 
-[[maybe_unused]] static void test_aspect_scales() {
-    part_aspect();
-    part_scales();
-}
-
 [[maybe_unused]] static void test_decorations() { // text, annotate (2D and 3D), axline, axspan, shapes, pie
     part_text();
     part_reference_lines();
@@ -3896,6 +3891,213 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
 [[maybe_unused]] static void test_scatter() { // scatter, scatter_z
     part_marker_shapes();
     part_marker_sizes();
+}
+
+// Every 3D kind on a non-linear axis. What to look for: each kind
+// sits where the log ticks say (a value 100 on the 10^2 tick); a value <= 0 on a
+// log axis is not drawn, with what holds it; a bar with base 0 stands on the
+// box floor; a log edge has unlabelled minor marks at 2..9 x 10^k (none on
+// Linear); the PNG and SVG agree.
+[[maybe_unused]] static void part_scale3d_kinds() {
+    using V = std::vector<double>;
+    using sextant::Scale;
+    using sextant::PlaneOrientation;
+    auto fig = sextant::Figure::create({.width = 1800, .height = 950, .title = "3D scales"});
+    fig->suptitle("Axes3D set_x/y/zscale: every kind placed through the scales");
+
+    { // 1 -- scatter3d + line3d on log z; one point at z = -5 is not drawn.
+        V x, y, z;
+        for (int i = 0; i <= 40; ++i) {
+            x.push_back(std::cos(0.3 * i));
+            y.push_back(std::sin(0.3 * i));
+            z.push_back(std::pow(10.0, i / 10.0));
+        }
+        auto ax = fig->add_subplot3d(2, 4, 1);
+        ax->line3d(x, y, z, {.color = sextant::Color::Gray, .linewidth = 1.5f, .name = "spiral 1..1e4"});
+        V sx{x[10], x[20], x[30], 0.0}, sy{y[10], y[20], y[30], 0.0}, sz{10.0, 100.0, 1000.0, -5.0};
+        ax->scatter3d(sx, sy, sz, {.color = sextant::Color::Red, .size = 14.0f, .name = "z = 10, 100, 1000 (and -5: not drawn)"});
+        ax->set_zscale(Scale::Log).grid(true, {.minor = true}).legend();
+        ax->set_title("log z: decade ticks, minor grid at 2..9");
+    }
+    { // 2 -- surface on log z, 10..1000.
+        V u, v, h;
+        for (int i = 0; i < 25; ++i) u.push_back(-2.0 + 4.0 * i / 24.0);
+        v = u;
+        for (double a: u)
+            for (double b: v) h.push_back(std::pow(10.0, 1.0 + 2.0 * std::exp(-(a * a + b * b))));
+        auto ax = fig->add_subplot3d(2, 4, 2);
+        ax->surface(PlaneOrientation::XY, u, v, h, {.colormap = true, .colorbar = true, .name = "10^(1+2e^-r2)"});
+        ax->set_zscale(Scale::Log).set_title("surface, log z: a cone of straight flanks");
+    }
+    { // 3 -- surface_tri on symlog x (linthresh 1).
+        V x, y, z;
+        for (int i = 0; i <= 20; ++i)
+            for (int j = 0; j <= 6; ++j) {
+                const double s = -5.0 + 10.0 * i / 20.0;
+                x.push_back(std::sinh(s));
+                y.push_back(j / 6.0);
+                z.push_back(std::sin(s) * (0.5 + y.back()));
+            }
+        auto ax = fig->add_subplot3d(2, 4, 3);
+        ax->surface_tri(x, y, z, PlaneOrientation::XY, z, {.colorbar = true});
+        ax->set_xscale(Scale::Symlog, {.linthresh = 1.0}).set_title("surface_tri, symlog x: even waves");
+    }
+    { // 4 -- bar3d on log z: base 0 stands on the floor; one height 0 draws nothing.
+        const V u{1, 2, 3, 4}, v{1, 2, 3};
+        V h;
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 3; ++j) h.push_back(i == 0 && j == 0 ? 0.0 : std::pow(10.0, 0.5 * (i + j)));
+        auto ax = fig->add_subplot3d(2, 4, 4);
+        ax->bar3d(PlaneOrientation::XY, u, v, h, {.color = sextant::Color::Blue, .name = "10^((i+j)/2)"});
+        ax->set_zscale(Scale::Log).set_title("bar3d, log z: base 0 on the floor, (1,1) = 0 absent").legend();
+    }
+    { // 5 -- error bars on log z: a lower end <= 0 drops that side only.
+        const V x{1, 2, 3, 4}, y{0, 0, 0, 0}, z{10, 100, 1000, 50};
+        const V lo{5, 150, 500, 20}, hi{10, 100, 1000, 50};
+        auto ax = fig->add_subplot3d(2, 4, 5);
+        ax->scatter3d(x, y, z, {.z_cap_lo = lo, .z_cap_hi = hi},
+                      {.color = sextant::Color::Purple, .size = 12.0f, .name = "x=2: lower end -50, dropped",
+                       .errorbar = {.linewidth = 2.0f, .capsize = 10.0f}});
+        ax->set_zscale(Scale::Log).set_view(-80.0, 10.0).set_title("error bars, log z: caps on the scale").legend();
+    }
+    { // 6 -- quiver3d on log x: each arrow doubles x; one reaching below 0 is not drawn.
+        const V x{1, 3, 10, 30, 100, 300}, y{0, 0.2, 0.4, 0.6, 0.8, 1.0}, z(6, 0.0);
+        const V u{1, 3, -50, 30, 100, 300}, v(6, 0.0), w(6, 0.5);
+        auto ax = fig->add_subplot3d(2, 4, 6);
+        ax->quiver3d(x, y, z, u, v, w, {.amp = 1.0, .name = "u = x (x=10: u=-50, not drawn)"});
+        ax->set_xscale(Scale::Log).set_view(-90.0, 60.0).set_title("quiver3d, log x: tips at 2x").legend();
+    }
+    { // 7 -- planes on log z: decade cells, an even heatmap, an offset 0 on the floor.
+        auto ax = fig->add_subplot3d(2, 4, 7);
+        ax->set_xlim(0.0, 1.0).set_ylim(0.0, 1.0).set_zscale(Scale::Log).set_zlim(1.0, 1000.0);
+        ax->plane(PlaneOrientation::YZ, 0.2)
+                ->heatmap_rec(V{0, 1, 0}, 3, 1, V{0.0, 1.0}, V{1, 10, 100, 1000}, {.cmap = sextant::Colormap::Gray});
+        ax->plane(PlaneOrientation::YZ, 0.8)
+                ->heatmap(V{0, 1, 0}, 3, 1, {0.0, 1.0}, {1.0, 1000.0}, {.cmap = sextant::Colormap::Gray});
+        ax->plane(PlaneOrientation::XY, 0.0, {.alpha = 0.5f})
+                ->heatmap(V{0, 1, 1, 0}, 2, 2, {0.0, 1.0}, {0.0, 1.0});
+        ax->set_view(-60.0, 15.0).set_title("planes, log z: x=.2 decade rows, x=.8 even rows, z=0 floor");
+    }
+    { // 8 -- log2 x, inverted log z.
+        V x, y, z;
+        for (int k = 0; k <= 8; ++k) {
+            x.push_back(std::pow(2.0, k));
+            y.push_back(k / 8.0);
+            z.push_back(std::pow(10.0, k / 2.0));
+        }
+        auto ax = fig->add_subplot3d(2, 4, 8);
+        ax->scatter3d(x, y, z, {.color = sextant::Color::Green, .size = 12.0f});
+        ax->line3d(x, y, z, {.color = sextant::Color::Green});
+        ax->set_xscale(Scale::Log, {.base = 2.0}).set_zscale(Scale::Log).set_zlim(1e4, 1.0);
+        ax->set_title("log2 x, log z inverted (1e4 at the bottom): a straight line");
+    }
+
+    savefig_and_check_memory(fig, "part_scale3d_kinds");
+    fig->show(true);
+}
+
+// A plane's contents on a log in-plane axis. Top row: XY planes with
+// log x (seen from above); bottom row: the same calls on a 2D Axes with log x,
+// the reference. What to look for, in the PNG (window) and the SVG side by side
+// with the reference:
+//   1. error caps (x: x/2..2x, symmetric on log) and the sparse fill's straight
+//      edges between decades; hovering a red marker names it ("x=10", "x=100")
+//      only over the marker;
+//   2. quiver arrows reaching 2x (one octave right of each tail);
+//   3. heatmap_tri on a log-spaced grid: bands even across the decades;
+//   4. contourf of log10(x): vertical bands, one per half decade, evenly spaced.
+[[maybe_unused]] static void part_scale3d_planes() {
+    using V = std::vector<double>;
+    using sextant::Scale;
+    using sextant::PlaneOrientation;
+
+    const V ex{1, 3, 10, 30, 100, 300, 1000}, ey{0.15, 0.25, 0.3, 0.4, 0.35, 0.45, 0.4};
+    V exlo, exhi, eyerr(ex.size(), 0.05);
+    for (double v: ex) {
+        exlo.push_back(0.5 * v);
+        exhi.push_back(v);
+    }
+    const V fx{1, 10, 100, 1000}, f1{0.6, 0.8, 0.65, 0.85}, f2{0.55, 0.6, 0.55, 0.6};
+    const V hx{10, 100}, hy{0.95, 0.95};
+
+    const V qx{1, 3, 10, 30, 100, 300}, qy{0.15, 0.3, 0.45, 0.6, 0.75, 0.9};
+    const V qv(6, 0.0);
+
+    // A log-spaced grid, explicit triangles (two per cell).
+    constexpr int TX = 7, TY = 5;
+    V tx, ty, tv;
+    std::vector<std::uint32_t> tri;
+    for (int j = 0; j < TY; ++j)
+        for (int i = 0; i < TX; ++i) {
+            const double l = 3.0 * i / (TX - 1);
+            tx.push_back(std::pow(10.0, l));
+            ty.push_back(j / double(TY - 1));
+            tv.push_back(std::sin(2.0 * l) + ty.back());
+        }
+    for (int j = 0; j + 1 < TY; ++j)
+        for (int i = 0; i + 1 < TX; ++i) {
+            const auto a = std::uint32_t(j * TX + i), b = a + 1, c = a + TX, d = c + 1;
+            tri.insert(tri.end(), {a, b, d, a, d, c});
+        }
+
+    constexpr int CX = 40, CY = 12;
+    V cx, cy, cz;
+    for (int i = 0; i < CX; ++i) cx.push_back(std::pow(10.0, 3.0 * i / (CX - 1)));
+    for (int j = 0; j < CY; ++j) cy.push_back(j / double(CY - 1));
+    for (double y: cy)
+        for (double x: cx) cz.push_back(std::log10(x) + 0.1 * y);
+
+    auto draw = [&](auto& t, int k) {
+        switch (k) {
+            case 0:
+                t.fill(fx, f1, f2, {.alpha = 0.5f, .name = "fill"});
+                t.line(ex, ey, {.x_cap_lo = exlo, .x_cap_hi = exhi, .y_cap_lo = eyerr},
+                       {.linewidth = 1.5f, .name = "x/2..2x caps",
+                        .errorbar = {.linewidth = 1.5f, .capsize = 8.0f}});
+                t.scatter(hx, hy, {.color = sextant::Color::Red, .size = 60.0f, .name = "hover me",
+                                   .hint_labels = {"x=10", "x=100"}});
+                break;
+            case 1:
+                t.quiver(qx, qy, qx, qv, {.amp = 1.0, .name = "u = x"});
+                break;
+            case 2:
+                t.heatmap_tri(tx, ty, tv, tri, {.cmap = sextant::Colormap::RdBu, .vmin = -1.0f, .vmax = 2.0f});
+                break;
+            default:
+                t.contour(cx, cy, cz, {.levels = {0, 0.5, 1, 1.5, 2, 2.5, 3.1}, .filled = true});
+                t.contour(cx, cy, cz, {.levels = {0.5, 1, 1.5, 2, 2.5}, .line_color = sextant::Color::Black});
+                break;
+        }
+    };
+    const char* names[] = {"error caps, fill, hover", "quiver: tips at 2x", "heatmap_tri, log grid",
+                           "contourf of log10 x"};
+
+    auto fig = sextant::Figure::create({.width = 1800, .height = 950, .title = "Plane contents on log"});
+    fig->suptitle("Plane2D on a log in-plane axis (top) against a 2D Axes (bottom); compare PNG and SVG");
+    for (int k = 0; k < 4; ++k) {
+        auto a3 = fig->add_subplot3d(2, 4, k + 1);
+        a3->set_xscale(Scale::Log).set_xlim(1.0, 2000.0).set_ylim(0.0, 1.0).set_zlim(-1.0, 1.0);
+        auto pl = a3->plane(PlaneOrientation::XY, 0.0);
+        draw(*pl, k);
+        a3->set_view(-90.0, 89.0).set_title(std::string("plane: ") + names[k]);
+        if (k == 0) a3->legend();
+
+        auto a2 = fig->add_subplot(2, 4, k + 5);
+        a2->set_xscale(Scale::Log).set_xlim(1.0, 2000.0).set_ylim(0.0, 1.0);
+        draw(*a2, k);
+        a2->set_title(std::string("2D reference: ") + names[k]);
+        if (k == 0) a2->legend();
+    }
+
+    savefig_and_check_memory(fig, "part_scale3d_planes");
+    fig->show(true);
+}
+
+[[maybe_unused]] static void test_aspect_scales() { // 2D aspect and scales, 3D scales
+    part_aspect();
+    part_scales();
+    part_scale3d_kinds();
+    part_scale3d_planes();
 }
 
 [[maybe_unused]] static void test_bar() { // bar, hist, bar_stack

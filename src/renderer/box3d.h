@@ -31,6 +31,7 @@ struct Box3DPlan {
     // Drawn under the data (pass 1).
     std::vector<Poly> panes;        // filled
     std::vector<Poly> pane_edges;   // outlined
+    std::vector<Poly> minor_grid;   // under `grid`, in GridOptions::minor_color
     std::vector<Poly> grid;
 
     // Drawn over it (pass 3).
@@ -38,6 +39,9 @@ struct Box3DPlan {
     // x's, then y's, then z's; each axis' from tick_begin[axis] on.
     std::vector<Poly>  tick_marks;
     std::size_t        tick_begin[3] = {0, 0, 0};
+    // Unlabelled, never thinned; laid out as `tick_marks`.
+    std::vector<Poly>  minor_marks;
+    std::size_t        minor_begin[3] = {0, 0, 0};
     std::vector<Label> tick_labels;
     std::vector<Label> axis_titles;
 };
@@ -47,16 +51,17 @@ struct Box3DPlan {
 Box3DPlan plan_box3d(const Projector3D& proj, const RenderSnapshot3D& snap,
                      const std::vector<Tick>& xticks,
                      const std::vector<Tick>& yticks,
-                     const std::vector<Tick>& zticks);
+                     const std::vector<Tick>& zticks,
+                     const MinorTicks3D& minors = {});
 
-// The plan's tick marks as runs of axes that stroke alike (tick_look()), in
-// order: one run holding them all unless an axis has a color or width of its
-// own. Empty runs are left out.
+// The plan's tick marks (`minor`: its minor marks) as runs of axes that stroke
+// alike (tick_look()), in order: one run holding them all unless an axis has a
+// color or width of its own. Empty runs are left out.
 struct TickRun {
     std::vector<Box3DPlan::Poly> marks;
     Color color;
     float linewidth = 0.0f;
 };
-std::vector<TickRun> tick_runs(const Box3DPlan& plan, const AxesStyle& style);
+std::vector<TickRun> tick_runs(const Box3DPlan& plan, const AxesStyle& style, bool minor = false);
 
 } // namespace sextant

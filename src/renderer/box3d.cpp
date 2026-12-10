@@ -62,7 +62,8 @@ namespace sextant {
     Box3DPlan plan_box3d(const Projector3D& proj, const RenderSnapshot3D& snap,
                          const std::vector<Tick>& xticks,
                          const std::vector<Tick>& yticks,
-                         const std::vector<Tick>& zticks) {
+                         const std::vector<Tick>& zticks,
+                         const MinorTicks3D& minors) {
         Box3DPlan plan;
 
         const Transform3D& tf = proj.transform();
@@ -97,26 +98,36 @@ namespace sextant {
             plan.pane_edges = plan.panes;
         }
 
+        // Each pane carries the ticks of the two axes lying in it.
+        const auto rule = [&](std::vector<Box3DPlan::Poly>& out, const auto& xs, const auto& ys, const auto& zs) {
+            for (const double t: ys) {
+                const double v = tf.box_y(t);
+                S(out, {bx, v, -h.z}, {bx, v, h.z});
+            }
+            for (const double t: zs) {
+                const double v = tf.box_z(t);
+                S(out, {bx, -h.y, v}, {bx, h.y, v});
+                S(out, {-h.x, by, v}, {h.x, by, v});
+            }
+            for (const double t: xs) {
+                const double v = tf.box_x(t);
+                S(out, {v, by, -h.z}, {v, by, h.z});
+                S(out, {v, -h.y, bz}, {v, h.y, bz});
+            }
+            for (const double t: ys) {
+                const double v = tf.box_y(t);
+                S(out, {-h.x, v, bz}, {h.x, v, bz});
+            }
+        };
         if (snap.grid_enabled && snap.grid_opts.linestyle != LineStyle::None) {
-            // Each pane carries the ticks of the two axes lying in it.
-            for (const auto& t: yticks) {
-                const double v = tf.box_y(t.value);
-                S(plan.grid, {bx, v, -h.z}, {bx, v, h.z});
-            }
-            for (const auto& t: zticks) {
-                const double v = tf.box_z(t.value);
-                S(plan.grid, {bx, -h.y, v}, {bx, h.y, v});
-                S(plan.grid, {-h.x, by, v}, {h.x, by, v});
-            }
-            for (const auto& t: xticks) {
-                const double v = tf.box_x(t.value);
-                S(plan.grid, {v, by, -h.z}, {v, by, h.z});
-                S(plan.grid, {v, -h.y, bz}, {v, h.y, bz});
-            }
-            for (const auto& t: yticks) {
-                const double v = tf.box_y(t.value);
-                S(plan.grid, {-h.x, v, bz}, {h.x, v, bz});
-            }
+            const auto values = [](const std::vector<Tick>& ts) {
+                std::vector<double> v;
+                v.reserve(ts.size());
+                for (const Tick& t: ts) v.push_back(t.value);
+                return v;
+            };
+            if (snap.grid_opts.minor) rule(plan.minor_grid, minors.x, minors.y, minors.z);
+            rule(plan.grid, values(xticks), values(yticks), values(zticks));
         }
 
         // ---- The three labelled edges ---------------------------------------
@@ -130,6 +141,7 @@ namespace sextant {
             Vec3 a, b; // endpoints in box space, as placed
             Vec3 auto_a, auto_b; // the camera-chosen edge, always
             const std::vector<Tick>* ticks;
+            const std::vector<double>* minors;
 
             double (Transform3D::*to_box)(double) const;
 
@@ -162,17 +174,17 @@ namespace sextant {
         const AxisEdge edges[3] = {
             {
                 {-h.x, xax_y, xax_z}, {h.x, xax_y, xax_z},
-                {-h.x, -by, bz}, {h.x, -by, bz}, &xticks, &Transform3D::box_x, 0,
+                {-h.x, -by, bz}, {h.x, -by, bz}, &xticks, &minors.x, &Transform3D::box_x, 0,
                 &snap.xtitle, st.xtitle_fontsize, st.xtitle_color, st.show_xticks
             },
             {
                 {yax_x, -h.y, yax_z}, {yax_x, h.y, yax_z},
-                {-bx, -h.y, bz}, {-bx, h.y, bz}, &yticks, &Transform3D::box_y, 1,
+                {-bx, -h.y, bz}, {-bx, h.y, bz}, &yticks, &minors.y, &Transform3D::box_y, 1,
                 &snap.ytitle, st.ytitle_fontsize, st.ytitle_color, st.show_yticks
             },
             {
                 {zax_x, zax_y, -h.z}, {zax_x, zax_y, h.z},
-                {bx, -by, -h.z}, {bx, -by, h.z}, &zticks, &Transform3D::box_z, 2,
+                {bx, -by, -h.z}, {bx, -by, h.z}, &zticks, &minors.z, &Transform3D::box_z, 2,
                 &snap.ztitle, st.ztitle_fontsize, st.ztitle_color, st.show_zticks
             },
         };
@@ -181,6 +193,7 @@ namespace sextant {
 
         for (const AxisEdge& ax: edges) {
             plan.tick_begin[ax.axis] = plan.tick_marks.size();
+            plan.minor_begin[ax.axis] = plan.minor_marks.size();
             const TickLook look = tick_look(st, static_cast<TickAxis>(ax.axis));
             // An axis entirely behind the eye draws nothing.
             Px3 pa, pb;
@@ -198,6 +211,25 @@ namespace sextant {
             const Px2 dir = unit({mid.x - centre.x, mid.y - centre.y},
                                  ax.axis == 2 ? Px2{-1.0f, 0.0f} : Px2{0.0f, 1.0f});
 
+            // On the placed line, as the majors; behind the eye, dropped.
+            const auto at = [&](double value) {
+                const double v = (tf.*ax.to_box)(value);
+                Vec3 p = ax.a;
+                if (ax.axis == 0) p.x = v;
+                else if (ax.axis == 1) p.y = v;
+                else p.z = v;
+                return p;
+            };
+            if (ax.show_ticks)
+                for (const double m: *ax.minors) {
+                    const Vec3 p = at(m);
+                    if (!proj.in_front(p)) continue;
+                    const Px3 tp = proj.project_box(p);
+                    add_poly(plan.minor_marks,
+                             {tp, Px3{tp.x + dir.x * look.minor_length, tp.y + dir.y * look.minor_length, tp.depth,
+                                      tp.w}});
+                }
+
             // Thin the labels (not the marks or grid) to fit the projected edge,
             // whose length depends on the camera.
             const Px2 along = unit({pb.x - pa.x, pb.y - pa.y}, {1.0f, 0.0f});
@@ -208,11 +240,7 @@ namespace sextant {
             float max_label_reach = 0.0f;
             const std::vector<Tick> no_ticks;
             for (const Tick& t: ax.show_ticks ? *ax.ticks : no_ticks) {
-                const double v = (tf.*ax.to_box)(t.value);
-                Vec3 p = ax.a;
-                if (ax.axis == 0) p.x = v;
-                else if (ax.axis == 1) p.y = v;
-                else p.z = v;
+                const Vec3 p = at(t.value);
 
                 // Drop a tick behind the eye (by its own position), mark and label.
                 if (!proj.in_front(p)) continue;
@@ -272,17 +300,19 @@ namespace sextant {
 } // namespace sextant
 
 namespace sextant {
-    std::vector<TickRun> tick_runs(const Box3DPlan& plan, const AxesStyle& style) {
+    std::vector<TickRun> tick_runs(const Box3DPlan& plan, const AxesStyle& style, bool minor) {
+        const std::vector<Box3DPlan::Poly>& marks = minor ? plan.minor_marks : plan.tick_marks;
+        const std::size_t* begin = minor ? plan.minor_begin : plan.tick_begin;
         std::vector<TickRun> runs;
         TickLook prev{};
         for (int a = 0; a < 3; ++a) {
-            const std::size_t b = plan.tick_begin[a];
-            const std::size_t e = a < 2 ? plan.tick_begin[a + 1] : plan.tick_marks.size();
+            const std::size_t b = begin[a];
+            const std::size_t e = a < 2 ? begin[a + 1] : marks.size();
             if (b >= e) continue;
             const TickLook k = tick_look(style, static_cast<TickAxis>(a));
             if (runs.empty() || !same_marks(prev, k)) runs.push_back({{}, k.color, k.linewidth});
-            runs.back().marks.insert(runs.back().marks.end(), plan.tick_marks.begin() + static_cast<std::ptrdiff_t>(b),
-                                     plan.tick_marks.begin() + static_cast<std::ptrdiff_t>(e));
+            runs.back().marks.insert(runs.back().marks.end(), marks.begin() + static_cast<std::ptrdiff_t>(b),
+                                     marks.begin() + static_cast<std::ptrdiff_t>(e));
             prev = k;
         }
         return runs;

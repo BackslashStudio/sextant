@@ -125,7 +125,7 @@ bool sheet_objects_differ(const DataPanelState::SheetStyles& s, const RenderSnap
 // Ticks & labels' look, 2D and 3D: the shared fields under Both, each axis'
 // own beside them (AxesStyle::xtick_color ..., see tick_look()). `axes`: 2 or
 // 3 columns (x, y[, z]); `locked`: an axis column that is another layer's (a
-// twin's shared axis, its host's), or -1; `minor`: a minor length row (2D);
+// twin's shared axis, its host's), or -1; `minor`: a minor length row;
 // `polar`: a polar frame's columns, Theta and R, with the label rows only (it
 // draws no tick marks). True when anything changed.
 bool tick_look_table(AxesStyle& s, int axes, int locked, bool minor, bool is3d, bool polar = false) {
@@ -157,7 +157,7 @@ bool tick_look_table(AxesStyle& s, int axes, int locked, bool minor, bool is3d, 
     const FloatRow width{"Width", &S::tick_linewidth,
                          {&S::xtick_linewidth, &S::ytick_linewidth, &S::ztick_linewidth},
                          w_lo, w_hi, w_speed, "%.2f px"};
-    const FloatRow minor_len{"Minor", &S::minor_tick_length, {&S::minor_xtick_length, &S::minor_ytick_length, nullptr},
+    const FloatRow minor_len{"Minor", &S::minor_tick_length, {&S::minor_xtick_length, &S::minor_ytick_length, &S::minor_ztick_length},
                              0.0f, len_hi, 0.1f, "%.1f px"};
     const ColorRow label{"Label", &S::label_color, {&S::xlabel_color, &S::ylabel_color, &S::zlabel_color}};
     const FloatRow size{"Size", &S::label_fontsize,
@@ -790,6 +790,13 @@ void draw_cosmetic_3d(CosmeticRefs& st, const RenderSnapshot3D& sn,
             if (linestyle_combo("##gridls3d", st.cosmetic.grid_opts_local.linestyle)) push_grid();
             field_next("Width");
             if (drag_float("##gridw3d", &st.cosmetic.grid_opts_local.linewidth, 0.1f, 10.0f, 0.05f, "%.2f px")) push_grid();
+            // Lines at the minor ticks too (Axis > Ticks' Minor), in their own colour.
+            field_row("Minor");
+            if (ImGui::Checkbox("##gridminor3d", &st.cosmetic.grid_opts_local.minor)) push_grid();
+            field_next("Color");
+            ImGui::BeginDisabled(!st.cosmetic.grid_opts_local.minor);
+            if (color_swatch("##gridmincol3d", st.cosmetic.grid_opts_local.minor_color)) push_grid();
+            ImGui::EndDisabled();
             end_field_table();
         }
         ImGui::EndDisabled();
@@ -1034,10 +1041,17 @@ void draw_cosmetic_3d(CosmeticRefs& st, const RenderSnapshot3D& sn,
             if (ImGui::Checkbox("##showy3d", &sty.show_yticks)) push_style();
             field_next("Z");
             if (ImGui::Checkbox("##showz3d", &sty.show_zticks)) push_style();
+            // Unlabelled marks between the majors; Auto = on for log/symlog.
+            field_row("Minor X");
+            if (auto_on_off_combo("##minorx3d", sty.minor_xticks)) push_style();
+            field_next("Y");
+            if (auto_on_off_combo("##minory3d", sty.minor_yticks)) push_style();
+            field_next("Z");
+            if (auto_on_off_combo("##minorz3d", sty.minor_zticks)) push_style();
             end_field_table();
         }
         // The look: Both, then each axis' own.
-        if (tick_look_table(sty, 3, -1, false, true)) push_style();
+        if (tick_look_table(sty, 3, -1, true, true)) push_style();
         // Tick tables choose which numbers show (labels are thinned per camera).
         ImGui::TextDisabled("Labels are thinned to fit the edge they sit on.");
 

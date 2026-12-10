@@ -114,7 +114,7 @@ namespace lt {
                 for (const char* n : {"xaxis_y", "xaxis_z", "yaxis_x", "yaxis_z", "zaxis_x", "zaxis_y", "origin_x",
                                       "origin_y", "origin_z", "show_zticks", "ztick_color", "ztick_length",
                                       "ztick_linewidth", "zlabel_color", "zlabel_fontsize", "ztitle_color",
-                                      "ztitle_fontsize"})
+                                      "ztitle_fontsize", "minor_zticks", "minor_ztick_length"})
                     m[n] = "none";
                 return m;
             }();
@@ -165,13 +165,14 @@ namespace lt {
             s.ytick_color = kBlue;
             s.xlabel_fontsize = 20.0f;
             s.minor_ytick_length = 7.0f;
+            s.minor_ztick_length = 9.0f;
             const TickLook x = tick_look(s, TickAxis::X), y = tick_look(s, TickAxis::Y), z = tick_look(s, TickAxis::Z);
             check(same_color(x.color, kRed) && same_color(y.color, kBlue) && same_color(z.color, kRed),
                   "tick look: an unset axis takes the shared color, a set one its own");
             check(x.label_fontsize == 20.0f && y.label_fontsize == s.label_fontsize
                       && y.minor_length == 7.0f && x.minor_length == s.minor_tick_length
-                      && z.minor_length == s.minor_tick_length,
-                  "tick look: sizes and the minor length per axis (z has no minor)");
+                      && z.minor_length == 9.0f,
+                  "tick look: sizes and the minor length per axis");
         }
 
         // --- 36h: layout reserves each axis' own length and label size --------

@@ -198,10 +198,12 @@ namespace sextant {
         }
 
         // sign * m * b^k for m = 2 .. ceil(b)-1 with m * b^k in [max(lo, floor_abs), hi]
-        // (all positive).
+        // (all positive). None above base kMaxMinorBase: that many marks per
+        // decade would be ink, not ticks (and the loop unbounded).
+        inline constexpr double kMaxMinorBase = 100.0;
         inline void decade_minors(const AxisScale& s, double lo, double hi, double floor_abs,
                                   std::vector<double>& out, double sign) {
-            if (!(hi > lo) || !(hi > 0.0)) return;
+            if (!(hi > lo) || !(hi > 0.0) || !(s.base <= kMaxMinorBase)) return;
             const int mmax = static_cast<int>(std::ceil(s.base)) - 1;
             const double a = std::max(lo, floor_abs);
             if (!(a < hi)) return;

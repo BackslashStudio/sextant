@@ -77,7 +77,7 @@ inline bool fill_crossing(const FillPlot& p, std::size_t i, std::size_t j, const
 
 // The regions of `p` in scale space: `rs` maps the run coordinate, `vs` the
 // curves (the y axis' and x axis' scales for a Horizontal fill, swapped for a
-// Vertical one; identities on a plane). Runs of fewer than two points are left
+// Vertical one; a plane's in-plane scales on a plane). Runs of fewer than two points are left
 // out: they enclose nothing.
 inline std::vector<FillRun> fill_runs(const FillPlot& p, const AxisScale& rs, const AxisScale& vs) {
     std::vector<FillRun> out;

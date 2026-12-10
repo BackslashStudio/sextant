@@ -65,7 +65,8 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
             box_plans[i] = plan_box3d(layout.cells[i].box3d->proj, *s3,
                                       layout.cells[i].box3d->xticks,
                                       layout.cells[i].box3d->yticks,
-                                      layout.cells[i].box3d->zticks);
+                                      layout.cells[i].box3d->zticks,
+                                      layout.cells[i].box3d->minors);
 
     // Pass 1 — NanoVG: backgrounds (3D: back panes and their grid).
     dev.begin_nvg_frame(iw, ih, ratio);

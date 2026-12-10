@@ -21,12 +21,11 @@ inline TickLook tick_look(const AxesStyle& s, TickAxis a) {
     const auto pick = [a](const auto& x, const auto& y, const auto& z) -> const auto& {
         return a == TickAxis::X ? x : a == TickAxis::Y ? y : z;
     };
-    const std::optional<float> no_minor;
     TickLook t;
     t.color = pick(s.xtick_color, s.ytick_color, s.ztick_color).value_or(s.tick_color);
     t.length = pick(s.xtick_length, s.ytick_length, s.ztick_length).value_or(s.tick_length);
     t.linewidth = pick(s.xtick_linewidth, s.ytick_linewidth, s.ztick_linewidth).value_or(s.tick_linewidth);
-    t.minor_length = pick(s.minor_xtick_length, s.minor_ytick_length, no_minor).value_or(s.minor_tick_length);
+    t.minor_length = pick(s.minor_xtick_length, s.minor_ytick_length, s.minor_ztick_length).value_or(s.minor_tick_length);
     t.label_color = pick(s.xlabel_color, s.ylabel_color, s.zlabel_color).value_or(s.label_color);
     t.label_fontsize = pick(s.xlabel_fontsize, s.ylabel_fontsize, s.zlabel_fontsize).value_or(s.label_fontsize);
     return t;

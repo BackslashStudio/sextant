@@ -83,9 +83,11 @@ namespace sextant {
             // The cell's twins, on the cell's own prep only.
             std::vector<CellPrep> twins;
 
-            // 3D only: z ticks and the data->box transform, resolved once.
+            // 3D only: z ticks, every axis' minors and the data->box transform,
+            // resolved once.
             bool is_3d = false;
             std::vector<Tick> zticks;
+            MinorTicks3D minors3;
             Transform3D tf3;
 
             // Polar only: the frame's map; xticks are the spokes (degrees),
@@ -179,6 +181,10 @@ namespace sextant {
             p.xticks = ticks_for(snap.xticks_override, xmin, xmax, snap.xscale, {});
             p.yticks = ticks_for(snap.yticks_override, ymin, ymax, snap.yscale, {});
             p.zticks = ticks_for(snap.zticks_override, zmin, zmax, snap.zscale, {});
+            const auto& sty = snap.axes_style;
+            p.minors3.x = minors_for(sty.minor_xticks, snap.xticks_override, xmin, xmax, snap.xscale);
+            p.minors3.y = minors_for(sty.minor_yticks, snap.yticks_override, ymin, ymax, snap.yscale);
+            p.minors3.z = minors_for(sty.minor_zticks, snap.zticks_override, zmin, zmax, snap.zscale);
             p.tf3 = {xmin, xmax, ymin, ymax, zmin, zmax, snap.aspect, snap.xscale, snap.yscale, snap.zscale};
             return p;
         }
@@ -1643,7 +1649,7 @@ namespace sextant {
                     // The projector last: it fits the box to the final frame.
                     c.box3d = Box3DLayout{
                         Projector3D(prep[i].tf3, s3->camera, c.frame, s3->box_style.margin),
-                        prep[i].xticks, prep[i].yticks, prep[i].zticks
+                        prep[i].xticks, prep[i].yticks, prep[i].zticks, prep[i].minors3
                     };
                 } else if (const RenderSnapshotPolar* sp = fa.snappolar()) {
                     layout_polar(c, *sp, prep[i], fw, fh);

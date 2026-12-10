@@ -60,7 +60,7 @@ inline double quiver_auto_amp(std::span<const double> x, std::span<const double>
 }
 
 // Calls fn(i, tx, ty, hx, hy) for each arrow drawn, with its tail (t) and tip
-// (h) in scale space through xs/ys (identities on a plane). Left out: a
+// (h) in scale space through xs/ys (a plane's in-plane scales on a plane). Left out: a
 // non-finite number (c included, when colormapped), a c the norm leaves
 // without a colour (<= 0 under log), a zero vector, an end with no place on
 // its scale.

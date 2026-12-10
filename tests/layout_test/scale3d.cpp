@@ -10,6 +10,7 @@
 #include "figure_export.h"
 #include "axis_placement.h"
 #include "hint.h"
+#include "heatmap_tri_geometry.h"
 #include "renderer/bar3d.h"
 #include "renderer/error_bar3d.h"
 #include "renderer/plane2d.h"
@@ -18,9 +19,12 @@
 #include "renderer/scatter3d.h"
 #include "renderer/surface.h"
 #include "renderer/surface_tri.h"
+#include "ticker.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -592,6 +596,243 @@ namespace lt {
     }
 
 
+    namespace {
+        // An XY plane at z = 0 under log x 1..1000, seen from above (Part 17b).
+        std::shared_ptr<Figure> log_x_plane_fig(std::shared_ptr<Axes3D>& ax, std::shared_ptr<Plane2D>& pl) {
+            auto fig = Figure::create({.width = RW, .height = RH});
+            ax = fig->add_subplot3d(1, 1, 1);
+            Camera3D cam;
+            cam.azimuth = -90.0;
+            cam.elevation = 89.0;
+            ax->set_camera(cam);
+            ax->set_xscale(Scale::Log).set_xlim(1.0, 1000.0).set_ylim(0.0, 1.0).set_zlim(-1.0, 1.0);
+            pl = ax->plane(PlaneOrientation::XY, 0.0);
+            return fig;
+        }
+
+        struct PlaneCase {
+            std::shared_ptr<const FigureSnapshot> snap;
+            FigureLayout lay;
+            const Projector3D& proj() const { return lay.cells[0].box3d->proj; }
+            const RenderSnapshot3D& s3() const { return *snap->axes[0].snap3d(); }
+            std::vector<PlanePlanItem> plan() const { return plan_planes3d(proj(), s3().planes); }
+        };
+
+        PlaneCase plane_case(Figure& fig) {
+            PlaneCase c{snap_of(fig), {}};
+            c.lay = compute_figure_layout(*c.snap, RW, RH);
+            return c;
+        }
+    } // namespace
+
+    // Part 17b: a plane's SVG contents and its picking on a log in-plane axis are
+    // laid out in the plane's scale space, as its raster and 2D are.
+    void test_plane2d_log_contents() {
+        std::printf("\n[3D scales: plane contents on a log in-plane axis (SVG and picking)]\n");
+        using V = std::vector<double>;
+
+        // ---- Error caps: their pixel sizes are even in decades, not 1000/400 data units.
+        {
+            std::shared_ptr<Axes3D> ax;
+            std::shared_ptr<Plane2D> pl;
+            auto fig = log_x_plane_fig(ax, pl);
+            const V x{1.0, 100.0}, y{0.5, 0.5}, e{0.1, 0.1};
+            pl->line(x, y, ErrorBar{.y_cap_lo = e, .y_cap_hi = e}, {.linewidth = 1.0f});
+            const PlaneCase c = plane_case(*fig);
+            const float lo = c.proj().project(1.0, 0.5, 0.0).x, hi = c.proj().project(1000.0, 0.5, 0.0).x;
+            bool inside = true;
+            std::size_t n = 0;
+            for (const PlanePlanItem& it: c.plan())
+                for (const auto& st: it.strokes)
+                    for (std::size_t i = 0; i < st.xy.size(); i += 2, ++n)
+                        inside = inside && st.xy[i] > lo - 20.0f && st.xy[i] < hi + 20.0f;
+            check(n > 0 && inside, "plane log SVG: error caps at x = 1 stay a few pixels wide");
+        }
+        {
+            // A cap's width is pixels of the plane's raster, so a point far outside
+            // the limits (widening the sheet's own bounds) leaves it alone.
+            const auto cap_width = [](bool far) {
+                std::shared_ptr<Axes3D> ax;
+                std::shared_ptr<Plane2D> pl;
+                auto fig = log_x_plane_fig(ax, pl);
+                const V x{100.0, 100.0}, y{0.4, 0.6}, e{0.05, 0.05};
+                pl->line(x, y, ErrorBar{.y_cap_lo = e, .y_cap_hi = e}, {.linewidth = 1.0f});
+                if (far) pl->line(V{1e-6, 1e9}, V{0.5, 0.5});
+                const PlaneCase c = plane_case(*fig);
+                const float x0 = c.proj().project(100.0, 0.5, 0.0).x;
+                float w = 0.0f;
+                for (const PlanePlanItem& it: c.plan())
+                    for (const auto& st: it.strokes)
+                        for (std::size_t i = 0; i < st.xy.size(); i += 2)
+                            if (std::fabs(st.xy[i + 1] - c.proj().project(100.0, 0.5, 0.0).y) < 200.0f &&
+                                std::fabs(st.xy[i] - x0) < 50.0f)
+                                w = std::max(w, std::fabs(st.xy[i] - x0));
+                return w;
+            };
+            const float alone = cap_width(false), with_far = cap_width(true);
+            check(alone > 1.5f && std::fabs(alone - with_far) < 0.05f,
+                  "plane log SVG: a cap's width is the raster's pixels, not the sheet's extent");
+        }
+
+        // ---- Quiver: an arrow's shape is pixels in scale space, so one doubling x
+        // looks the same in any decade, and lies between its tail and tip.
+        {
+            std::shared_ptr<Axes3D> ax;
+            std::shared_ptr<Plane2D> pl;
+            auto fig = log_x_plane_fig(ax, pl);
+            pl->quiver(V{2.0, 200.0}, V{0.3, 0.7}, V{2.0, 200.0}, V{0.0, 0.0}, {.amp = 1.0});
+            const PlaneCase c = plane_case(*fig);
+            // Each arrow's vertex offsets from its tail, sorted.
+            auto offsets = [&](double x0, double y) {
+                const Px3 t = c.proj().project(x0, y, 0.0), h = c.proj().project(2.0 * x0, y, 0.0);
+                std::vector<float> d;
+                bool between = true;
+                for (const PlanePlanItem& it: c.plan())
+                    for (const auto& poly: it.polys)
+                        for (std::size_t i = 0; i + 1 < poly.xy.size(); i += 2)
+                            if (std::fabs(poly.xy[i + 1] - t.y) < 30.0f) {
+                                between = between && poly.xy[i] > t.x - 1.0f && poly.xy[i] < h.x + 1.0f;
+                                d.push_back(poly.xy[i] - t.x);
+                            }
+                std::sort(d.begin(), d.end());
+                return std::pair{d, between && !d.empty() && std::fabs(d.back() - (h.x - t.x)) < 1.0f};
+            };
+            const auto [d0, ok0] = offsets(2.0, 0.3);
+            const auto [d1, ok1] = offsets(200.0, 0.7);
+            bool same = d0.size() == d1.size() && !d0.empty();
+            for (std::size_t i = 0; same && i < d0.size(); ++i) same = std::fabs(d0[i] - d1[i]) < 0.5f;
+            check(ok0 && ok1, "plane log SVG: an arrow x -> 2x lies between its tail and tip, its point at 2x");
+            check(same, "plane log SVG: arrows doubling x in different decades have the same shape");
+        }
+
+        // ---- Fill: where the curves cross is found in scale space (x = 10^1.5, not 500.5).
+        {
+            std::shared_ptr<Axes3D> ax;
+            std::shared_ptr<Plane2D> pl;
+            auto fig = log_x_plane_fig(ax, pl);
+            pl->fill(V{1.0, 1000.0}, V{0.0, 1.0}, V{1.0, 0.0});
+            const PlaneCase c = plane_case(*fig);
+            const Px3 cross = c.proj().project(std::pow(10.0, 1.5), 0.5, 0.0);
+            bool found = false;
+            for (const PlanePlanItem& it: c.plan())
+                for (const auto& poly: it.polys)
+                    for (std::size_t i = 0; i + 1 < poly.xy.size(); i += 2)
+                        found = found || (std::fabs(poly.xy[i] - cross.x) < 0.5f &&
+                                          std::fabs(poly.xy[i + 1] - cross.y) < 0.5f);
+            check(found, "plane log SVG: a fill's crossing sits at the scale-space midpoint");
+
+            // Picked as drawn: at x = 100 the band spans y 1/3..2/3 (linear: 0.1..0.9).
+            const Px3 in = c.proj().project(100.0, 0.5, 0.0), out = c.proj().project(100.0, 0.2, 0.0);
+            const auto hin = find_pick3d(c.s3(), c.proj(), in.x, in.y, nullptr, 2.0f);
+            const auto hout = find_pick3d(c.s3(), c.proj(), out.x, out.y, nullptr, 2.0f);
+            check(hin && hin->kind == PickKind::Fill && hin->plane == 0 && (!hout || hout->kind != PickKind::Fill),
+                  "plane log pick: a fill is hit where the log scale draws it");
+        }
+
+        // ---- A polygon: picked through the plane's scales.
+        {
+            std::shared_ptr<Axes3D> ax;
+            std::shared_ptr<Plane2D> pl;
+            auto fig = log_x_plane_fig(ax, pl);
+            // Hypotenuse (1, 1) -> (1000, 0): at x = 100 it is at y = 1/3 (linear: 0.9).
+            pl->shape_poly(V{1.0, 1000.0, 1.0}, V{0.0, 0.0, 1.0});
+            const PlaneCase c = plane_case(*fig);
+            const Px3 in = c.proj().project(100.0, 0.2, 0.0), out = c.proj().project(100.0, 0.5, 0.0);
+            const auto hin = find_pick3d(c.s3(), c.proj(), in.x, in.y, nullptr, 2.0f);
+            const auto hout = find_pick3d(c.s3(), c.proj(), out.x, out.y, nullptr, 2.0f);
+            check(hin && hin->kind == PickKind::Poly && (!hout || hout->kind != PickKind::Poly),
+                  "plane log pick: a polygon is hit where the log scale draws it");
+        }
+        {
+            // A vertex at x = -1 is clipped to the log floor in the drawing: the
+            // area left of x = 10 still draws, and is still hit.
+            std::shared_ptr<Axes3D> ax;
+            std::shared_ptr<Plane2D> pl;
+            auto fig = log_x_plane_fig(ax, pl);
+            pl->shape_poly(V{-1.0, 10.0, 10.0}, V{0.5, 0.0, 1.0});
+            const PlaneCase c = plane_case(*fig);
+            const Px3 in = c.proj().project(5.0, 0.5, 0.0), out = c.proj().project(20.0, 0.5, 0.0);
+            const auto hin = find_pick3d(c.s3(), c.proj(), in.x, in.y, nullptr, 2.0f);
+            const auto hout = find_pick3d(c.s3(), c.proj(), out.x, out.y, nullptr, 2.0f);
+            check(hin && hin->kind == PickKind::Poly && (!hout || hout->kind != PickKind::Poly),
+                  "plane log pick: a polygon with a vertex log clips is hit where it draws");
+        }
+
+        // ---- heatmap_tri: resampled even in decades; under orthographic one exact <image>.
+        {
+            std::shared_ptr<Axes3D> ax;
+            std::shared_ptr<Plane2D> pl;
+            auto fig = log_x_plane_fig(ax, pl);
+            const V x{1.0, 1000.0, 1.0, 1000.0}, y{0.0, 0.0, 1.0, 1.0}, v{0.0, 3.0, 0.0, 3.0};
+            const std::vector<std::uint32_t> tri{0, 1, 3, 0, 3, 2};
+            pl->heatmap_tri(x, y, v, tri, {.vmin = 0.0f, .vmax = 3.0f});
+            const PlaneCase c = plane_case(*fig);
+            const HeatmapTriPlot& tp = c.s3().planes[0].sheet.heatmap_tris[0];
+            const HeatmapPlot g = heatmap_tri_grid(tp, 30, log10s(), AxisScale{});
+            check(g.mesh() && near(g.x_edge(10), 10.0, 1e-9) && near(g.x_edge(20), 100.0, 1e-9),
+                  "plane log heatmap_tri: the resampled cells are even in decades");
+            // The value grows with log10 x, as drawn: the cell over x = 10 holds ~1.
+            const int col = static_cast<int>(g.col_at(std::pow(10.0, 1.05)));
+            check(col == 10 && std::fabs(g.data[static_cast<std::size_t>(15) * 30 + col] - 1.05) < 0.06,
+                  "plane log heatmap_tri: a cell's value is the one interpolated in scale space");
+            const std::vector<PlanePlanItem> plan = c.plan();
+            check(plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Image && plan[0].warning.empty(),
+                  "plane log SVG: an orthographic heatmap_tri is one <image>, no warning");
+            const HeatmapPlot lin = heatmap_tri_grid(tp, 30);
+            check(!lin.mesh() && lin.xrange.lo == 1.0 && lin.xrange.hi == 1000.0,
+                  "heatmap_tri grid: linear scales keep an even grid without edges");
+        }
+        {
+            // A vertex no triangle draws (decades off, NaN) does not spread the
+            // grid, and the grid stops at the plane's limits.
+            std::shared_ptr<Axes3D> ax;
+            std::shared_ptr<Plane2D> pl;
+            auto fig = log_x_plane_fig(ax, pl);
+            const double nan = std::numeric_limits<double>::quiet_NaN();
+            const V x{100.0, 1e5, 100.0, 1e5, 1e-300}, y{0.0, 0.0, 1.0, 1.0, 0.5}, v{0.0, 3.0, 0.0, 3.0, nan};
+            const std::vector<std::uint32_t> tri{0, 1, 3, 0, 3, 2};
+            pl->heatmap_tri(x, y, v, tri, {.vmin = 0.0f, .vmax = 3.0f});
+            const PlaneCase c = plane_case(*fig);
+            const HeatmapTriPlot& tp = c.s3().planes[0].sheet.heatmap_tris[0];
+            CoordTransform view{};
+            view.xmin = 1.0; view.xmax = 1000.0; view.ymin = 0.0; view.ymax = 1.0;
+            const HeatmapPlot g = heatmap_tri_grid(tp, 30, log10s(), AxisScale{}, &view);
+            check(g.mesh() && near(g.x_edge(0), 100.0, 1e-6) && near(g.x_edge(30), 1000.0, 1e-6),
+                  "plane log heatmap_tri: the grid spans the drawn triangles inside the limits");
+            const std::vector<PlanePlanItem> plan = c.plan();
+            bool ink = false;
+            if (plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Image)
+                for (std::size_t i = 3; i < plan[0].rgba.size(); i += 4) ink = ink || plan[0].rgba[i] > 0;
+            check(ink, "plane log SVG: a heatmap_tri with a far unused vertex still shows");
+        }
+
+        // ---- contourf of log10 x: band edges on the half decades, in the PNG and the SVG.
+        {
+            std::shared_ptr<Axes3D> ax;
+            std::shared_ptr<Plane2D> pl;
+            auto fig = log_x_plane_fig(ax, pl);
+            V cx, cy{0.0, 1.0}, cz;
+            for (int i = 0; i <= 30; ++i) cx.push_back(std::pow(10.0, i / 10.0));
+            for (int j = 0; j < 2; ++j)
+                for (double xv: cx) cz.push_back(std::log10(xv));
+            pl->contour(cx, cy, cz, {.levels = {0.0, 1.0, 2.0, 3.0}, .filled = true, .cmap = Colormap::Gray});
+            const PlaneCase c = plane_case(*fig);
+            const std::vector<PlanePlanItem> plan = c.plan();
+            check(plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Image && plan[0].warning.empty(),
+                  "plane log SVG: an orthographic contourf is one <image>, no warning");
+            if (plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Image) {
+                // The band 1..2 is texels from 1/3 to 2/3 across the image.
+                const PlanePlanItem& it = plan[0];
+                auto texel = [&](double f) {
+                    const int col = std::clamp(static_cast<int>(f * it.cols), 0, it.cols - 1);
+                    return it.rgba[(static_cast<std::size_t>(it.rows / 2) * it.cols + col) * 4];
+                };
+                check(texel(0.323) != texel(0.343) && texel(0.343) == texel(0.657) && texel(0.657) != texel(0.677),
+                      "plane log SVG: a contourf band 1..2 spans the decade 10..100");
+            }
+        }
+    }
+
     void test_scale3d_drops() {
         std::printf("\n[3D scales: what a log axis can't place widens nothing, draws nothing, picks nothing]\n");
 
@@ -700,5 +941,130 @@ namespace lt {
         check(near(mid.at.pos, std::sqrt(1000.0)), "3D scale: Mid on log 1..1000 is 10^1.5");
         const AxisCoord3D inv = place_axis3d(AxisPosition::Auto, std::optional<double>{2.5}, 10.0, 0.0);
         check(inv.at.pos == 2.5, "3D axis: a pin inside inverted limits stays");
+    }
+
+    void test_scale3d_minor() {
+        std::printf("\n[3D minor ticks and minor grid]\n");
+
+        // Log x 1..1000, Linear y, log z 1..100, on an empty box.
+        const auto make = [](int w, int h, const AxesStyle& st, std::optional<GridOptions> grid) {
+            auto fig = Figure::create({.width = w, .height = h});
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_xscale(Scale::Log).set_zscale(Scale::Log);
+            ax->set_xlim(1.0, 1000.0).set_ylim(0.0, 1.0).set_zlim(1.0, 100.0);
+            ax->set_axes_style(st);
+            if (grid) ax->grid(true, *grid);
+            return fig;
+        };
+        struct Box {
+            std::shared_ptr<const FigureSnapshot> snap;
+            MinorTicks3D minors;
+            Box3DPlan plan;
+            std::size_t marks(int a) const {
+                return (a < 2 ? plan.minor_begin[a + 1] : plan.minor_marks.size()) - plan.minor_begin[a];
+            }
+        };
+        const auto box = [](Figure& fig, int w, int h) {
+            Box r;
+            r.snap = snap_of(fig);
+            const FigureLayout lay = compute_figure_layout(*r.snap, w, h);
+            const Box3DLayout& b = *lay.cells[0].box3d;
+            r.minors = b.minors;
+            r.plan = plan_box3d(b.proj, *r.snap->axes[0].snap3d(), b.xticks, b.yticks, b.zticks, b.minors);
+            return r;
+        };
+        const auto len = [](const Box3DPlan::Poly& p) {
+            return std::hypot(p.xy[2] - p.xy[0], p.xy[3] - p.xy[1]);
+        };
+
+        const Box def = box(*make(640, 520, {}, std::nullopt), 640, 520);
+        std::vector<double> want;
+        for (double d: {1.0, 10.0, 100.0})
+            for (int m = 2; m <= 9; ++m) want.push_back(m * d);
+        bool on_want = def.minors.x.size() == want.size();
+        for (std::size_t i = 0; on_want && i < want.size(); ++i) on_want = near(def.minors.x[i], want[i]);
+        check(on_want, "3D minor: a log 1..1000 edge has minors at 2..9 x 10^k");
+        check(def.minors.z.size() == 16 && def.minors.y.empty(),
+              "3D minor: by default on for log, off for Linear");
+        check(def.marks(0) == 24 && def.marks(1) == 0 && def.marks(2) == 16,
+              "3D minor: one mark per minor on each edge, none on the Linear one");
+        bool lengths = !def.plan.minor_marks.empty() && !def.plan.tick_marks.empty();
+        for (const auto& p: def.plan.minor_marks) lengths = lengths && std::fabs(len(p) - 2.5) < 1e-3;
+        check(lengths && std::fabs(len(def.plan.tick_marks.front()) - 5.0) < 1e-3,
+              "3D minor: marks are minor_tick_length long, majors tick_length");
+        check(def.plan.minor_grid.empty(), "3D minor: no minor grid without the grid's minor");
+
+        // Overrides: off on log x, on for Linear y, z's own length.
+        AxesStyle st;
+        st.minor_xticks = false;
+        st.minor_yticks = true;
+        st.minor_ztick_length = 7.0f;
+        const Box ov = box(*make(640, 520, st, std::nullopt), 640, 520);
+        bool between = !ov.minors.y.empty();
+        for (double v: ov.minors.y)
+            between = between && v > 0.0 && v < 1.0 && std::fabs(v * 5.0 - std::round(v * 5.0)) > 1e-6;
+        check(ov.minors.x.empty() && ov.marks(0) == 0, "3D minor: minor_xticks = false turns a log edge's off");
+        check(between && ov.marks(1) == ov.minors.y.size(),
+              "3D minor: minor_yticks = true gives a Linear edge minors between its majors");
+        bool zlen = ov.marks(2) == 16;
+        for (std::size_t i = ov.plan.minor_begin[2]; i < ov.plan.minor_marks.size(); ++i)
+            zlen = zlen && std::fabs(len(ov.plan.minor_marks[i]) - 7.0) < 1e-3;
+        check(zlen && std::fabs(len(ov.plan.minor_marks[ov.plan.minor_begin[1]]) - 2.5) < 1e-3,
+              "3D minor: minor_ztick_length sets z's minors only");
+        AxesStyle hidden;
+        hidden.show_zticks = false;
+        check(box(*make(640, 520, hidden, std::nullopt), 640, 520).marks(2) == 0,
+              "3D minor: show_zticks = false hides z's minor marks too");
+
+        // The minor grid: each axis' minors on the two panes it lies in, under the majors.
+        GridOptions g;
+        g.minor = true;
+        g.minor_color = {1.0f, 0.0f, 0.0f, 1.0f};
+        auto gfig = make(640, 520, {}, g);
+        const Box gr = box(*gfig, 640, 520);
+        check(gr.plan.minor_grid.size() == 2 * (24 + 16), "3D minor: the minor grid rules both panes of each axis");
+        check(gr.plan.grid.size() == box(*make(640, 520, {}, GridOptions{}), 640, 520).plan.grid.size(),
+              "3D minor: the major grid is unchanged by it");
+        g.linestyle = LineStyle::None;
+        check(box(*make(640, 520, {}, g), 640, 520).plan.minor_grid.empty(), "3D minor: a None grid draws no minors");
+
+        // Labels thin on a small box; minor marks do not.
+        const Box tiny = box(*make(200, 170, {}, std::nullopt), 200, 170);
+        check(tiny.plan.tick_labels.size() < tiny.plan.tick_marks.size() && tiny.marks(0) == 24 && tiny.marks(2) == 16,
+              "3D minor: labels thin to fit the edge, minor marks never");
+
+        // Both outputs draw them.
+        const std::string svg_on = render_figure_svg(*gr.snap, 640, 520);
+        const std::string svg_off = render_figure_svg(*box(*make(640, 520, {}, GridOptions{}), 640, 520).snap, 640, 520);
+        const auto count_of = [](const std::string& hay, const std::string& needle) {
+            int n = 0;
+            for (std::size_t p = hay.find(needle); p != std::string::npos; p = hay.find(needle, p + 1)) ++n;
+            return n;
+        };
+        check(count_of(svg_on, "<polyline") - count_of(svg_off, "<polyline") ==
+                  static_cast<int>(gr.plan.minor_grid.size()),
+              "3D minor: every minor grid line reaches the SVG");
+        check(count_of(svg_off, "<polyline") >= static_cast<int>(def.plan.minor_marks.size() + def.plan.tick_marks.size()),
+              "3D minor: minor marks reach the SVG");
+        AxesStyle no_minor;
+        no_minor.minor_xticks = no_minor.minor_zticks = false;
+        const GridOptions red_minor{.minor = true, .minor_color = {1.0f, 0.0f, 0.0f, 1.0f}};
+        auto fig_on = make(640, 520, {}, red_minor);
+        auto fig_off = make(640, 520, no_minor, red_minor);
+        const auto red = [](const std::vector<std::uint8_t>& px) {
+            int n = 0;
+            for (std::size_t i = 0; i + 3 < px.size(); i += 4)
+                if (px[i] > 200 && px[i + 1] < 120 && px[i + 2] < 120) ++n;
+            return n;
+        };
+        check(red(fig_on->render_rgba().pixels) > 200 && red(fig_off->render_rgba().pixels) == 0,
+              "3D minor: the PNG draws the minor grid in minor_color, and none with the minors off");
+
+        // ---- A huge base has no minors (2 .. base-1 per decade would be ink); base 100 still has 98.
+        const auto minors = [](double base, double hi) {
+            return scale_minor_ticks(1.0, hi, make_axis_scale(Scale::Log, {.base = base}), false).size();
+        };
+        check(minors(1e9, 1e9) == 0 && minors(100.0, 100.0) == 98,
+              "minor ticks: none above base 100, every integer multiple up to it");
     }
 } // namespace lt

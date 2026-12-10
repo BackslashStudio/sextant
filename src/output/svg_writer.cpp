@@ -1831,6 +1831,8 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
         emit_polys(o, plan.panes, rgb(d.box3d_style.pane_color), nullptr, 0.0f, true);
         emit_polys(o, plan.pane_edges, "none", &d.box3d_style.pane_edge_color, 1.0f, true);
     }
+    emit_polys(o, plan.minor_grid, "none", &d.box3d_grid_opts.minor_color,
+               d.box3d_grid_opts.linewidth, false);
     emit_polys(o, plan.grid, "none", &d.box3d_grid_opts.color,
                d.box3d_grid_opts.linewidth, false);
 
@@ -2093,8 +2095,9 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
 
     emit_polys(o, plan.axis_lines, "none", &d.axes_style.spine_color,
                d.axes_style.spine_linewidth, false);
-    for (const TickRun& run : tick_runs(plan, d.axes_style))
-        emit_polys(o, run.marks, "none", &run.color, run.linewidth, false);
+    for (const bool minor : {true, false})
+        for (const TickRun& run : tick_runs(plan, d.axes_style, minor))
+            emit_polys(o, run.marks, "none", &run.color, run.linewidth, false);
     emit_box3d_labels(o, plan.tick_labels);
     emit_box3d_labels(o, plan.axis_titles);
 }

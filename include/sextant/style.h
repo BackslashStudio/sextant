@@ -756,8 +756,8 @@ namespace sextant {
         LineStyle linestyle = LineStyle::Solid;
         float linewidth = 0.5f;
 
-        // 2D: also a line at each minor tick (see AxesStyle::minor_xticks), in
-        // `minor_color` with the same style and width.
+        // Also a line at each minor tick (see AxesStyle::minor_xticks), in
+        // `minor_color` with the same style and width; in 3D on the panes.
         bool minor = false;
         Color minor_color = {0.9f, 0.9f, 0.9f, 1.0f};
     };
@@ -854,22 +854,22 @@ namespace sextant {
         float tick_length = 5.0f;
         float tick_linewidth = 1.0f;
 
-        // 2D: unlabelled marks between the major ticks, `minor_tick_length` long.
+        // Unlabelled marks between the major ticks, `minor_tick_length` long.
         // Unset = on for a Log or Symlog axis, off for Linear (as matplotlib). A
-        // linear axis with set_xticks() positions has none.
-        std::optional<bool> minor_xticks, minor_yticks;
+        // linear axis with set_xticks() positions has none. `minor_zticks` is
+        // read by an Axes3D only.
+        std::optional<bool> minor_xticks, minor_yticks, minor_zticks;
         float minor_tick_length = 2.5f;
         Color label_color = {0.2f, 0.2f, 0.2f, 1.0f};
         float label_fontsize = 11.0f;
 
         // Per axis, over the shared tick and label fields above: unset takes
         // the shared one, so tick_color still styles every axis that has no
-        // color of its own. The z ones are read by an Axes3D only, the minor
-        // ones in 2D only.
+        // color of its own. The z ones are read by an Axes3D only.
         std::optional<Color> xtick_color, ytick_color, ztick_color;
         std::optional<float> xtick_length, ytick_length, ztick_length;
         std::optional<float> xtick_linewidth, ytick_linewidth, ztick_linewidth;
-        std::optional<float> minor_xtick_length, minor_ytick_length;
+        std::optional<float> minor_xtick_length, minor_ytick_length, minor_ztick_length;
         std::optional<Color> xlabel_color, ylabel_color, zlabel_color;
         std::optional<float> xlabel_fontsize, ylabel_fontsize, zlabel_fontsize;
 

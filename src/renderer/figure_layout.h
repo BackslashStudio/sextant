@@ -247,6 +247,7 @@ namespace sextant {
     struct Box3DLayout {
         Projector3D proj;
         std::vector<Tick> xticks, yticks, zticks;
+        MinorTicks3D minors;
     };
 
     // One colorbar's placement and scale; cosmetics are the cell's ColorbarOptions.
@@ -290,7 +291,8 @@ namespace sextant {
         PlotRect frame; // the data area, i.e. what the spine outlines
         CoordTransform tr;
         std::vector<Tick> xticks, yticks;
-        // 2D: unlabelled minor tick positions (AxesStyle::minor_xticks).
+        // 2D: unlabelled minor tick positions (AxesStyle::minor_xticks); 3D's
+        // are in `box3d`.
         std::vector<double> xminor, yminor;
         // 2D: whether each axis draws its tick labels, resolved
         // (AxesStyle::show_xtick_labels against the share groups).

@@ -157,8 +157,34 @@ namespace sextant {
             PlaneGeometry g;
             PlaneOrientation orient = PlaneOrientation::XY;
             double offset = 0.0;
+            // The plane's in-plane scales (the raster's); identities without one.
+            AxisScale us{}, vs{};
 
             Vec3 at(double u, double v) const { return plane_point(orient, u, v, offset); }
+
+            // A point given in scale space, as the 2D kinds lay out what they
+            // interpolate (fills, arrows, whiskers): back to data, since the scene
+            // places data through the same scales. Linear is the identity.
+            Vec3 at_s(double su, double sv) const {
+                return at(us.linear() ? su : us.inv(su), vs.linear() ? sv : vs.inv(sv));
+            }
+
+            void seg_s(double su0, double sv0, double su1, double sv1, Color c, float w) {
+                g.segs.push_back({at_s(su0, sv0), at_s(su1, sv1), c, w});
+            }
+
+            void rect_s(double u0, double v0, double u1, double v1, Color fill) {
+                if (u0 == u1 || v0 == v1) return;
+                quad(at_s(u0, v0), at_s(u1, v0), at_s(u1, v1), at_s(u0, v1), fill);
+            }
+
+            void rect_outline_s(double u0, double v0, double u1, double v1, Color color, float width_px) {
+                if (width_px <= 0.0f || u0 == u1 || v0 == v1) return;
+                seg_s(u0, v0, u1, v0, color, width_px);
+                seg_s(u1, v0, u1, v1, color, width_px);
+                seg_s(u1, v1, u0, v1, color, width_px);
+                seg_s(u0, v1, u0, v0, color, width_px);
+            }
 
             void open(PlaneGeometry::Batch::Kind k) {
                 const std::size_t n = size_of(k);
@@ -234,14 +260,16 @@ namespace sextant {
             }
         };
 
-        // Frame units per pixel on each in-plane axis, for error-bar caps and the
-        // box's fallback width.
+        // Scale-space units per pixel on each in-plane axis, for error-bar caps,
+        // the box's fallback width and arrow sizes.
         struct ErrScale {
             double px_u, px_v;
         };
 
         // One series' error bars: box first, then whiskers (whisker_segments()), as in
-        // 2D. `alpha` is the series'.
+        // 2D. `alpha` is the series'. Laid out in scale space (the builders' us/vs),
+        // as 2D lays them out in pixels: an end goes through the scale (one <= 0 on
+        // log reaches below any view, as in 2D), the caps' pixel sizes are even.
         void error_bars(GeometryBuilder& fills, GeometryBuilder& strokes,
                         const CowVec<double>& xs, const CowVec<double>& ys,
                         const ErrorBarStore& err, const ErrorBarOptions& style,
@@ -250,35 +278,37 @@ namespace sextant {
             const Color c = with_alpha(style.color.value_or(fallback), alpha);
             const std::size_t n = std::min(xs.size(), ys.size());
             const double half_box = 0.5 * style.boxwidth;
+            const AxisScale &us = strokes.us, &vs = strokes.vs;
             auto seg = [&](double u0, double v0, double u1, double v1) {
-                strokes.seg_uv(u0, v0, u1, v1, c, style.linewidth);
+                strokes.seg_s(u0, v0, u1, v1, c, style.linewidth);
             };
 
             for (std::size_t i = 0; i < n; ++i) {
+                const double x = us.fwd(xs[i]), y = vs.fwd(ys[i]);
                 if (err.has_y_box() || err.has_x_box()) {
                     // Box data where given, else the pixel-derived fallback width (2D rule).
                     const ErrOffsets ex = err.x_box(i), ey = err.y_box(i);
-                    const double bx0 = err.has_x_box() ? xs[i] - ex.lo : xs[i] - sc.px_u * half_box;
-                    const double bx1 = err.has_x_box() ? xs[i] + ex.hi : xs[i] + sc.px_u * half_box;
-                    const double by0 = err.has_y_box() ? ys[i] - ey.lo : ys[i] - sc.px_v * half_box;
-                    const double by1 = err.has_y_box() ? ys[i] + ey.hi : ys[i] + sc.px_v * half_box;
+                    const double bx0 = err.has_x_box() ? us.fwd(xs[i] - ex.lo) : x - sc.px_u * half_box;
+                    const double bx1 = err.has_x_box() ? us.fwd(xs[i] + ex.hi) : x + sc.px_u * half_box;
+                    const double by0 = err.has_y_box() ? vs.fwd(ys[i] - ey.lo) : y - sc.px_v * half_box;
+                    const double by1 = err.has_y_box() ? vs.fwd(ys[i] + ey.hi) : y + sc.px_v * half_box;
                     if (bx0 != bx1 && by0 != by1) {
                         const double u0 = std::min(bx0, bx1), u1 = std::max(bx0, bx1);
                         const double v0 = std::min(by0, by1), v1 = std::max(by0, by1);
                         Color fill = c;
                         fill.a *= std::clamp(style.box_alpha, 0.0f, 1.0f);
-                        fills.rect(u0, v0, u1, v1, fill);
-                        strokes.rect_outline(u0, v0, u1, v1, c, style.linewidth);
+                        fills.rect_s(u0, v0, u1, v1, fill);
+                        strokes.rect_outline_s(u0, v0, u1, v1, c, style.linewidth);
                     }
                 }
                 if (err.has_y_cap()) {
                     const ErrOffsets e = err.y_cap(i);
-                    whisker_segments(xs[i], ys[i], ys[i] - e.lo, ys[i] + e.hi, true,
+                    whisker_segments(x, y, vs.fwd(ys[i] - e.lo), vs.fwd(ys[i] + e.hi), true,
                                      sc.px_v, sc.px_u, style.capsize, style.capstyle, seg);
                 }
                 if (err.has_x_cap()) {
                     const ErrOffsets e = err.x_cap(i);
-                    whisker_segments(xs[i], ys[i], xs[i] - e.lo, xs[i] + e.hi, false,
+                    whisker_segments(x, y, us.fwd(xs[i] - e.lo), us.fwd(xs[i] + e.hi), false,
                                      sc.px_u, sc.px_v, style.capsize, style.capstyle, seg);
                 }
             }
@@ -293,13 +323,33 @@ namespace sextant {
         b.orient = p.orient;
         const double offset = raster ? raster->offset : p.offset;
         b.offset = offset;
+        // The in-plane scales: what the 2D kinds interpolate in (raster->tr's).
+        const AxisScale us = raster ? raster->tr.xs : AxisScale{};
+        const AxisScale vs = raster ? raster->tr.ys : AxisScale{};
+        b.us = us;
+        b.vs = vs;
 
-        // Error-bar pixel lengths are resolved against the plane's extent per
-        // in-plane axis (approximate).
+        // Error-bar pixel lengths in plane units per pixel, in scale space: on a
+        // non-linear plane the raster's own (its limits over its pixels, as the
+        // PNG draws them); else the plane's extent over 400 px (approximate).
         const DataBounds ext = auto_scale(s.all(), 0.0);
         constexpr double kPixelsAcross = 400.0; // a plane, in round numbers
-        const double px_u = std::max(1e-300, ext.xmax - ext.xmin) / kPixelsAcross;
-        const double px_v = std::max(1e-300, ext.ymax - ext.ymin) / kPixelsAcross;
+        double px_u = std::max(1e-300, ext.xmax - ext.xmin) / kPixelsAcross;
+        double px_v = std::max(1e-300, ext.ymax - ext.ymin) / kPixelsAcross;
+        if (!us.linear() || !vs.linear()) {
+            if (raster && raster->tr.pw > 0.0f && raster->tr.ph > 0.0f) {
+                const CoordTransform& rt = raster->tr;
+                px_u = std::max(1e-300, std::fabs(us.fwd(rt.xmax) - us.fwd(rt.xmin))) / rt.pw;
+                px_v = std::max(1e-300, std::fabs(vs.fwd(rt.ymax) - vs.fwd(rt.ymin))) / rt.ph;
+            } else {
+                DataBounds sext = ext;
+                const AutoBounds ab = auto_bounds(s.all(), us, vs);
+                pad_axis(ab.x, 0.0, sext.xmin, sext.xmax);
+                pad_axis(ab.y, 0.0, sext.ymin, sext.ymax);
+                px_u = std::max(1e-300, sext.xmax - sext.xmin) / kPixelsAcross;
+                px_v = std::max(1e-300, sext.ymax - sext.ymin) / kPixelsAcross;
+            }
+        }
 
         // The transform shapes and spans are laid out in, as the raster path does:
         // the plane's own, else (no projector) a 400 px stand-in over the sheet's
@@ -320,6 +370,8 @@ namespace sextant {
             GeometryBuilder fills, strokes;
             fills.orient = strokes.orient = p.orient;
             fills.offset = strokes.offset = offset;
+            fills.us = strokes.us = us;
+            fills.vs = strokes.vs = vs;
             error_bars(fills, strokes, xs, ys, err, style, fallback, alpha, ErrScale{px_u, px_v});
             b.open(Kind::Tri);
             b.g.tris.insert(b.g.tris.end(), fills.g.tris.begin(), fills.g.tris.end());
@@ -359,10 +411,10 @@ namespace sextant {
         };
 
         // A fill's regions' triangles, then their outlines (solid, as a
-        // plane's lines), in plane coordinates (no scales on a plane).
+        // plane's lines), in scale space (fill_runs()), as 2D draws them.
         const auto fill_geom = [&](const FillPlot& fp) {
-            const std::vector<FillRun> runs = fill_runs(fp, AxisScale{}, AxisScale{});
             const bool vert = fp.vertical();
+            const std::vector<FillRun> runs = fill_runs(fp, vert ? vs : us, vert ? us : vs);
             auto uv = [vert](double run, double v) {
                 return vert ? std::array{v, run} : std::array{run, v};
             };
@@ -374,7 +426,7 @@ namespace sextant {
                     const auto [u0, w0] = uv(r0, v0);
                     const auto [u1, w1] = uv(r1, v1);
                     const auto [u2, w2] = uv(r2, v2);
-                    b.g.tris.push_back({{b.at(u0, w0), b.at(u1, w1), b.at(u2, w2)}, c});
+                    b.g.tris.push_back({{b.at_s(u0, w0), b.at_s(u1, w1), b.at_s(u2, w2)}, c});
                 });
             b.close();
             if (fp.opts.linewidth > 0.0f && fp.opts.linestyle != LineStyle::None) {
@@ -386,7 +438,7 @@ namespace sextant {
                     for (std::size_t k = 0; k < ring.size(); ++k) {
                         const auto& p0 = ring[k];
                         const auto& p1 = ring[(k + 1) % ring.size()];
-                        b.seg_uv(p0[0], p0[1], p1[0], p1[1], ec, fp.opts.linewidth);
+                        b.seg_s(p0[0], p0[1], p1[0], p1[1], ec, fp.opts.linewidth);
                     }
                 }
                 b.close();
@@ -547,11 +599,12 @@ namespace sextant {
                 }
 
                 case PlotKind::Quiver: {
-                    // Each arrow's triangles in plane coordinates. Its pixel sizes
-                    // (shaft, head) go through px_u/px_v, as error-bar caps do.
+                    // Each arrow's triangles in scale space, as 2D lays them out
+                    // (an end with no place is not drawn). Its pixel sizes (shaft,
+                    // head) go through px_u/px_v, as error-bar caps do.
                     const auto& qp = s.quivers[r.index];
                     b.open(Kind::Tri);
-                    for_each_quiver_arrow(qp, AxisScale{}, AxisScale{},
+                    for_each_quiver_arrow(qp, us, vs,
                                           [&](std::size_t i, double tx, double ty, double hx, double hy) {
                         const Color c = with_alpha(quiver_arrow_color(qp, i), qp.opts.alpha);
                         float pts[14];
@@ -559,7 +612,7 @@ namespace sextant {
                                                     static_cast<float>(ty / px_v),
                                                     static_cast<float>(hx / px_u),
                                                     static_cast<float>(hy / px_v), qp.opts, pts);
-                        auto at = [&](int k) { return b.at(pts[2 * k] * px_u, pts[2 * k + 1] * px_v); };
+                        auto at = [&](int k) { return b.at_s(pts[2 * k] * px_u, pts[2 * k + 1] * px_v); };
                         arrow_triangles(n, [&](int a0, int a1, int a2) {
                             b.g.tris.push_back({{at(a0), at(a1), at(a2)}, c});
                         });
@@ -725,9 +778,11 @@ namespace sextant {
         // on a non-linear in-plane axis, is cell polygons in both projections; over
         // the cap, an even resampling (in scale space) as an <image>.
         // `hi` is the object's index in its kind, for the item's provenance.
+        // `scale_even`: `hp` is already even in the plane's scale space
+        // (heatmap_tri_grid()), so under orthographic its affine <image> is exact.
         void append_heatmap_item(std::vector<PlanePlanItem>& out, const PlaneSnapshot& pl,
                                  std::size_t pi, const HeatmapPlot& hp, std::size_t hi, float depth,
-                                 const Projector3D& proj) {
+                                 const Projector3D& proj, bool scale_even = false) {
             if (hp.rows <= 0 || hp.cols <= 0) return;
 
             PlanePlanItem item;
@@ -744,7 +799,9 @@ namespace sextant {
             const AxisScale& us = proj.transform().scale(m.u);
             const AxisScale& vs = proj.transform().scale(m.v);
             const bool scaled = !us.linear() || !vs.linear();
-            if (hp.mesh() || scaled) {
+            if (scale_even && scaled && !proj.is_perspective()) {
+                fill_image_form(item, hp, q, proj);
+            } else if (hp.mesh() || scaled) {
                 if (cells <= kPlane3DCellCap) {
                     fill_cell_form(item, hp, pl.orient, offset, proj);
                 } else {
@@ -831,18 +888,21 @@ namespace sextant {
                     if (batch.begin < pl.sheet.contours.size() && pl.sheet.contours[batch.begin].geom)
                         append_heatmap_item(out, pl, pi,
                                             heatmap_tri_grid(pl.sheet.contours[batch.begin].geom->fill,
-                                                             proj.is_perspective() ? 128 : 512),
-                                            batch.begin, depth, proj);
+                                                             proj.is_perspective() ? 128 : 512,
+                                                             raster.tr.xs, raster.tr.ys, &raster.tr),
+                                            batch.begin, depth, proj, true);
                     continue;
                 }
                 if (batch.kind == PlaneGeometry::Batch::Kind::HeatmapTri) {
-                    // Resampled to an even grid: cell polygons under perspective (128 x 128
-                    // stays under kPlane3DCellCap), the affine image under orthographic.
+                    // Resampled to a grid even in the plane's scale space: cell polygons
+                    // under perspective (128 x 128 stays under kPlane3DCellCap), the
+                    // affine image under orthographic.
                     if (batch.begin < pl.sheet.heatmap_tris.size())
                         append_heatmap_item(out, pl, pi,
                                             heatmap_tri_grid(pl.sheet.heatmap_tris[batch.begin],
-                                                             proj.is_perspective() ? 128 : 512),
-                                            batch.begin, depth, proj);
+                                                             proj.is_perspective() ? 128 : 512,
+                                                             raster.tr.xs, raster.tr.ys, &raster.tr),
+                                            batch.begin, depth, proj, true);
                     continue;
                 }
                 PlanePlanItem item;

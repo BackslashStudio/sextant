@@ -628,7 +628,9 @@ namespace lt {
     void test_errorbar3d_log();
     void test_quiver3d_log();
     void test_plane2d_log();
+    void test_plane2d_log_contents();
     void test_scale3d_drops();
+    void test_scale3d_minor();
 
     // share.cpp
     void test_share();
