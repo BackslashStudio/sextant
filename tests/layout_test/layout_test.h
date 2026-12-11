@@ -693,6 +693,14 @@ namespace lt {
     // quiver3d.cpp
     void test_quiver3d();
 
+    // norm3d.cpp
+    void test_surface3d_norm();
+    void test_surface_tri_norm();
+    void test_scatter3d_norm();
+    void test_line3d_norm();
+    void test_scene3d_svg_norm();
+    void test_norm3d_paths();
+
     // line_steps.cpp
     void test_line_steps();
     void test_line_steps_rendered();

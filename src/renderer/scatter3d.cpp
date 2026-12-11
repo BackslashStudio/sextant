@@ -7,11 +7,15 @@
 namespace sextant {
     Color scatter3d_point_color(const Scatter3DPlot& s, std::size_t i,
                                 double vmin, double vmax) {
+        return scatter3d_point_color(s, i, s.colormapped() ? ValueColoring(vmin, vmax, s.opts.norm)
+                                                           : ValueColoring(vmin, vmax));
+    }
+
+    Color scatter3d_point_color(const Scatter3DPlot& s, std::size_t i, const ValueColoring& k) {
         Color base = *s.opts.color;
         if (s.colormapped()) {
             // Same lookup and rounding as surface_cell_color().
-            const double span = vmax - vmin;
-            const double t = span != 0.0 ? (s.color_at(i) - vmin) / span : 0.0;
+            const double t = k.t(s.color_at(i));
             const int idx = colormaps::index(t, s.opts.cmap.is_cyclic());
             const uint8_t* lut = colormaps::get(s.opts.cmap) + idx * 4;
             base = {lut[0] / 255.0f, lut[1] / 255.0f, lut[2] / 255.0f, 1.0f};
@@ -76,10 +80,9 @@ namespace sextant {
         for (std::size_t pi = 0; pi < points.size(); ++pi) {
             const Scatter3DPlot& s = points[pi];
             if (!object_shown(s) || s.opts.marker == MarkerStyle::None) continue;
-            double vmin = 0.0, vmax = 1.0;
-            scatter3d_value_range(s, vmin, vmax);
+            const ValueColoring vc = scatter3d_coloring(s);
             for (std::size_t i = 0; i < s.count(); ++i) {
-                if (marker_hidden(s, i) || !tf.placeable(s.x[i], s.y[i], s.z[i])) continue;
+                if (marker_hidden(s, i) || scatter3d_masked(s, vc, i) || !tf.placeable(s.x[i], s.y[i], s.z[i])) continue;
                 const Vec3 b = tf.to_box(s.x[i], s.y[i], s.z[i]);
                 // Drop points behind a perspective eye.
                 if (!proj.in_front(b)) continue;
@@ -89,11 +92,11 @@ namespace sextant {
                 m.cy = q.y;
                 m.radius = std::max(0.0f, marker_size_at(s, i) * 0.5f);
                 m.marker = s.opts.marker;
-                m.color = scatter3d_depth_shade(scatter3d_point_color(s, i, vmin, vmax),
+                m.color = scatter3d_depth_shade(scatter3d_point_color(s, i, vc),
                                                 s.opts.depthshade,
                                                 (q.depth - dmin) * dspan);
                 if (s.opts.edge_linewidth > 0.0f) {
-                    const Color fill = scatter3d_point_color(s, i, vmin, vmax);
+                    const Color fill = scatter3d_point_color(s, i, vc);
                     const Color ec = s.opts.edgecolor ? *s.opts.edgecolor : fill;
                     m.edge = scatter3d_depth_shade(
                         {ec.r, ec.g, ec.b, scatter3d_edge_alpha(s.opts, s.colormapped())},

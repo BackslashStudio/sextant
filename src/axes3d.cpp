@@ -20,6 +20,15 @@ namespace sextant {
     Axes3D::~Axes3D() = default;
 
     namespace {
+        // A colormapped 3D call's norm check, over the range it resolves to
+        // (value_range_3d() over its `n` values).
+        template <class O>
+        void check_value_norm(const O& o, std::span<const double> v, const char* who) {
+            double lo = 0.0, hi = 1.0;
+            value_range_3d(o, v, v.size(), lo, hi);
+            check_norm(o.norm, lo, hi, who);
+        }
+
         // Rejects a limit pair that can't be divided by.
         void check_limits(const char* who, double lo, double hi) {
             if (!std::isfinite(lo) || !std::isfinite(hi))
@@ -173,6 +182,7 @@ namespace sextant {
         check_surface("Axes3D::surface", u, v, heights);
         if (!std::isfinite(opts.vmin) || !std::isfinite(opts.vmax))
             throw std::invalid_argument("Axes3D::surface: vmin and vmax must be finite");
+        if (opts.colormap) check_value_norm(opts, heights, "Axes3D::surface");
         warn_math(d->mathtext, "Axes3D::surface", opts.name);
         d->cycle->resolve(opts.color, !opts.colormap);
 
@@ -210,9 +220,10 @@ namespace sextant {
                         throw std::invalid_argument(w + ": values must be finite");
         }
 
-        void check_mesh_opts(const SurfaceTriOptions& opts) {
+        void check_mesh_opts(const SurfaceTriOptions& opts, std::span<const double> colors) {
             if (!std::isfinite(opts.vmin) || !std::isfinite(opts.vmax))
                 throw std::invalid_argument("Axes3D::surface_tri: vmin and vmax must be finite");
+            if (!colors.empty()) check_value_norm(opts, colors, "Axes3D::surface_tri");
         }
 
         // Explicit topology over `n` vertices.
@@ -260,7 +271,7 @@ namespace sextant {
                                 std::span<const std::uint32_t> tri,
                                 std::span<const double> colors, SurfaceTriOptions opts) {
         check_mesh_vertices("Axes3D::surface_tri", x, y, z, colors);
-        check_mesh_opts(opts);
+        check_mesh_opts(opts, colors);
         check_tri("Axes3D::surface_tri", tri, x.size());
         warn_math(d->mathtext, "Axes3D::surface_tri", opts.name);
         d->cycle->resolve(opts.color, colors.empty());
@@ -284,7 +295,7 @@ namespace sextant {
                                 std::span<const double> z, PlaneOrientation orient,
                                 std::span<const double> colors, SurfaceTriOptions opts) {
         check_mesh_vertices("Axes3D::surface_tri", x, y, z, colors);
-        check_mesh_opts(opts);
+        check_mesh_opts(opts, colors);
 
         // Project onto the two axes `orient` names. Only the triangulation uses
         // the orientation; afterwards only indices are stored.
@@ -330,6 +341,7 @@ namespace sextant {
         check_points3d("Axes3D::scatter3d", x, y, z, colors, kScatter3DRule);
         if (!std::isfinite(opts.vmin) || !std::isfinite(opts.vmax))
             throw std::invalid_argument("Axes3D::scatter3d: vmin and vmax must be finite");
+        if (!colors.empty()) check_value_norm(opts, colors, "Axes3D::scatter3d");
         ErrorBar3DStore eb = take_error_bars3d(err, x.size(), "Axes3D::scatter3d");
         read_back::check_sizes(opts.sizes, x.size(), "Axes3D::scatter3d");
         warn_math(d->mathtext, "Axes3D::scatter3d", opts.name);
@@ -374,6 +386,7 @@ namespace sextant {
         check_points3d("Axes3D::line3d", x, y, z, colors, kLine3DRule);
         if (!std::isfinite(opts.vmin) || !std::isfinite(opts.vmax))
             throw std::invalid_argument("Axes3D::line3d: vmin and vmax must be finite");
+        if (!colors.empty()) check_value_norm(opts, colors, "Axes3D::line3d");
         ErrorBar3DStore eb = take_error_bars3d(err, x.size(), "Axes3D::line3d");
         warn_math(d->mathtext, "Axes3D::line3d", opts.name);
         d->cycle->resolve(opts.color, colors.empty());
@@ -1019,6 +1032,7 @@ namespace sextant {
         SurfacePlot& p = read_back::at(d->surfaces, i, who);
         if (!std::isfinite(opts.vmin) || !std::isfinite(opts.vmax))
             throw std::invalid_argument(std::string(who) + ": vmin and vmax must be finite");
+        if (opts.colormap) check_value_norm(opts, std::span<const double>(p.heights.data(), p.heights.size()), who);
         warn_math(d->mathtext, who, opts.name);
         read_back::replace_opts(p, std::move(opts));
         return *this;
@@ -1028,6 +1042,7 @@ namespace sextant {
         SurfaceTriPlot& p = read_back::at(d->surface_tri, i, who);
         if (!std::isfinite(opts.vmin) || !std::isfinite(opts.vmax))
             throw std::invalid_argument(std::string(who) + ": vmin and vmax must be finite");
+        if (!p.colors.empty()) check_value_norm(opts, std::span<const double>(p.colors.data(), p.colors.size()), who);
         warn_math(d->mathtext, who, opts.name);
         read_back::replace_opts(p, std::move(opts));
         return *this;
@@ -1038,6 +1053,7 @@ namespace sextant {
         if (!std::isfinite(opts.vmin) || !std::isfinite(opts.vmax))
             throw std::invalid_argument(std::string(who) + ": vmin and vmax must be finite");
         read_back::check_sizes(opts.sizes, p.x.size(), who);
+        if (!p.colors.empty()) check_value_norm(opts, std::span<const double>(p.colors.data(), p.colors.size()), who);
         warn_math(d->mathtext, who, opts.name);
         p.sizes = std::move(opts.sizes);
         opts.sizes.clear();
@@ -1049,6 +1065,7 @@ namespace sextant {
         Line3DPlot& p = read_back::at(d->lines3d, i, who);
         if (!std::isfinite(opts.vmin) || !std::isfinite(opts.vmax))
             throw std::invalid_argument(std::string(who) + ": vmin and vmax must be finite");
+        if (!p.colors.empty()) check_value_norm(opts, std::span<const double>(p.colors.data(), p.colors.size()), who);
         warn_math(d->mathtext, who, opts.name);
         read_back::replace_opts(p, std::move(opts));
         return *this;

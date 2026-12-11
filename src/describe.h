@@ -167,11 +167,11 @@ namespace sextant {
                      F(edgecolor) F(edge_linewidth) F(name) F(show_legend) F(visible)
                      F(hint_labels))
     SEXTANT_DESCRIBE(SurfaceOptions,
-                     F(color) F(colormap) F(cmap) F(vmin) F(vmax) F(colorbar) F(name)
+                     F(color) F(colormap) F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(name)
                      F(show_legend) F(visible) F(alpha) F(shading) F(edges) F(edgecolor)
                      F(edge_linewidth) F(hint_labels))
     SEXTANT_DESCRIBE(SurfaceTriOptions,
-                     F(color) F(cmap) F(vmin) F(vmax) F(colorbar) F(name) F(show_legend) F(visible) F(alpha)
+                     F(color) F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(name) F(show_legend) F(visible) F(alpha)
                      F(shading) F(edges) F(edgecolor) F(edge_linewidth)
                      F(hint_labels))
     SEXTANT_DESCRIBE(ErrorBar3DOptions,
@@ -179,10 +179,10 @@ namespace sextant {
     SEXTANT_DESCRIBE(Scatter3DOptions,
                      F(color) F(size) F(sizes) F(marker) F(alpha) F(filled) F(edgecolor)
                      F(edge_linewidth)
-                     F(depthshade) F(cmap) F(vmin) F(vmax)
+                     F(depthshade) F(cmap) F(vmin) F(vmax) F(norm)
                      F(colorbar) F(name) F(show_legend) F(visible) F(errorbar) F(hint_labels))
     SEXTANT_DESCRIBE(Line3DOptions,
-                     F(color) F(linewidth) F(alpha) F(loop) F(depthshade) F(cmap) F(vmin) F(vmax)
+                     F(color) F(linewidth) F(alpha) F(loop) F(depthshade) F(cmap) F(vmin) F(vmax) F(norm)
                      F(colorbar) F(name) F(show_legend) F(visible) F(errorbar) F(hint_labels))
     SEXTANT_DESCRIBE(Quiver3DOptions,
                      F(color) F(alpha) F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(amp) F(pivot) F(width)

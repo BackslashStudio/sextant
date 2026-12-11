@@ -555,19 +555,55 @@ void main() {
 }
 )";
 
+    // A 3D value's colour (surface_tri, line3d), spliced in for VALUE_RGB. The
+    // colormap is a 256x1 lookup, looked up 0 = not at all (flat), 1 = clamped
+    // to the ends, 2 = wrapped (a cyclic map). Under uNorm 0 vValue is already
+    // a colormap position; else it is the value, normalized here as norm_t()
+    // does: 1 log (uN = ln vmin, ln vmax; a value <= 0 is discarded), 2
+    // two-slope (uN = vmin, centre, vmax), 3 boundaries (uBands: uNB
+    // (boundary, band entry / 255) pairs, as heatmap_band_texels()). The CPU
+    // drops a face or segment with a vertex the norm masks, so the boundaries
+    // clamp (an interpolated value can stray by rounding).
+    static constexpr char k_value_rgb[] = R"(
+uniform sampler2D uCmap;
+uniform int  uColormapped;
+uniform int  uNorm;
+uniform vec3 uN;
+uniform sampler2D uBands;
+uniform int  uNB;
+vec3 value_rgb(float v) {
+    if (uNorm == 3) {
+        v = clamp(v, texelFetch(uBands, ivec2(0, 0), 0).r, texelFetch(uBands, ivec2(uNB - 1, 0), 0).r);
+        int lo = 0, hi = uNB - 1;
+        for (int it = 0; it < 16 && hi - lo > 1; ++it) {
+            int mid = (lo + hi) / 2;
+            if (texelFetch(uBands, ivec2(mid, 0), 0).r <= v) lo = mid; else hi = mid;
+        }
+        float e = texelFetch(uBands, ivec2(lo, 0), 0).g;
+        return texture(uCmap, vec2((e * 255.0 + 0.5) / 256.0, 0.5)).rgb;
+    }
+    float p = v;
+    if (uNorm == 1) {
+        if (!(v > 0.0)) discard;
+        p = uN.y != uN.x ? (log(v) - uN.x) / (uN.y - uN.x) : 0.0;
+    } else if (uNorm == 2) {
+        p = (v - uN.y) * (uN.x - uN.y) > 0.0 ? 0.5 * (v - uN.x) / (uN.y - uN.x)
+                                             : 0.5 + 0.5 * (v - uN.y) / (uN.z - uN.y);
+    }
+    return texture(uCmap, vec2(uColormapped == 2 ? fract(p) : clamp(p, 0.0, 1.0), 0.5)).rgb;
+}
+)";
+
     static constexpr char k_surface_tri_frag[] = R"(
 #version 410 core
 in vec4  vColor;
 in float vValue;
 in float vShade;
-uniform sampler2D uCmap;
-uniform int  uColormapped;
+VALUE_RGB
 out vec4 FragColor;
 void main() {
     // vColor.a carries the resolved alpha; only rgb comes from the map.
-    vec3 rgb = uColormapped != 0
-             ? texture(uCmap, vec2(uColormapped == 2 ? fract(vValue) : clamp(vValue, 0.0, 1.0), 0.5)).rgb
-             : vColor.rgb;
+    vec3 rgb = uColormapped != 0 ? value_rgb(vValue) : vColor.rgb;
     FragColor = vec4(rgb * vShade, vColor.a);
 }
 )";
@@ -703,10 +739,8 @@ void main() {
 in vec4  vColor;
 in float vValue;
 in float vShadeT;
-// The colormap as a 256x1 lookup, and how this path looks values up: 0 = none
-// (flat), 1 = clamped to the ends, 2 = wrapped (a cyclic map).
-uniform sampler2D uCmap;
-uniform int  uColormapped;
+// The colormap lookup and norm: see k_value_rgb.
+VALUE_RGB
 // x = depthshade; y and z are the vertex shader's, unused here.
 uniform vec3 uShade;
 out vec4 FragColor;
@@ -714,7 +748,7 @@ void main() {
     vec4 c = vColor;
     // vColor.a carries the resolved alpha; only rgb comes from the map.
     if (uColormapped != 0)
-        c = vec4(texture(uCmap, vec2(uColormapped == 2 ? fract(vValue) : clamp(vValue, 0.0, 1.0), 0.5)).rgb, c.a);
+        c = vec4(value_rgb(vValue), c.a);
     FragColor = vec4(c.rgb * (1.0 - uShade.x * vShadeT), c.a);
 }
 )";
@@ -725,8 +759,7 @@ void main() {
 in vec4  vColor;
 in float vValue;
 in float vShadeT;
-uniform sampler2D uCmap;
-uniform int  uColormapped;
+VALUE_RGB
 uniform vec3 uShade;
 layout(location = 0) out vec4 FragColor;
 PEEL
@@ -734,7 +767,7 @@ void main() {
     peel_or_discard(gl_FragCoord.z);
     vec4 c = vColor;
     if (uColormapped != 0)
-        c = vec4(texture(uCmap, vec2(uColormapped == 2 ? fract(vValue) : clamp(vValue, 0.0, 1.0), 0.5)).rgb, c.a);
+        c = vec4(value_rgb(vValue), c.a);
     vec3 rgb = c.rgb * (1.0 - uShade.x * vShadeT);
     FragColor = vec4(rgb * c.a, c.a);
 }
@@ -840,15 +873,12 @@ void main() {
 in vec4  vColor;
 in float vValue;
 in float vShade;
-uniform sampler2D uCmap;
-uniform int  uColormapped;
+VALUE_RGB
 layout(location = 0) out vec4 FragColor;
 PEEL
 void main() {
     peel_or_discard(gl_FragCoord.z);
-    vec3 rgb = uColormapped != 0
-             ? texture(uCmap, vec2(uColormapped == 2 ? fract(vValue) : clamp(vValue, 0.0, 1.0), 0.5)).rgb
-             : vColor.rgb;
+    vec3 rgb = uColormapped != 0 ? value_rgb(vValue) : vColor.rgb;
     rgb *= vShade;
     FragColor = vec4(rgb * vColor.a, vColor.a);
 }
@@ -1373,7 +1403,8 @@ void main() {
         glBindVertexArray(0);
 
         // --- 3D meshes ---
-        surface_tri_program_ = build_program(k_surface_tri_vert, k_surface_tri_frag);
+        surface_tri_program_ = build_program(
+            k_surface_tri_vert, expand_shader(k_surface_tri_frag, "VALUE_RGB", k_value_rgb).c_str());
         glGenVertexArrays(1, &surface_tri_vao_);
         // Layout: (x, y, z, r, g, b, a, value, shade) per vertex; buffer bound per
         // plot.
@@ -1406,7 +1437,7 @@ void main() {
         // Reuses the bar-edge fragment shader.
         line3d_program_ = build_program(
             expand_shader(k_line3d_vert, "RIBBON", k_ribbon_expand).c_str(),
-            k_line3d_frag);
+            expand_shader(k_line3d_frag, "VALUE_RGB", k_value_rgb).c_str());
         glGenVertexArrays(1, &line3d_vao_);
         glGenBuffers(1, &line3d_corner_vbo_);
         glBindVertexArray(line3d_vao_);
@@ -1441,7 +1472,8 @@ void main() {
             peel_surface_program_ = build_program(k_surface_vert, peel_surface.c_str());
             peel_surface_tri_program_ = build_program(
                 k_surface_tri_vert,
-                expand_shader(k_peel_surface_tri_frag, "PEEL", k_peel_test).c_str());
+                expand_shader(expand_shader(k_peel_surface_tri_frag, "PEEL", k_peel_test).c_str(), "VALUE_RGB",
+                              k_value_rgb).c_str());
             peel_scatter3d_program_ = build_program(k_scatter3d_vert, peel_scatter3d.c_str());
             peel_plane3d_program_ = build_program(k_plane3d_vert, peel_plane.c_str());
             peel_edge_program_ = build_program(
@@ -1449,7 +1481,8 @@ void main() {
                 peel_flat.c_str());
             peel_line3d_program_ = build_program(
                 expand_shader(k_line3d_vert, "RIBBON", k_ribbon_expand).c_str(),
-                expand_shader(k_peel_line3d_frag, "PEEL", k_peel_test).c_str());
+                expand_shader(expand_shader(k_peel_line3d_frag, "PEEL", k_peel_test).c_str(), "VALUE_RGB",
+                              k_value_rgb).c_str());
             peel_errbar3d_program_ = build_program(
                 k_errbar3d_vert,
                 expand_shader(k_peel_errbar3d_frag, "PEEL", k_peel_test).c_str());
@@ -1575,14 +1608,16 @@ void main() {
             loc(surface_tri_program_, "uBoxScale"),
             loc(surface_tri_program_, "uBoxOffset"),
             loc(surface_tri_program_, "uCmap"),
-            loc(surface_tri_program_, "uColormapped")
+            loc(surface_tri_program_, "uColormapped"),
+            {loc(surface_tri_program_, "uNorm"), loc(surface_tri_program_, "uN"), loc(surface_tri_program_, "uBands"), loc(surface_tri_program_, "uNB")}
         };
         peel_surface_tri_u_ = {
             loc(peel_surface_tri_program_, "uClip"),
             loc(peel_surface_tri_program_, "uBoxScale"),
             loc(peel_surface_tri_program_, "uBoxOffset"),
             loc(peel_surface_tri_program_, "uCmap"),
-            loc(peel_surface_tri_program_, "uColormapped")
+            loc(peel_surface_tri_program_, "uColormapped"),
+            {loc(peel_surface_tri_program_, "uNorm"), loc(peel_surface_tri_program_, "uN"), loc(peel_surface_tri_program_, "uBands"), loc(peel_surface_tri_program_, "uNB")}
         };
         peel_scatter3d_u_ = {
             loc(peel_scatter3d_program_, "uClip"),
@@ -1612,7 +1647,9 @@ void main() {
             loc(line3d_program_, "uBoxOffset"), loc(line3d_program_, "uEye"),
             loc(line3d_program_, "uPersp"), loc(line3d_program_, "uHalfWidth"),
             loc(line3d_program_, "uDepth"), loc(line3d_program_, "uShade"),
-            loc(line3d_program_, "uCmap"), loc(line3d_program_, "uColormapped")
+            loc(line3d_program_, "uCmap"), loc(line3d_program_, "uColormapped"),
+            {loc(line3d_program_, "uNorm"), loc(line3d_program_, "uN"),
+             loc(line3d_program_, "uBands"), loc(line3d_program_, "uNB")}
         };
         peel_line3d_u_ = {
             loc(peel_line3d_program_, "uClip"),
@@ -1624,7 +1661,9 @@ void main() {
             loc(peel_line3d_program_, "uDepth"),
             loc(peel_line3d_program_, "uShade"),
             loc(peel_line3d_program_, "uCmap"),
-            loc(peel_line3d_program_, "uColormapped")
+            loc(peel_line3d_program_, "uColormapped"),
+            {loc(peel_line3d_program_, "uNorm"), loc(peel_line3d_program_, "uN"),
+             loc(peel_line3d_program_, "uBands"), loc(peel_line3d_program_, "uNB")}
         };
         errbar3d_u_ = {
             loc(errbar3d_program_, "uClip"), loc(errbar3d_program_, "uDepth"),
@@ -1677,6 +1716,7 @@ void main() {
         if (heattri_program_) glDeleteProgram(heattri_program_);
         if (heattri_cmap_tex_) glDeleteTextures(1, &heattri_cmap_tex_);
         if (heattri_bands_tex_) glDeleteTextures(1, &heattri_bands_tex_);
+        if (value_bands_tex_) glDeleteTextures(1, &value_bands_tex_);
 
         if (plane_comp_vbo_) glDeleteBuffers(1, &plane_comp_vbo_);
         if (plane_comp_vao_) glDeleteVertexArrays(1, &plane_comp_vao_);
@@ -4492,8 +4532,8 @@ void main() {
             const CacheKey key{axes_index_, -1, static_cast<int>(si)};
             SurfaceCache& c = surface_cache_[key];
 
-            double vmin = 0.0, vmax = 1.0;
-            surface_value_range(s, vmin, vmax);
+            const ValueColoring vc = surface_coloring(s);
+            const double vmin = vc.vmin, vmax = vc.vmax;
 
             // The key holds what's baked (including the color source); camera and
             // limits are uniforms.
@@ -4512,6 +4552,7 @@ void main() {
                                c.colormap != s.opts.colormap ||
                                c.cmap != s.opts.cmap ||
                                c.vmin != vmin || c.vmax != vmax ||
+                               c.norm != s.opts.norm ||
                                c.axis_signs != signs ||
                                c.scales != scales ||
                                c.edges != s.opts.edges;
@@ -4550,7 +4591,7 @@ void main() {
                 SurfaceCell cell;
                 for (std::size_t k = 0; k < s.cell_count(); ++k) {
                     surface_cell(s, k / nc, k % nc, tf, cell);
-                    if (!cell.placed) {
+                    if (!cell.placed || surface_cell_masked(cell, vc)) {
                         if (c.slot.empty()) {
                             c.slot.resize(s.cell_count());
                             for (std::size_t q = 0; q < k; ++q) c.slot[q] = static_cast<std::uint32_t>(q);
@@ -4559,7 +4600,7 @@ void main() {
                         continue;
                     }
                     if (!c.slot.empty()) c.slot[k] = static_cast<std::uint32_t>(verts.size() / (6 * 7));
-                    const Color col = surface_cell_color(s, cell, vmin, vmax);
+                    const Color col = surface_cell_color(s, cell, vc);
 
                     // Two triangles on the 0-2 diagonal, fixed in data space so
                     // the buffer stays camera-independent.
@@ -4614,6 +4655,7 @@ void main() {
                 c.vmin = vmin;
                 c.vmax = vmax;
                 c.edges = s.opts.edges;
+                c.norm = s.opts.norm;
                 c.axis_signs = signs;
             }
             if (c.verts == 0) continue;
@@ -4712,6 +4754,37 @@ void main() {
     // As surfaces, but the colormap is sampled per fragment (k_surface_tri_frag),
     // and the translucent unpeeled face order is a heuristic. Opaque: one
     // unordered draw.
+    void DataRenderer::bind_value_norm(const ValueNormUniforms& u, const ValueColoring& vc, bool cyclic) {
+        const ColorNorm::Kind kind = vc.kind;
+        glUniform1i(u.norm, kind == ColorNorm::Kind::Log        ? 1
+                            : kind == ColorNorm::Kind::TwoSlope   ? 2
+                            : kind == ColorNorm::Kind::Boundaries ? 3
+                                                                  : 0);
+        if (kind == ColorNorm::Kind::Log)
+            glUniform3f(u.n, static_cast<float>(std::log(vc.vmin)), static_cast<float>(std::log(vc.vmax)), 0.0f);
+        else if (kind == ColorNorm::Kind::TwoSlope)
+            glUniform3f(u.n, static_cast<float>(vc.vmin), vc.norm->center, static_cast<float>(vc.vmax));
+        if (kind != ColorNorm::Kind::Boundaries) return;
+        // Re-uploaded per draw: a few texels.
+        const std::vector<float> texels =
+                heatmap_band_texels(vc.norm->bounds, norm_band_positions(*vc.norm), cyclic);
+        glActiveTexture(GL_TEXTURE4);
+        if (!value_bands_tex_) {
+            glGenTextures(1, &value_bands_tex_);
+            glBindTexture(GL_TEXTURE_2D, value_bands_tex_);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+        glBindTexture(GL_TEXTURE_2D, value_bands_tex_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, static_cast<GLsizei>(texels.size() / 2), 1, 0, GL_RG, GL_FLOAT,
+                     texels.data());
+        glUniform1i(u.bands, 4);
+        glUniform1i(u.nb, static_cast<GLint>(texels.size() / 2));
+        glActiveTexture(GL_TEXTURE0);
+    }
+
     void DataRenderer::draw_surface_tri3d(const std::vector<SurfaceTriPlot>& meshes,
                                           const Projector3D& proj, const PlotRect& pr,
                                           float win_w, float win_h, ScenePass pass,
@@ -4755,8 +4828,8 @@ void main() {
             const CacheKey key{axes_index_, -1, static_cast<int>(mi)};
             SurfaceTriCache& c = surface_tri_cache_[key];
 
-            double vmin = 0.0, vmax = 1.0;
-            surface_tri_value_range(s, vmin, vmax);
+            const ValueColoring vc = surface_tri_coloring(s);
+            const double vmin = vc.vmin, vmax = vc.vmax;
 
             // The key holds what's baked (shade and axis signs); camera, limits and
             // the color lookup are not.
@@ -4775,6 +4848,7 @@ void main() {
                                c.colormapped != s.colormapped() ||
                                c.cmap != s.opts.cmap ||
                                c.vmin != vmin || c.vmax != vmax ||
+                               c.norm != s.opts.norm ||
                                c.axis_signs != signs ||
                                c.scales != scales ||
                                c.edges != s.opts.edges;
@@ -4808,7 +4882,7 @@ void main() {
                 SurfaceTriFace face;
                 for (std::size_t f = 0; f < s.face_count(); ++f) {
                     surface_tri_face(s, f, tf, face);
-                    if (!face.placed) {
+                    if (!face.placed || surface_tri_face_masked(s, face, vc)) {
                         if (c.slot.empty()) {
                             c.slot.resize(s.face_count());
                             for (std::size_t q = 0; q < f; ++q) c.slot[q] = static_cast<std::uint32_t>(q);
@@ -4820,10 +4894,8 @@ void main() {
                     // Expanded to 3 vertices per face (per-face shade), so `tri`
                     // is never uploaded.
                     for (int k = 0; k < 3; ++k) {
-                        const Color col = surface_tri_vertex_color(s, face.vert[k], vmin, vmax);
-                        const double t = s.colormapped()
-                                             ? surface_tri_vertex_t(s, face.vert[k], vmin, vmax)
-                                             : 0.0;
+                        const Color col = surface_tri_vertex_color(s, face.vert[k], vc);
+                        const double t = s.colormapped() ? surface_tri_vertex_t(s, face.vert[k], vc) : 0.0;
                         verts.push_back(static_cast<float>(tf.sx(face.p[k].x) - anchor.x));
                         verts.push_back(static_cast<float>(tf.sy(face.p[k].y) - anchor.y));
                         verts.push_back(static_cast<float>(tf.sz(face.p[k].z) - anchor.z));
@@ -4874,6 +4946,7 @@ void main() {
                 c.cmap = s.opts.cmap;
                 c.vmin = vmin;
                 c.vmax = vmax;
+                c.norm = s.opts.norm;
                 c.edges = s.opts.edges;
                 c.axis_signs = signs;
             }
@@ -4909,6 +4982,7 @@ void main() {
                 }
                 glBindTexture(GL_TEXTURE_2D, surface_tri_cmap_tex_);
                 glUniform1i(su.cmap, 0);
+                bind_value_norm(su.vn, vc, s.opts.cmap.is_cyclic());
             }
 
             glBindVertexArray(surface_tri_vao_);
@@ -5042,8 +5116,8 @@ void main() {
             const CacheKey key{axes_index_, -1, static_cast<int>(si)};
             Scatter3DCache& c = scatter3d_cache_[key];
 
-            double vmin = 0.0, vmax = 1.0;
-            scatter3d_value_range(s, vmin, vmax);
+            const ValueColoring vc = scatter3d_coloring(s);
+            const double vmin = vc.vmin, vmax = vc.vmax;
 
             const Transform3D& tf = proj.transform();
             const std::array<AxisScale, 3> scales{tf.xs, tf.ys, tf.zs};
@@ -5058,6 +5132,7 @@ void main() {
                                c.colormapped != s.colormapped() ||
                                c.cmap != s.opts.cmap ||
                                c.vmin != vmin || c.vmax != vmax ||
+                               c.norm != s.opts.norm ||
                                c.scales != scales;
 
             if (stale) {
@@ -5086,12 +5161,12 @@ void main() {
                 std::vector<float> verts;
                 verts.reserve(s.count() * 8);
                 for (std::size_t i = 0; i < s.count(); ++i) {
-                    const Color col = scatter3d_point_color(s, i, vmin, vmax);
-                    const bool placed = tf.placeable(s.x[i], s.y[i], s.z[i]);
+                    const Color col = scatter3d_point_color(s, i, vc);
+                    const bool placed = tf.placeable(s.x[i], s.y[i], s.z[i]) && !scatter3d_masked(s, vc, i);
                     verts.push_back(static_cast<float>(tf.sx(s.x[i]) - anchor.x));
                     verts.push_back(static_cast<float>(tf.sy(s.y[i]) - anchor.y));
                     verts.push_back(static_cast<float>(tf.sz(s.z[i]) - anchor.z));
-                    // 0 hides a point, as one a log axis can't place.
+                    // 0 hides a point, as one a log axis can't place or the norm masks.
                     verts.push_back(placed ? marker_size_at(s, i) : 0.0f);
                     verts.push_back(col.r);
                     verts.push_back(col.g);
@@ -5118,6 +5193,7 @@ void main() {
                 c.cmap = s.opts.cmap;
                 c.vmin = vmin;
                 c.vmax = vmax;
+                c.norm = s.opts.norm;
             }
             if (c.points == 0) continue;
 
@@ -5243,8 +5319,8 @@ void main() {
             const CacheKey key{axes_index_, -1, static_cast<int>(li)};
             Line3DCache& c = line3d_cache_[key];
 
-            double vmin = 0.0, vmax = 1.0;
-            line3d_value_range(l, vmin, vmax);
+            const ValueColoring vc = line3d_coloring(l);
+            const double vmin = vc.vmin, vmax = vc.vmax;
 
             const Transform3D& tf = proj.transform();
             const std::array<AxisScale, 3> scales{tf.xs, tf.ys, tf.zs};
@@ -5258,6 +5334,7 @@ void main() {
                                c.colormapped != l.colormapped() ||
                                c.loop != l.opts.loop ||
                                c.cmap != l.opts.cmap ||
+                               c.norm != l.opts.norm ||
                                c.vmin != vmin || c.vmax != vmax ||
                                c.scales != scales;
 
@@ -5299,8 +5376,8 @@ void main() {
                 for (std::size_t s = 0; s < segs; ++s) {
                     std::size_t a = 0, b = 0;
                     l.segment_ends(s, a, b);
-                    // An end a log axis can't place breaks the path there.
-                    if (!placed(a) || !placed(b)) {
+                    // An end a log axis can't place, or the norm masks, breaks the path there.
+                    if (!placed(a) || !placed(b) || line3d_segment_masked(l, vc, s)) {
                         if (c.slot.empty()) {
                             c.slot.resize(segs);
                             for (std::size_t q = 0; q < s; ++q) c.slot[q] = static_cast<std::uint32_t>(q);
@@ -5315,14 +5392,14 @@ void main() {
                     std::size_t next = (b + 1 >= n)
                                            ? (l.opts.loop ? (b + 1) % n : b)
                                            : b + 1;
-                    if (!placed(prev)) prev = a;
-                    if (!placed(next)) next = b;
+                    if (!placed(prev) || vc.masks(l.color_at(prev))) prev = a;
+                    if (!placed(next) || vc.masks(l.color_at(next))) next = b;
                     put(verts, prev);
                     put(verts, a);
                     put(verts, b);
                     put(verts, next);
-                    const Color ca = line3d_point_color(l, a, vmin, vmax);
-                    const Color cb = line3d_point_color(l, b, vmin, vmax);
+                    const Color ca = line3d_point_color(l, a, vc);
+                    const Color cb = line3d_point_color(l, b, vc);
                     verts.push_back(ca.r);
                     verts.push_back(ca.g);
                     verts.push_back(ca.b);
@@ -5333,10 +5410,13 @@ void main() {
                     verts.push_back(cb.a);
                     // Normalized as line3d_point_color() does; zero for flat series. A
                     // cyclic map's value goes unwrapped, so a segment crossing vmax
+                    // Under a non-linear norm the value itself, normalized per
+                    // fragment (k_value_rgb).
                     // runs on round the map; the shader wraps it per fragment.
                     const double span = vmax - vmin;
                     const bool cyclic = l.opts.cmap.is_cyclic();
                     auto norm = [&](std::size_t i) {
+                        if (vc.kind != ColorNorm::Kind::Linear) return static_cast<float>(l.color_at(i));
                         if (!l.colormapped() || span == 0.0) return 0.0f;
                         const double t = (l.color_at(i) - vmin) / span;
                         return static_cast<float>(cyclic ? t : std::clamp(t, 0.0, 1.0));
@@ -5363,6 +5443,7 @@ void main() {
                 c.cmap = l.opts.cmap;
                 c.vmin = vmin;
                 c.vmax = vmax;
+                c.norm = l.opts.norm;
             }
             if (c.segs == 0) continue;
 
@@ -5407,6 +5488,7 @@ void main() {
                 glBindTexture(GL_TEXTURE_2D, line3d_cmap_tex_);
                 glActiveTexture(GL_TEXTURE0);
                 glUniform1i(lu.cmap, 3);
+                bind_value_norm(lu.vn, vc, l.opts.cmap.is_cyclic());
             }
 
             glBindVertexArray(line3d_vao_);

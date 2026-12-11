@@ -450,6 +450,7 @@ private:
         bool               colormap = false;
         Colormap           cmap = Colormap::Viridis;
         double             vmin = 0.0, vmax = 0.0;
+        ColorNorm          norm; // the norm the colours were made under
         int                axis_signs = 0;
         // What the buffer was built for (see Bar3DCache::edges).
         bool               edges     = false;
@@ -479,6 +480,7 @@ private:
         bool               colormapped = false;
         Colormap           cmap = Colormap::Viridis;
         double             vmin = 0.0, vmax = 0.0;
+        ColorNorm          norm; // the norm the colours were made under
         int                axis_signs = 0;
         // What the buffer was built for (see Bar3DCache::edges).
         bool               edges     = false;
@@ -506,6 +508,7 @@ private:
         bool               colormapped = false;
         Colormap           cmap = Colormap::Viridis;
         double             vmin = 0.0, vmax = 0.0;
+        ColorNorm          norm;
         // Translucent only, rebuilt per frame: a reordered copy of the
         // instances (instanced draws have no index path). `host` keeps the data
         // CPU-side to avoid a readback.
@@ -530,6 +533,7 @@ private:
         bool               loop = false;
         Colormap           cmap = Colormap::Viridis;
         double             vmin = 0.0, vmax = 0.0;
+        ColorNorm          norm;
         // Translucent only, rebuilt per frame (see Scatter3DCache::order_vbo).
         unsigned int       order_vbo = 0;
         std::vector<float> host;
@@ -570,9 +574,12 @@ private:
     unsigned int peel_errbar3d_program_ = 0;
     unsigned int errbar3d_vao_ = 0;
 
+    // k_value_rgb's norm uniforms (surface_tri, line3d).
+    struct ValueNormUniforms { int norm = -1, n = -1, bands = -1, nb = -1; };
     struct Line3DUniforms { int clip = -1, box_scale = -1, box_offset = -1,
                                 eye = -1, persp = -1, half_width = -1,
-                                depth = -1, shade = -1, cmap = -1, colormapped = -1; };
+                                depth = -1, shade = -1, cmap = -1, colormapped = -1;
+                            ValueNormUniforms vn; };
     Line3DUniforms line3d_u_{};
     Line3DUniforms peel_line3d_u_{};
     unsigned int line3d_program_ = 0;
@@ -599,7 +606,8 @@ private:
 
     // Mesh program uniforms, including the colormap lookup and its flag.
     struct SurfaceTriUniforms { int clip = -1, box_scale = -1, box_offset = -1,
-                                   cmap = -1, colormapped = -1; };
+                                   cmap = -1, colormapped = -1;
+                                ValueNormUniforms vn; };
     SurfaceTriUniforms surface_tri_u_{};
     SurfaceTriUniforms peel_surface_tri_u_{};
     unsigned int surface_tri_program_ = 0;
@@ -769,6 +777,11 @@ private:
     unsigned int heattri_vbo_     = 0;
     unsigned int heattri_cmap_tex_ = 0;
     unsigned int heattri_bands_tex_ = 0; // a boundary norm's bands (RG32F, one row)
+    // A 3D mesh's or path's boundary bands (see bind_value_norm()), on unit 4.
+    unsigned int value_bands_tex_ = 0;
+    // Sets k_value_rgb's norm uniforms for `vc` (the bands on unit 4: 0 is the plane
+    // raster, 1 and 2 the peel depths, 3 the path colormap).
+    void bind_value_norm(const ValueNormUniforms& u, const ValueColoring& vc, bool cyclic);
     std::optional<Colormap> heattri_cmap_in_tex_;
     std::vector<float> heattri_verts_;
 };

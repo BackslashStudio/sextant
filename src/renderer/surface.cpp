@@ -77,14 +77,15 @@ namespace sextant {
     }
 
     bool surface_ray_hit(const SurfacePlot& s, std::size_t k, const Projector3D& proj,
-                         float px, float py, float& depth, std::size_t& sample) {
+                         float px, float py, float& depth, std::size_t& sample,
+                         const ValueColoring* vc) {
         if (k >= s.cell_count()) return false;
         const std::size_t nc = s.cell_cols();
         const std::size_t i = k / nc, j = k % nc;
 
         SurfaceCell cell;
         surface_cell(s, i, j, proj.transform(), cell);
-        if (!cell.placed) return false;
+        if (!cell.placed || (vc && surface_cell_masked(cell, *vc))) return false;
 
         const Transform3D& tf = proj.transform();
         Vec3 b[4];
@@ -126,10 +127,14 @@ namespace sextant {
 
     Color surface_cell_color(const SurfacePlot& s, const SurfaceCell& c,
                              double vmin, double vmax) {
+        return surface_cell_color(s, c, s.opts.colormap ? ValueColoring(vmin, vmax, s.opts.norm)
+                                                        : ValueColoring(vmin, vmax));
+    }
+
+    Color surface_cell_color(const SurfacePlot& s, const SurfaceCell& c, const ValueColoring& k) {
         Color base = *s.opts.color;
         if (s.opts.colormap) {
-            const double span = vmax - vmin;
-            const double t = span != 0.0 ? (c.value - vmin) / span : 0.0;
+            const double t = k.t(c.value);
             const int idx = colormaps::index(t, s.opts.cmap.is_cyclic());
             const uint8_t* lut = colormaps::get(s.opts.cmap) + idx * 4;
             base = {lut[0] / 255.0f, lut[1] / 255.0f, lut[2] / 255.0f, 1.0f};
@@ -212,13 +217,13 @@ namespace sextant {
         std::vector<Px3> ring;
         std::vector<Vec3> box_ring;
         std::vector<std::size_t> order, rank;
+        std::vector<char> drawn;
         for (const std::size_t si: plot_order) {
             const SurfacePlot& s = surfaces[si];
             const float plot_depth = static_cast<float>(surface_plot_distance(s, proj));
             const std::size_t nr = s.cell_rows();
             const std::size_t nc = s.cell_cols();
-            double vmin = 0.0, vmax = 1.0;
-            surface_value_range(s, vmin, vmax);
+            const ValueColoring vc = surface_coloring(s);
             Color edge = s.opts.edgecolor;
             edge.a = surface_edge_alpha(s);
             surface_draw_order(s, proj, order);
@@ -227,13 +232,20 @@ namespace sextant {
             if (wire) {
                 rank.assign(order.size(), 0);
                 for (std::size_t r = 0; r < order.size(); ++r) rank[order[r]] = r;
+                // And whether it is drawn: an edge beside one that is not stays with this cell.
+                drawn.assign(order.size(), 0);
+                SurfaceCell nb_cell;
+                for (std::size_t q = 0; q < order.size(); ++q) {
+                    surface_cell(s, q / nc, q % nc, tf, nb_cell);
+                    drawn[q] = nb_cell.placed && !surface_cell_masked(nb_cell, vc);
+                }
             }
 
             SurfaceCell cell;
             for (const std::size_t k: order) {
                 const std::size_t ci = k / nc, cj = k % nc;
                 surface_cell(s, ci, cj, tf, cell);
-                if (!cell.placed) continue;
+                if (!cell.placed || surface_cell_masked(cell, vc)) continue;
 
                 box_ring.clear();
                 for (const Vec3& p: cell.p) box_ring.push_back(tf.to_box(p.x, p.y, p.z));
@@ -242,7 +254,7 @@ namespace sextant {
                 // cell's corners are generally not coplanar, and Newell's tests
                 // need a plane.
                 const int tri[2][3] = {{0, 1, 2}, {0, 2, 3}};
-                const Color fill = surface_cell_color(s, cell, vmin, vmax);
+                const Color fill = surface_cell_color(s, cell, vc);
                 for (const auto& t: tri) {
                     const std::vector<Vec3> tb{box_ring[t[0]], box_ring[t[1]], box_ring[t[2]]};
                     proj.project_polygon(tb, ring);
@@ -277,7 +289,7 @@ namespace sextant {
                 const bool has_nb[4] = {cj > 0, ci + 1 < nr, cj + 1 < nc, ci > 0};
                 const std::size_t nb[4] = {k - 1, k + nc, k + 1, k - nc};
                 for (int e = 0; e < 4; ++e) {
-                    if (has_nb[e] && rank[nb[e]] > rank[k]) continue;
+                    if (has_nb[e] && drawn[nb[e]] && rank[nb[e]] > rank[k]) continue;
                     const Vec3 a = box_ring[e], b = box_ring[(e + 1) & 3];
                     Px3 pa, pb;
                     if (!proj.project_segment(a, b, pa, pb)) continue;

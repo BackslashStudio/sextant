@@ -37,10 +37,15 @@ namespace sextant {
 
     Color surface_tri_vertex_color(const SurfaceTriPlot& s, std::size_t i,
                                    double vmin, double vmax) {
+        return surface_tri_vertex_color(s, i, s.colormapped() ? ValueColoring(vmin, vmax, s.opts.norm)
+                                                              : ValueColoring(vmin, vmax));
+    }
+
+    Color surface_tri_vertex_color(const SurfaceTriPlot& s, std::size_t i, const ValueColoring& k) {
         Color base = *s.opts.color;
         if (s.colormapped()) {
             // Same lookup and rounding as the other kinds.
-            const double t = surface_tri_vertex_t(s, i, vmin, vmax);
+            const double t = k.t(s.color_at(i));
             const int idx = colormaps::index(t, s.opts.cmap.is_cyclic());
             const uint8_t* lut = colormaps::get(s.opts.cmap) + idx * 4;
             base = {lut[0] / 255.0f, lut[1] / 255.0f, lut[2] / 255.0f, 1.0f};
@@ -131,12 +136,16 @@ namespace sextant {
 
     bool surface_tri_ray_hit(const SurfaceTriPlot& s, std::size_t f,
                              const Projector3D& proj, float px, float py,
-                             float& depth, std::size_t& vertex) {
+                             float& depth, std::size_t& vertex,
+                             const ValueColoring* vc) {
         if (f >= s.face_count()) return false;
         const Transform3D& tf = proj.transform();
 
         std::size_t vi[3] = {0, 0, 0};
         s.face_verts(f, vi[0], vi[1], vi[2]);
+        if (vc)
+            for (const std::size_t v: vi)
+                if (vc->masks(s.color_at(v))) return false;
         Vec3 b[3];
         for (int c = 0; c < 3; ++c) {
             const Vec3 p = s.vertex(vi[c]);
@@ -209,8 +218,7 @@ namespace sextant {
         for (const std::size_t mi: plot_order) {
             const SurfaceTriPlot& s = meshes[mi];
             const float plot_depth = static_cast<float>(surface_tri_plot_distance(s, proj));
-            double vmin = 0.0, vmax = 1.0;
-            surface_tri_value_range(s, vmin, vmax);
+            const ValueColoring vc = surface_tri_coloring(s);
             Color edge = s.opts.edgecolor;
             edge.a = surface_tri_edge_alpha(s);
             const bool wire = s.opts.edges && s.opts.edge_linewidth > 0.0f;
@@ -221,7 +229,7 @@ namespace sextant {
             SurfaceTriFace face;
             for (const std::size_t f: order) {
                 surface_tri_face(s, f, tf, face);
-                if (!face.placed) continue;
+                if (!face.placed || surface_tri_face_masked(s, face, vc)) continue;
 
                 box_ring.clear();
                 for (const Vec3& p: face.p) box_ring.push_back(tf.to_box(p.x, p.y, p.z));
@@ -240,14 +248,15 @@ namespace sextant {
                     double tv[3] = {0.0, 0.0, 0.0};
                     for (int c = 0; c < 3; ++c)
                         tv[c] = s.colormapped()
-                                    ? surface_tri_vertex_t(s, face.vert[c], vmin, vmax)
+                                    ? surface_tri_vertex_t(s, face.vert[c], vc)
                                     : 0.0;
                     const double tc = (tv[0] + tv[1] + tv[2]) / 3.0;
-                    poly.fill = surface_tri_shaded_color(s, face, tc);
+                    poly.fill = surface_tri_shaded_color(s, face, surface_tri_value_t(tc, vc));
                     poly.shade = face.shade;
                     poly.alpha = surface_tri_alpha(s);
                     poly.colormapped = s.colormapped();
                     poly.cmap = s.opts.cmap;
+                    poly.vc = vc;
 
                     // Fit through the unclipped corners; the field belongs to the
                     // triangle's plane, not the clipped ring.

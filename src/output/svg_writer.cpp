@@ -169,6 +169,77 @@ static std::string rgb(const Color& c) {
     return buf;
 }
 
+// A 3D colormapped ramp's gradient stops under a non-linear norm (surface_tri,
+// line3d). `val(f)` is the value at offset f in [0, 1], monotonic in f;
+// `inv(v)` the offset of value v; `shade(f)` darkens after the lookup (the
+// shader's order). Log and two-slope: 33 stops sampled through the norm.
+// Boundaries: each band flat, with a hard step (two stops at one offset) where
+// the value crosses a boundary.
+template <class Val, class Inv, class Shade>
+static void emit_norm_stops(std::ostream& o, const ValueColoring& vc, Colormap cmap, Val val, Inv inv,
+                            Shade shade) {
+    const uint8_t* lut = colormaps::get(cmap);
+    auto stop = [&](double f, double v) {
+        const int e = colormaps::index(vc.t(v), cmap.is_cyclic());
+        const float sh = shade(f);
+        const Color c{ lut[e * 4] / 255.0f * sh, lut[e * 4 + 1] / 255.0f * sh, lut[e * 4 + 2] / 255.0f * sh, 1.0f };
+        o << "    <stop offset=\"" << static_cast<float>(f) << "\" stop-color=\"" << rgb(c) << "\"/>\n";
+    };
+    if (vc.kind != ColorNorm::Kind::Boundaries) {
+        // Stops evenly spaced in colormap position, not along the axis: a wide
+        // log ramp spends most of the map near one end, which stops evenly
+        // spaced on screen would step over. The ends, then every 1/32 of the
+        // map the ramp passes (the two-slope centre among them), placed back on
+        // the axis through the inverse norm; at most kMax (a cyclic map wrapping
+        // many times is sampled evenly in position instead).
+        constexpr int kPerMap = 32, kMax = 257;
+        const double ta = vc.t(val(0.0)), tb = vc.t(val(1.0));
+        const double tlo = std::min(ta, tb), thi = std::max(ta, tb);
+        const double span = (thi - tlo) * kPerMap;
+        const double step = span + 1.0 > kMax - 2 ? (thi - tlo) / (kMax - 2) : 1.0 / kPerMap;
+        // The value at map position t (the inverse of ValueColoring::t()).
+        auto value_at = [&](double t) {
+            if (vc.kind == ColorNorm::Kind::Log)
+                return std::exp(std::log(vc.vmin) + t * (std::log(vc.vmax) - std::log(vc.vmin)));
+            const double c = vc.norm->center;
+            return t < 0.5 ? vc.vmin + 2.0 * t * (c - vc.vmin) : c + (2.0 * t - 1.0) * (vc.vmax - c);
+        };
+        std::vector<double> fs{ 0.0, 1.0 };
+        // Positions k * step inside (tlo, thi) by more than a rounding error
+        // (by integer k, not a running sum): a position the ends already hold,
+        // give or take the fitted value's rounding, is not a stop again.
+        constexpr double kEps = 1e-6;
+        if (std::isfinite(tlo) && std::isfinite(thi) && thi > tlo)
+            for (auto k = static_cast<long long>(std::floor(tlo / step)); static_cast<double>(k) * step < thi; ++k) {
+                const double t = static_cast<double>(k) * step;
+                if (t <= tlo + kEps || t >= thi - kEps) continue;
+                const double f = inv(value_at(t));
+                if (f > 0.0 && f < 1.0) fs.push_back(f);
+            }
+        std::sort(fs.begin(), fs.end());
+        for (const double f: fs) stop(f, val(f));
+        return;
+    }
+    // The offsets where the value crosses an inner boundary, then one flat
+    // piece per gap, coloured by the band at its middle. The value is held to
+    // the outer boundaries as the shader holds it: a drawn triangle's or
+    // segment's ends are inside them, and the fitted value may overshoot an
+    // end by a rounding error (which would give a sliver with no colour).
+    const std::vector<double>& bs = vc.norm->bounds;
+    const double va = val(0.0), vb = val(1.0);
+    const double lo = std::min(va, vb), hi = std::max(va, vb);
+    std::vector<double> cut{ 0.0 };
+    for (std::size_t k = 1; k + 1 < bs.size(); ++k)
+        if (bs[k] > lo && bs[k] < hi) cut.push_back(std::clamp(inv(bs[k]), 0.0, 1.0));
+    cut.push_back(1.0);
+    std::sort(cut.begin(), cut.end());
+    for (std::size_t i = 0; i + 1 < cut.size(); ++i) {
+        const double v = std::clamp(static_cast<double>(val(0.5 * (cut[i] + cut[i + 1]))), bs.front(), bs.back());
+        stop(cut[i], v);
+        stop(cut[i + 1], v);
+    }
+}
+
 // ` stroke-dasharray="..."` for a dashed style (from line_dash.h), else nothing.
 static std::string dash_attr(LineStyle ls) {
     const std::string da = svg_dasharray(ls);
@@ -1926,6 +1997,17 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
                   << " x1=\"" << x1 << "\" y1=\"" << y1
                   << "\" x2=\"" << x2 << "\" y2=\"" << y2 << "\">\n";
                 const uint8_t* lut = colormaps::get(p.cmap);
+                if (p.vc.kind != ColorNorm::Kind::Linear) {
+                    // The fit carries the value; along the axis it is
+                    // (A + B f) / (C + D f).
+                    const double A = p.na + p.nx * x1 + p.ny * y1, B = p.nx * (x2 - x1) + p.ny * (y2 - y1);
+                    const double C = p.wa + p.wx * x1 + p.wy * y1, D = p.wx * (x2 - x1) + p.wy * (y2 - y1);
+                    emit_norm_stops(
+                        o, p.vc, p.cmap,
+                        [&](double f) { const double w = C + D * f; return w != 0.0 ? (A + B * f) / w : 0.0; },
+                        [&](double v) { const double q = B - v * D; return q != 0.0 ? (v * C - A) / q : 0.0; },
+                        [&](double) { return p.shade; });
+                } else
                 for (int k = 0; k < kStops; ++k) {
                     const float f = static_cast<float>(k) / (kStops - 1);
                     const float sx = x1 + (x2 - x1) * f;
@@ -2026,6 +2108,17 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
                       << " x1=\"" << ax << "\" y1=\"" << ay
                       << "\" x2=\"" << bx << "\" y2=\"" << by << "\">\n";
                     const uint8_t* lut = colormaps::get(g.cmap);
+                    if (g.vc.kind != ColorNorm::Kind::Linear)
+                        // v0/v1 carry the values.
+                        emit_norm_stops(
+                            o, g.vc, g.cmap,
+                            [&](double f) { return lerp(g.v0, g.v1, lerp(t0, t1, static_cast<float>(f))); },
+                            [&](double v) {
+                                const double u = (v - g.v0) / (static_cast<double>(g.v1) - g.v0);
+                                return t1 != t0 ? (u - t0) / (t1 - t0) : 0.0;
+                            },
+                            [&](double f) { return lerp(g.k0, g.k1, lerp(t0, t1, static_cast<float>(f))); });
+                    else
                     for (int k = 0; k < kStops; ++k) {
                         const float f = static_cast<float>(k) / (kStops - 1);
                          // Position along the parent segment (f when unsplit).

@@ -999,10 +999,11 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
         const SurfacePlot& s = snap.surfaces[o];
         if (!object_shown(s)) continue;
         if (s.heights.size() < s.count()) continue;
+        const ValueColoring vc = surface_coloring(s);
         for (std::size_t k = 0; k < s.cell_count(); ++k) {
             float depth = 0.0f;
             std::size_t sample = 0;
-            if (surface_ray_hit(s, k, proj, cursor_x, cursor_y, depth, sample))
+            if (surface_ray_hit(s, k, proj, cursor_x, cursor_y, depth, sample, &vc))
                 hits.push_back({ What::Surface, o, sample, depth });
         }
     }
@@ -1011,10 +1012,11 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
     for (std::size_t o = 0; o < snap.surface_tri.size(); ++o) {
         const SurfaceTriPlot& s = snap.surface_tri[o];
         if (!object_shown(s)) continue;
+        const ValueColoring vc = surface_tri_coloring(s);
         for (std::size_t f = 0; f < s.face_count(); ++f) {
             float depth = 0.0f;
             std::size_t vertex = 0;
-            if (surface_tri_ray_hit(s, f, proj, cursor_x, cursor_y, depth, vertex))
+            if (surface_tri_ray_hit(s, f, proj, cursor_x, cursor_y, depth, vertex, &vc))
                 hits.push_back({ What::Mesh, o, vertex, depth });
         }
     }
@@ -1022,14 +1024,15 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
     // Every cloud marker, tested in screen space (markers have no surface) at
     // the point's depth, so occlusion matches the picture. Radius: the
     // marker's own half size (per point with `sizes`), at least `radius`;
-    // a point hidden by its size is not hit.
+    // a point hidden by its size, or one its norm gives no colour, is not hit.
     for (std::size_t o = 0; o < snap.scatter3d.size(); ++o) {
         const Scatter3DPlot& s = snap.scatter3d[o];
         if (!object_shown(s)) continue;
         if (s.opts.marker == MarkerStyle::None) continue;
         const Transform3D& tf = proj.transform();
+        const ValueColoring vc = scatter3d_coloring(s);
         for (std::size_t i = 0; i < s.count(); ++i) {
-            if (marker_hidden(s, i) || !tf.placeable(s.x[i], s.y[i], s.z[i])) continue;
+            if (marker_hidden(s, i) || scatter3d_masked(s, vc, i) || !tf.placeable(s.x[i], s.y[i], s.z[i])) continue;
             const float r = std::max(marker_size_at(s, i) * 0.5f, radius);
             const Vec3 b = tf.to_box(s.x[i], s.y[i], s.z[i]);
             if (!proj.in_front(b)) continue;
@@ -1041,15 +1044,17 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
     }
 
     // Every path vertex, in screen space. Radius: the drawn half width at the
-    // box centre, at least `radius`.
+    // box centre, at least `radius`. A vertex the norm leaves undrawn (no colour,
+    // or every segment it ends masked) is not hit.
     for (std::size_t o = 0; o < snap.lines3d.size(); ++o) {
         const Line3DPlot& l = snap.lines3d[o];
         if (!object_shown(l)) continue;
         if (l.opts.linewidth <= 0.0f) continue;
         const float r = std::max(l.opts.linewidth * 0.5f, radius);
         const Transform3D& tf = proj.transform();
+        const ValueColoring vc = line3d_coloring(l);
         for (std::size_t i = 0; i < l.count(); ++i) {
-            if (!tf.placeable(l.x[i], l.y[i], l.z[i])) continue;
+            if (!tf.placeable(l.x[i], l.y[i], l.z[i]) || line3d_vertex_masked(l, vc, i)) continue;
             const Vec3 b = tf.to_box(l.x[i], l.y[i], l.z[i]);
             if (!proj.in_front(b)) continue;
             const Px3 q = proj.project_box(b);

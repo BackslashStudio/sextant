@@ -124,8 +124,14 @@ namespace sextant {
         Colormap cmap = Colormap::Viridis;
 
         // Colormap range in data units. Equal (default) means the surface's own
-        // range -- unlike HeatmapOptions/ScatterZOptions, whose default is 0..1.
+        // range -- unlike HeatmapOptions/ScatterZOptions, whose default is 0..1
+        // (under log, from the smallest height above 0).
         float vmin = 0.0f, vmax = 0.0f;
+
+        // See ColorNorm; over the resolved range, with `colormap` on. A cell is
+        // coloured by its four heights' mean; one the norm gives no colour (<= 0
+        // under log, outside the boundaries) is not drawn.
+        ColorNorm norm;
 
         // Draw a colorbar (only with `colormap` on). It spans the resolved range.
         bool colorbar = false;
@@ -172,8 +178,15 @@ namespace sextant {
         // Colormap for a `colors` vector; read only by the overloads that take one.
         Colormap cmap = Colormap::Viridis;
 
-        // Colormap range. Equal (default) means the mesh's own range.
+        // Colormap range. Equal (default) means the mesh's own range (under log,
+        // from the smallest value above 0).
         float vmin = 0.0f, vmax = 0.0f;
+
+        // See ColorNorm; over the resolved range, with a `colors` vector. The value
+        // is interpolated and the norm applied per pixel. A triangle with a vertex
+        // the norm gives no colour (<= 0 under log, outside the boundaries) is not
+        // drawn.
+        ColorNorm norm;
 
         // Draw a colorbar (only with a `colors` vector).
         bool colorbar = false;
@@ -311,8 +324,14 @@ namespace sextant {
         // Colormap for a `colors` vector; read only by the overloads that take one.
         Colormap cmap = Colormap::Viridis;
 
-        // Colormap range. Equal (default) means the series' own range.
+        // Colormap range. Equal (default) means the series' own range (under log,
+        // from the smallest value above 0).
         float vmin = 0.0f, vmax = 0.0f;
+
+        // See ColorNorm; over the resolved range, with a `colors` vector. A point
+        // the norm gives no colour (<= 0 under log, outside the boundaries) is not
+        // drawn or hovered; its error bars still are.
+        ColorNorm norm;
 
         // Draw a colorbar (only with a `colors` vector). It spans the resolved range.
         bool colorbar = false;
@@ -358,8 +377,15 @@ namespace sextant {
         // Colormap for a `colors` vector; read only by the overloads that take one.
         Colormap cmap = Colormap::Viridis;
 
-        // Colormap range. Equal (default) means the series' own range.
+        // Colormap range. Equal (default) means the series' own range (under log,
+        // from the smallest value above 0).
         float vmin = 0.0f, vmax = 0.0f;
+
+        // See ColorNorm; over the resolved range, with a `colors` vector. A
+        // segment's value is interpolated and the norm applied per pixel; a
+        // segment with an end the norm gives no colour (<= 0 under log, outside
+        // the boundaries) is not drawn.
+        ColorNorm norm;
 
         // Draw a colorbar (only with a `colors` vector).
         bool colorbar = false;

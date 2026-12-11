@@ -6,11 +6,15 @@
 
 namespace sextant {
     Color line3d_point_color(const Line3DPlot& l, std::size_t i, double vmin, double vmax) {
+        return line3d_point_color(l, i, l.colormapped() ? ValueColoring(vmin, vmax, l.opts.norm)
+                                                        : ValueColoring(vmin, vmax));
+    }
+
+    Color line3d_point_color(const Line3DPlot& l, std::size_t i, const ValueColoring& k) {
         Color base = *l.opts.color;
         if (l.colormapped()) {
             // Same lookup and rounding as the other kinds.
-            const double span = vmax - vmin;
-            const double t = span != 0.0 ? (l.color_at(i) - vmin) / span : 0.0;
+            const double t = k.t(l.color_at(i));
             const int idx = colormaps::index(t, l.opts.cmap.is_cyclic());
             const uint8_t* lut = colormaps::get(l.opts.cmap) + idx * 4;
             base = {lut[0] / 255.0f, lut[1] / 255.0f, lut[2] / 255.0f, 1.0f};
@@ -83,16 +87,17 @@ namespace sextant {
         for (std::size_t li = 0; li < lines.size(); ++li) {
             const Line3DPlot& l = lines[li];
             if (!object_shown(l) || l.opts.linewidth <= 0.0f) continue;
-            double vmin = 0.0, vmax = 1.0;
-            line3d_value_range(l, vmin, vmax);
-            const double span = vmax - vmin;
+            const ValueColoring vc = line3d_coloring(l);
+            const double vmin = vc.vmin, span = vc.vmax - vc.vmin;
             const double half = line3d_half_width(l, proj);
 
             for (std::size_t s = 0; s < l.segment_count(); ++s) {
                 std::size_t ia = 0, ib = 0;
                 l.segment_ends(s, ia, ib);
-                // An end a log axis can't place breaks the path there.
-                if (!tf.placeable(l.x[ia], l.y[ia], l.z[ia]) || !tf.placeable(l.x[ib], l.y[ib], l.z[ib])) continue;
+                // An end a log axis can't place, or the norm masks, breaks the path there.
+                if (!tf.placeable(l.x[ia], l.y[ia], l.z[ia]) || !tf.placeable(l.x[ib], l.y[ib], l.z[ib])
+                    || line3d_segment_masked(l, vc, s))
+                    continue;
                 const Vec3 ba = tf.to_box(l.x[ia], l.y[ia], l.z[ia]);
                 const Vec3 bb = tf.to_box(l.x[ib], l.y[ib], l.z[ib]);
                 // Drop a segment with either end behind the eye (clipping would need
@@ -136,9 +141,9 @@ namespace sextant {
 
                 const float ta = static_cast<float>((qa.depth - dmin) * dspan);
                 const float tb = static_cast<float>((qb.depth - dmin) * dspan);
-                g.c0 = depth_shade(line3d_point_color(l, ia, vmin, vmax),
+                g.c0 = depth_shade(line3d_point_color(l, ia, vc),
                                    l.opts.depthshade, ta);
-                g.c1 = depth_shade(line3d_point_color(l, ib, vmin, vmax),
+                g.c1 = depth_shade(line3d_point_color(l, ib, vc),
                                    l.opts.depthshade, tb);
                 // The depth-shade factor, for darkening gradient stops after lookup.
                 const float sh = std::clamp(l.opts.depthshade, 0.0f, 1.0f);
@@ -147,7 +152,11 @@ namespace sextant {
 
                 g.colormapped = l.colormapped();
                 g.cmap = l.opts.cmap;
-                if (g.colormapped && span != 0.0) {
+                g.vc = vc;
+                if (g.colormapped && vc.kind != ColorNorm::Kind::Linear) {
+                    g.v0 = static_cast<float>(l.color_at(ia));
+                    g.v1 = static_cast<float>(l.color_at(ib));
+                } else if (g.colormapped && span != 0.0) {
                     // Unwrapped for a cyclic map, as the GL path sends it; the
                     // gradient stops wrap at lookup.
                     const bool cyclic = l.opts.cmap.is_cyclic();

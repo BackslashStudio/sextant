@@ -22,6 +22,8 @@ namespace sextant {
 
     // One point's color before the depth shade (flat or colormapped). Segments ramp
     // between their two points' colors (the SVG path emits a gradient for this).
+    Color line3d_point_color(const Line3DPlot& l, std::size_t i, const ValueColoring& k);
+    // Over vmin..vmax under the series' own norm.
     Color line3d_point_color(const Line3DPlot& l, std::size_t i, double vmin, double vmax);
 
     // Ribbon half-width in box units: `linewidth` pixels measured at the box
@@ -52,10 +54,12 @@ namespace sextant {
         Color c0{}, c1{};
 
         // Normalized colormap values at the ends; gradients sample the map between
-        // them (a two-stop ramp would leave the colormap).
+        // them (a two-stop ramp would leave the colormap). Under a non-linear
+        // norm (`vc`, the path's) the values themselves, normalized per stop.
         bool colormapped = false;
         Colormap cmap = Colormap::Viridis;
         float v0 = 0.0f, v1 = 0.0f;
+        ValueColoring vc;
 
         // Depth-shade factor at each end, applied after each gradient stop's
         // lookup (can't be recovered from near-black colors).

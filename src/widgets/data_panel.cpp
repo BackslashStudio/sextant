@@ -1018,6 +1018,14 @@ namespace sextant {
         void norm_rows(const char* id, O& o, Push& push) {
             norm_rows(id, o, push, o.vmin, o.vmax);
         }
+        // A 3D colormapped kind's norm rows, over the range `range(*p, o, lo, hi)`
+        // resolves (o.vmin/vmax without the snapshot's plot).
+        template<class O, class Push, class P, class Range>
+        void norm_rows_3d(const char* id, O& o, Push& push, const P* p, Range range) {
+            double lo = o.vmin, hi = o.vmax;
+            if (p) range(*p, o, lo, hi);
+            norm_rows(id, o, push, lo, hi);
+        }
 
         template<class Push>
         void scatter_z_style(DataPanelState& st, ScatterZOptions& o, const ScatterZPlot& p, Push&& push) {
@@ -1812,7 +1820,8 @@ namespace sextant {
         }
 
         // A surface's appearance, above its table.
-        void draw_surface_appearance(DataPanelState& st, FigureEditBox& edit_box, int idx, int si) {
+        void draw_surface_appearance(DataPanelState& st, FigureEditBox& edit_box, int idx, int si,
+                                     const SurfacePlot* p) {
             if (si < 0 || si >= static_cast<int>(st.surfaces_local.size())) return;
             if (!section("Appearance", true)) return;
             SurfaceOptions& o = st.surfaces_local[static_cast<std::size_t>(si)];
@@ -1852,6 +1861,9 @@ namespace sextant {
                     if (drag_float("##svmin", &o.vmin, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push_surf();
                     field_row("vmax");
                     if (drag_float("##svmax", &o.vmax, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push_surf();
+                    norm_rows_3d("sn", o, push_surf, p, [](const SurfacePlot& q, const SurfaceOptions& oo, double& lo, double& hi) {
+                        surface_value_range(q, oo, lo, hi);
+                    });
                 }
                 field_row("Alpha");
                 if (drag_float("##salpha", &o.alpha, 0.0f, 1.0f, 0.005f, "%.2f")) push_surf();
@@ -1925,6 +1937,9 @@ namespace sextant {
                 if (drag_float("##cvmin", &o.vmin, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push_cloud();
                 field_row("vmax");
                 if (drag_float("##cvmax", &o.vmax, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push_cloud();
+                norm_rows_3d("cn", o, push_cloud, p, [](const Scatter3DPlot& q, const Scatter3DOptions& oo, double& lo, double& hi) {
+                    scatter3d_value_range(q, oo, lo, hi);
+                });
                 end_field_table();
             }
             if (o.vmin == o.vmax)
@@ -1984,6 +1999,9 @@ namespace sextant {
                 if (drag_float("##pvmin", &o.vmin, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push_path();
                 field_row("vmax");
                 if (drag_float("##pvmax", &o.vmax, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push_path();
+                norm_rows_3d("pn", o, push_path, p, [](const Line3DPlot& q, const Line3DOptions& oo, double& lo, double& hi) {
+                    line3d_value_range(q, oo, lo, hi);
+                });
                 end_field_table();
             }
             if (o.vmin == o.vmax)
@@ -2029,7 +2047,8 @@ namespace sextant {
         // A mesh's appearance: as a surface without "Colour by height" (a mesh is
         // colormapped by having `colors`); vmin/vmax always shown.
         void draw_surface_tri_appearance(DataPanelState& st, FigureEditBox& edit_box,
-                                         int idx, int mi) {
+                                         int idx, int mi,
+                                         const SurfaceTriPlot* p) {
             if (mi < 0 || mi >= static_cast<int>(st.surface_tri_local.size())) return;
             if (!section("Appearance", true)) return;
             SurfaceTriOptions& o = st.surface_tri_local[static_cast<std::size_t>(mi)];
@@ -2069,6 +2088,9 @@ namespace sextant {
                 if (drag_float("##mvmin", &o.vmin, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push_mesh();
                 field_row("vmax");
                 if (drag_float("##mvmax", &o.vmax, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push_mesh();
+                norm_rows_3d("mn", o, push_mesh, p, [](const SurfaceTriPlot& q, const SurfaceTriOptions& oo, double& lo, double& hi) {
+                    surface_tri_value_range(q, oo, lo, hi);
+                });
                 end_field_table();
             }
             if (o.vmin == o.vmax)
@@ -2789,7 +2811,8 @@ namespace sextant {
                         draw_bar3d_appearance(st, edit_box, idx, t.plot_index,
                                               cur3d ? obj(cur3d->bars3d) : nullptr, sink);
                     else if (t.kind == PlotKind::Surface)
-                        draw_surface_appearance(st, edit_box, idx, t.plot_index);
+                        draw_surface_appearance(st, edit_box, idx, t.plot_index,
+                                                cur3d ? obj(cur3d->surfaces) : nullptr);
                     else if (t.kind == PlotKind::Scatter3D)
                         draw_scatter3d_appearance(st, edit_box, idx, t.plot_index,
                                                   cur3d ? obj(cur3d->scatter3d) : nullptr);
@@ -2797,7 +2820,8 @@ namespace sextant {
                         draw_line3d_appearance(st, edit_box, idx, t.plot_index,
                                                cur3d ? obj(cur3d->lines3d) : nullptr);
                     else if (t.kind == PlotKind::SurfaceTri)
-                        draw_surface_tri_appearance(st, edit_box, idx, t.plot_index);
+                        draw_surface_tri_appearance(st, edit_box, idx, t.plot_index,
+                                                    cur3d ? obj(cur3d->surface_tri) : nullptr);
                     else if (t.kind == PlotKind::Quiver3D)
                         draw_quiver3d_appearance(st, edit_box, idx, t.plot_index,
                                                  cur3d ? obj(cur3d->quivers3d) : nullptr);

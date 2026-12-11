@@ -44,19 +44,38 @@ namespace sextant {
 
     // One vertex's color before the shade (flat or colormapped). Triangles
     // interpolate between vertex values.
+    Color surface_tri_vertex_color(const SurfaceTriPlot& s, std::size_t i, const ValueColoring& k);
+    // Over vmin..vmax under the mesh's own norm.
     Color surface_tri_vertex_color(const SurfaceTriPlot& s, std::size_t i,
                                    double vmin, double vmax);
 
-    // The vertex's normalized colormap position, unclamped (the SVG gradient fit
-    // needs it affine); clamped at lookup.
+    // What a vertex carries to be interpolated across a face: its normalized
+    // colormap position, unclamped (the SVG gradient fit needs it affine), or
+    // under a non-linear norm the value itself, normalized per pixel
+    // (surface_tri_value_t()).
+    inline double surface_tri_vertex_t(const SurfaceTriPlot& s, std::size_t i, const ValueColoring& k) {
+        return k.kind == ColorNorm::Kind::Linear ? k.t(s.color_at(i)) : s.color_at(i);
+    }
     inline double surface_tri_vertex_t(const SurfaceTriPlot& s, std::size_t i,
                                        double vmin, double vmax) {
         const double span = vmax - vmin;
         return span != 0.0 ? (s.color_at(i) - vmin) / span : 0.0;
     }
+    // An interpolated surface_tri_vertex_t() as a colormap position.
+    inline double surface_tri_value_t(double v, const ValueColoring& k) {
+        return k.kind == ColorNorm::Kind::Linear ? v : k.t(v);
+    }
 
-    // A face's final color at a given value: colormap lookup, then shade, then
-    // alpha (the shader's order).
+    // True when the face is not drawn: a vertex the norm gives no colour.
+    inline bool surface_tri_face_masked(const SurfaceTriPlot& s, const SurfaceTriFace& f,
+                                        const ValueColoring& k) {
+        for (std::size_t v: f.vert)
+            if (k.masks(s.color_at(v))) return true;
+        return false;
+    }
+
+    // A face's final color at a given colormap position: lookup, then shade,
+    // then alpha (the shader's order).
     Color surface_tri_shaded_color(const SurfaceTriPlot& s, const SurfaceTriFace& f,
                                    double t);
 
@@ -74,10 +93,11 @@ namespace sextant {
 
     // Ray/face intersection depth (Px3::depth, comparable with the other hit
     // tests); `vertex` is the nearest of the three. False on a miss or behind the
-    // eye.
+    // eye, or for a face `vc` (surface_tri_coloring(), when given) masks.
     bool surface_tri_ray_hit(const SurfaceTriPlot& s, std::size_t f,
                              const Projector3D& proj, float px, float py,
-                             float& depth, std::size_t& vertex);
+                             float& depth, std::size_t& vertex,
+                             const ValueColoring* vc = nullptr);
 
     // One projected face for the SVG path.
     struct SurfaceTriPolygon {
@@ -97,11 +117,13 @@ namespace sextant {
         //
         // (pixels, unclamped t; all w are 1 under ortho). Stops sampled through it
         // are exact along the gradient axis. Split pieces re-derive the axis from
-        // their own ring.
+        // their own ring. Under a non-linear norm (`vc`, the mesh's) t is the value
+        // itself, normalized per stop.
         bool colormapped = false;
         Colormap cmap = Colormap::Viridis;
         float na = 0.0f, nx = 0.0f, ny = 0.0f;
         float wa = 1.0f, wx = 0.0f, wy = 0.0f;
+        ValueColoring vc;
         // Gradient axis at the centroid (unit pixel direction); zero when there is
         // no screen-space gradient, meaning use the flat `fill`.
         float gx = 0.0f, gy = 0.0f;

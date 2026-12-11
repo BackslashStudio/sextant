@@ -31,14 +31,24 @@ namespace sextant {
 
     // Ray/cell intersection depth (Px3::depth, comparable with the other hit
     // tests). `sample` is the nearest of the cell's four samples. Split on the same
-    // 0-2 diagonal as the raster path. False on a miss or behind the eye.
+    // 0-2 diagonal as the raster path. False on a miss or behind the eye, or for a
+    // cell `vc` (surface_coloring(), when given) masks.
     bool surface_ray_hit(const SurfacePlot& s, std::size_t k, const Projector3D& proj,
-                         float px, float py, float& depth, std::size_t& sample);
+                         float px, float py, float& depth, std::size_t& sample,
+                         const ValueColoring* vc = nullptr);
 
     // A cell's final color (flat or colormapped, shaded, with alpha). Shared by
     // PNG and SVG.
+    Color surface_cell_color(const SurfacePlot& s, const SurfaceCell& c, const ValueColoring& k);
+    // Over vmin..vmax under the surface's own norm.
     Color surface_cell_color(const SurfacePlot& s, const SurfaceCell& c,
                              double vmin, double vmax);
+
+    // True when a placed cell is still not drawn: the norm gives its value no
+    // colour.
+    inline bool surface_cell_masked(const SurfaceCell& c, const ValueColoring& k) {
+        return k.masks(c.value);
+    }
 
     // True when the surface must be drawn back to front (alpha < 1).
     inline bool surface_translucent(const SurfacePlot& s) {

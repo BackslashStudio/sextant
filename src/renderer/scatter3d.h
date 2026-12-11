@@ -38,6 +38,8 @@ inline float scatter3d_alpha(const Scatter3DPlot& s) {
 }
 
 // One point's color before the depth shade (flat or colormapped).
+Color scatter3d_point_color(const Scatter3DPlot& s, std::size_t i, const ValueColoring& k);
+// Over vmin..vmax under the series' own norm.
 Color scatter3d_point_color(const Scatter3DPlot& s, std::size_t i,
                             double vmin, double vmax);
 

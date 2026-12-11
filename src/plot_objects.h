@@ -317,11 +317,11 @@ struct ScatterZPlot {
 };
 
 // True when scatter_z point i has no colour under its norm (z <= 0 under
-// log, outside the boundaries): hidden as a point with no size is. Other
-// kinds have no norm.
+// log, outside the boundaries): hidden as a point with no size is. A
+// scatter3d's z is a coordinate; its colour mask is ValueColoring's.
 template <class P>
 bool marker_norm_masked(const P& p, std::size_t i) {
-    if constexpr (requires { p.z; p.opts.norm; }) {
+    if constexpr (requires { p.z; p.opts.norm; } && !requires { p.colors; }) {
         const ColorNorm::Kind kind = norm_in_force(p.opts.norm, p.opts.vmin, p.opts.vmax);
         return kind != ColorNorm::Kind::Linear && i < p.z.size() && norm_masks(kind, p.opts.norm, p.z[i]);
     } else {
@@ -436,23 +436,68 @@ struct SurfacePlot {
     unsigned long long opts_stamp = 0;
 };
 
-// Colormap range for a surface: opts.vmin/vmax, or the data range when equal.
-// Shared by the raster path, SVG path and colorbar.
-inline void surface_value_range(const SurfacePlot& s, double& vmin, double& vmax) {
-    if (s.opts.vmin != s.opts.vmax) {
-        vmin = s.opts.vmin;
-        vmax = s.opts.vmax;
+// A 3D colormapped kind's colormap range under options `o` (the panel passes
+// its own copy): o.vmin/vmax when they differ, else the first `n` of `v`'s own
+// range (under a log norm, from the smallest above 0); 0..1 when there is none.
+template <class O, class V>
+void value_range_3d(const O& o, const V& v, std::size_t n, double& vmin, double& vmax) {
+    if (o.vmin != o.vmax) {
+        vmin = o.vmin;
+        vmax = o.vmax;
         return;
     }
+    const bool log = o.norm.kind == ColorNorm::Kind::Log;
     double lo =  std::numeric_limits<double>::max();
     double hi = -std::numeric_limits<double>::max();
-    for (std::size_t k = 0; k < s.count() && k < s.heights.size(); ++k) {
-        lo = std::min(lo, s.heights[k]);
-        hi = std::max(hi, s.heights[k]);
+    for (std::size_t k = 0; k < n && k < v.size(); ++k) {
+        if (log && !(v[k] > 0.0)) continue;
+        lo = std::min(lo, v[k]);
+        hi = std::max(hi, v[k]);
     }
     if (lo > hi) { lo = 0.0; hi = 1.0; }   // nothing to take a range from
     vmin = lo;
     vmax = hi;
+}
+
+// How a 3D colormapped kind colours a value: its resolved range and the norm in
+// force (linear for a flat plot, so nothing is masked). Holds a pointer to the
+// norm, which must outlive it.
+struct ValueColoring {
+    double vmin = 0.0, vmax = 1.0;
+    ColorNorm::Kind kind = ColorNorm::Kind::Linear;
+    const ColorNorm* norm = nullptr; // set when kind != Linear
+
+    ValueColoring() = default;
+    // Linear over vmin..vmax.
+    ValueColoring(double lo, double hi) : vmin(lo), vmax(hi) {}
+    ValueColoring(double lo, double hi, const ColorNorm& n)
+        : vmin(lo), vmax(hi), kind(norm_in_force(n, lo, hi)), norm(&n) {}
+
+    // The colormap position, not yet clamped or wrapped; NaN when the value has
+    // no colour. Linear keeps the kinds' own arithmetic (vmin == vmax: 0).
+    double t(double v) const {
+        if (kind != ColorNorm::Kind::Linear) return norm_t(kind, *norm, vmin, vmax, v);
+        const double span = vmax - vmin;
+        return span != 0.0 ? (v - vmin) / span : 0.0;
+    }
+    // True when the norm leaves `v` without a colour (not NaN alone).
+    bool masks(double v) const {
+        return kind != ColorNorm::Kind::Linear && norm_masks(kind, *norm, v);
+    }
+};
+
+// Colormap range for a surface: opts.vmin/vmax, or the data range when equal.
+// Shared by the raster path, SVG path and colorbar.
+inline void surface_value_range(const SurfacePlot& s, const SurfaceOptions& o, double& vmin, double& vmax) {
+    value_range_3d(o, s.heights, s.count(), vmin, vmax);
+}
+inline void surface_value_range(const SurfacePlot& s, double& vmin, double& vmax) {
+    surface_value_range(s, s.opts, vmin, vmax);
+}
+inline ValueColoring surface_coloring(const SurfacePlot& s) {
+    double lo = 0.0, hi = 1.0;
+    surface_value_range(s, lo, hi);
+    return s.opts.colormap ? ValueColoring(lo, hi, s.opts.norm) : ValueColoring(lo, hi);
 }
 
 // A sheet on a triangulated mesh: vertices plus `tri` (three indices per
@@ -498,21 +543,17 @@ struct SurfaceTriPlot {
 };
 
 // Colormap range for a mesh's `colors`, as surface_value_range().
+inline void surface_tri_value_range(const SurfaceTriPlot& s, const SurfaceTriOptions& o, double& vmin,
+                                    double& vmax) {
+    value_range_3d(o, s.colors, s.colors.size(), vmin, vmax);
+}
 inline void surface_tri_value_range(const SurfaceTriPlot& s, double& vmin, double& vmax) {
-    if (s.opts.vmin != s.opts.vmax) {
-        vmin = s.opts.vmin;
-        vmax = s.opts.vmax;
-        return;
-    }
-    double lo =  std::numeric_limits<double>::max();
-    double hi = -std::numeric_limits<double>::max();
-    for (std::size_t i = 0; i < s.colors.size(); ++i) {
-        lo = std::min(lo, s.colors[i]);
-        hi = std::max(hi, s.colors[i]);
-    }
-    if (lo > hi) { lo = 0.0; hi = 1.0; }   // nothing to take a range from
-    vmin = lo;
-    vmax = hi;
+    surface_tri_value_range(s, s.opts, vmin, vmax);
+}
+inline ValueColoring surface_tri_coloring(const SurfaceTriPlot& s) {
+    double lo = 0.0, hi = 1.0;
+    surface_tri_value_range(s, lo, hi);
+    return s.colormapped() ? ValueColoring(lo, hi, s.opts.norm) : ValueColoring(lo, hi);
 }
 
 // Markers at points in the scene. `colors` is empty for a flat series.
@@ -534,21 +575,23 @@ struct Scatter3DPlot {
 };
 
 // Colormap range for a scatter3d's `colors`, as surface_value_range().
+inline void scatter3d_value_range(const Scatter3DPlot& s, const Scatter3DOptions& o, double& vmin,
+                                  double& vmax) {
+    value_range_3d(o, s.colors, s.colors.size(), vmin, vmax);
+}
 inline void scatter3d_value_range(const Scatter3DPlot& s, double& vmin, double& vmax) {
-    if (s.opts.vmin != s.opts.vmax) {
-        vmin = s.opts.vmin;
-        vmax = s.opts.vmax;
-        return;
-    }
-    double lo =  std::numeric_limits<double>::max();
-    double hi = -std::numeric_limits<double>::max();
-    for (std::size_t i = 0; i < s.colors.size(); ++i) {
-        lo = std::min(lo, s.colors[i]);
-        hi = std::max(hi, s.colors[i]);
-    }
-    if (lo > hi) { lo = 0.0; hi = 1.0; }   // nothing to take a range from
-    vmin = lo;
-    vmax = hi;
+    scatter3d_value_range(s, s.opts, vmin, vmax);
+}
+inline ValueColoring scatter3d_coloring(const Scatter3DPlot& s) {
+    double lo = 0.0, hi = 1.0;
+    scatter3d_value_range(s, lo, hi);
+    return s.colormapped() ? ValueColoring(lo, hi, s.opts.norm) : ValueColoring(lo, hi);
+}
+
+// True when scatter3d point i has no colour under its norm (see
+// ValueColoring::masks()): not drawn or hovered, as a point with no size.
+inline bool scatter3d_masked(const Scatter3DPlot& s, const ValueColoring& c, std::size_t i) {
+    return i < s.colors.size() && c.masks(s.colors[i]);
 }
 
 // A path through the scene: data like Scatter3DPlot, drawn as the segments
@@ -583,21 +626,38 @@ struct Line3DPlot {
 };
 
 // Colormap range for a line3d's `colors`, as surface_value_range().
+inline void line3d_value_range(const Line3DPlot& l, const Line3DOptions& o, double& vmin, double& vmax) {
+    value_range_3d(o, l.colors, l.colors.size(), vmin, vmax);
+}
 inline void line3d_value_range(const Line3DPlot& l, double& vmin, double& vmax) {
-    if (l.opts.vmin != l.opts.vmax) {
-        vmin = l.opts.vmin;
-        vmax = l.opts.vmax;
-        return;
-    }
-    double lo =  std::numeric_limits<double>::max();
-    double hi = -std::numeric_limits<double>::max();
-    for (std::size_t i = 0; i < l.colors.size(); ++i) {
-        lo = std::min(lo, l.colors[i]);
-        hi = std::max(hi, l.colors[i]);
-    }
-    if (lo > hi) { lo = 0.0; hi = 1.0; }
-    vmin = lo;
-    vmax = hi;
+    line3d_value_range(l, l.opts, vmin, vmax);
+}
+inline ValueColoring line3d_coloring(const Line3DPlot& l) {
+    double lo = 0.0, hi = 1.0;
+    line3d_value_range(l, lo, hi);
+    return l.colormapped() ? ValueColoring(lo, hi, l.opts.norm) : ValueColoring(lo, hi);
+}
+
+// True when segment `s`'s colours leave it undrawn: an end the norm gives no
+// colour.
+inline bool line3d_segment_masked(const Line3DPlot& l, const ValueColoring& c, std::size_t s) {
+    std::size_t a = 0, b = 0;
+    l.segment_ends(s, a, b);
+    return c.masks(l.color_at(a)) || c.masks(l.color_at(b));
+}
+
+// True when vertex `i` draws nothing under the norm: no colour of its own, or
+// (a path of two or more points) no drawn segment it ends. Never under a
+// linear norm, so a lone point keeps its hover.
+inline bool line3d_vertex_masked(const Line3DPlot& l, const ValueColoring& c, std::size_t i) {
+    if (c.kind == ColorNorm::Kind::Linear) return false;
+    if (c.masks(l.color_at(i))) return true;
+    const std::size_t n = l.segment_count();
+    if (n == 0) return false;
+    // The segments ending at i: i itself, and the one before (wrapping on a loop).
+    if (i < n && !line3d_segment_masked(l, c, i)) return false;
+    if (i > 0) return line3d_segment_masked(l, c, i - 1);
+    return !l.opts.loop || line3d_segment_masked(l, c, n - 1);
 }
 
 // Axes3D::quiver3d(): an arrow per point; quiver_geometry.h places them and
@@ -1903,8 +1963,11 @@ inline std::vector<ColorbarRequest> find_colorbar_requests(const RenderSnapshot&
 // Each range is the resolved one.
 inline std::vector<ColorbarRequest> find_colorbar_requests(const RenderSnapshot3D& snap) {
     std::vector<ColorbarRequest> reqs;
+    // Stepped under a boundary norm in force.
     auto add = [&reqs](const auto& opts, double lo, double hi) {
-        reqs.push_back({ opts.cmap, static_cast<float>(lo), static_cast<float>(hi), opts.name, {}, {} });
+        struct { Colormap cmap; float vmin, vmax; const std::string& name; const ColorNorm& norm; } o{
+            opts.cmap, static_cast<float>(lo), static_cast<float>(hi), opts.name, opts.norm };
+        reqs.push_back(colorbar_request(o));
     };
     for (const ObjectRef& r : call_order(snap)) {
         double lo = 0.0, hi = 1.0;
@@ -1942,13 +2005,11 @@ inline std::vector<ColorbarRequest> find_colorbar_requests(const RenderSnapshot3
                 break;
             }
             case PlotKind::Quiver3D: {
-                // With `c`, over the resolved range; stepped under a boundary norm.
+                // With `c`.
                 const auto& qp = snap.quivers3d[r.index];
                 if (!qp.opts.colorbar || !qp.colormapped()) break;
                 quiver3d_value_range(qp, lo, hi);
-                struct { Colormap cmap; float vmin, vmax; const std::string& name; const ColorNorm& norm; } o{
-                    qp.opts.cmap, static_cast<float>(lo), static_cast<float>(hi), qp.opts.name, qp.opts.norm };
-                reqs.push_back(colorbar_request(o));
+                add(qp.opts, lo, hi);
                 break;
             }
             default: break;
