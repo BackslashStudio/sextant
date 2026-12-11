@@ -6,6 +6,7 @@
 #include "plane2d_impl.h"
 #include "coord_transform3d.h"   // clamp_camera
 #include "delaunay.h"
+#include "ticker.h"              // tick_format_ok
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -634,6 +635,36 @@ namespace sextant {
         if (pos.empty()) d->zticks_override.reset();
         else d->zticks_override = make_tick_override(pos, std::move(labels));
         d->style_stamps.zticks = next_snapshot_generation();
+        return *this;
+    }
+
+    namespace {
+        void set_tick_format3d(std::string& slot, unsigned long long& stamp, std::string_view fmt,
+                               bool math, const char* who) {
+            if (!fmt.empty() && !tick_format_ok(fmt))
+                throw std::invalid_argument(std::string(who) + ": \"" + std::string(fmt)
+                                            + "\" is not one %f/%e/%g conversion and text");
+            warn_math(math, who, fmt);
+            slot = fmt;
+            stamp = next_snapshot_generation();
+        }
+    } // namespace
+
+    Axes3D& Axes3D::set_xtick_format(std::string_view fmt) {
+        set_tick_format3d(d->xtick_format, d->style_stamps.xticks, fmt, d->mathtext,
+                          "Axes3D::set_xtick_format");
+        return *this;
+    }
+
+    Axes3D& Axes3D::set_ytick_format(std::string_view fmt) {
+        set_tick_format3d(d->ytick_format, d->style_stamps.yticks, fmt, d->mathtext,
+                          "Axes3D::set_ytick_format");
+        return *this;
+    }
+
+    Axes3D& Axes3D::set_ztick_format(std::string_view fmt) {
+        set_tick_format3d(d->ztick_format, d->style_stamps.zticks, fmt, d->mathtext,
+                          "Axes3D::set_ztick_format");
         return *this;
     }
 

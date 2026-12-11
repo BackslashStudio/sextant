@@ -1222,6 +1222,8 @@ struct RenderSnapshot3D {
     StyleStamps style_stamps;
 
     std::optional<std::vector<Tick>> xticks_override, yticks_override, zticks_override;
+    // Axes3D::set_xtick_format()/...; empty = the scale's default.
+    std::string xtick_format, ytick_format, ztick_format;
 
     // Plane access matching Axes3D::Impl's, so one apply_axes3d_edit() and
     // apply_plot_data_ops() serve both sides of the thread boundary.

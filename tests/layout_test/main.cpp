@@ -237,6 +237,7 @@ namespace {
         {"scale3d", test_scale3d_edit},
         {"scale3d", test_scale3d_drops},
         {"scale3d", test_scale3d_minor},
+        {"scale3d", test_scale3d_format},
         {"share", test_share},
         {"twin", test_twin},
         {"tick_style", test_tick_style},

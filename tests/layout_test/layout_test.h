@@ -631,6 +631,7 @@ namespace lt {
     void test_plane2d_log_contents();
     void test_scale3d_drops();
     void test_scale3d_minor();
+    void test_scale3d_format();
 
     // share.cpp
     void test_share();

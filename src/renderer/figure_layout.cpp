@@ -178,9 +178,9 @@ namespace sextant {
             const double xmin = l.xmin, xmax = l.xmax, ymin = l.ymin, ymax = l.ymax;
             const double zmin = l.zmin, zmax = l.zmax;
             p.limits = {xmin, xmax, ymin, ymax};
-            p.xticks = ticks_for(snap.xticks_override, xmin, xmax, snap.xscale, {});
-            p.yticks = ticks_for(snap.yticks_override, ymin, ymax, snap.yscale, {});
-            p.zticks = ticks_for(snap.zticks_override, zmin, zmax, snap.zscale, {});
+            p.xticks = ticks_for(snap.xticks_override, xmin, xmax, snap.xscale, snap.xtick_format);
+            p.yticks = ticks_for(snap.yticks_override, ymin, ymax, snap.yscale, snap.ytick_format);
+            p.zticks = ticks_for(snap.zticks_override, zmin, zmax, snap.zscale, snap.ztick_format);
             const auto& sty = snap.axes_style;
             p.minors3.x = minors_for(sty.minor_xticks, snap.xticks_override, xmin, xmax, snap.xscale);
             p.minors3.y = minors_for(sty.minor_yticks, snap.yticks_override, ymin, ymax, snap.yscale);

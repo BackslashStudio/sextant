@@ -289,6 +289,10 @@ void seed_cosmetic(CosmeticState& c, const RenderSnapshot3D& sn) {
     c.xscale_local = sn.xscale;
     c.yscale_local = sn.yscale;
     c.zscale_local = sn.zscale;
+    std::snprintf(c.xfmt_buf, sizeof(c.xfmt_buf), "%s", sn.xtick_format.c_str());
+    std::snprintf(c.yfmt_buf, sizeof(c.yfmt_buf), "%s", sn.ytick_format.c_str());
+    std::snprintf(c.zfmt_buf, sizeof(c.zfmt_buf), "%s", sn.ztick_format.c_str());
+    c.xfmt_bad = c.yfmt_bad = c.zfmt_bad = false;
     c.axes_style_local = sn.axes_style;
     c.origin_x_scratch = sn.axes_style.origin_x.value_or(0.0);
     c.origin_y_scratch = sn.axes_style.origin_y.value_or(0.0);
@@ -431,7 +435,9 @@ bool draw_tick_table(const char* table_id, std::vector<Tick>& scratch) {
             std::snprintf(lbuf, sizeof(lbuf), "%s", scratch[i].label.c_str());
             ImGui::SetNextItemWidth(-FLT_MIN);
             if (ImGui::InputText("##label", lbuf, sizeof(lbuf))) {
+                // Typed, so a tick format no longer replaces it.
                 scratch[i].label = lbuf;
+                scratch[i].auto_label = false;
                 changed = true;
             }
 
@@ -995,12 +1001,19 @@ void draw_cosmetic_3d(CosmeticRefs& st, const RenderSnapshot3D& sn,
                 const char* id;
                 AxisScale* scale;
                 std::optional<AxisScale> AxesEdit3D::* field;
+                char* fmt;
+                std::size_t fmt_size;
+                bool* bad;
+                std::optional<std::string> AxesEdit3D::* fmt_field;
             };
             auto& c = st.cosmetic;
             const ScaleAxis3 scale_axes[3] = {
-                {"X", &c.xscale_local, &AxesEdit3D::xscale},
-                {"Y", &c.yscale_local, &AxesEdit3D::yscale},
-                {"Z", &c.zscale_local, &AxesEdit3D::zscale},
+                {"X", &c.xscale_local, &AxesEdit3D::xscale, c.xfmt_buf, sizeof(c.xfmt_buf), &c.xfmt_bad,
+                 &AxesEdit3D::xtick_format},
+                {"Y", &c.yscale_local, &AxesEdit3D::yscale, c.yfmt_buf, sizeof(c.yfmt_buf), &c.yfmt_bad,
+                 &AxesEdit3D::ytick_format},
+                {"Z", &c.zscale_local, &AxesEdit3D::zscale, c.zfmt_buf, sizeof(c.zfmt_buf), &c.zfmt_bad,
+                 &AxesEdit3D::ztick_format},
             };
             if (begin_field_table("scale3d", 2)) {
                 for (const ScaleAxis3& a : scale_axes) {
@@ -1026,6 +1039,18 @@ void draw_cosmetic_3d(CosmeticRefs& st, const RenderSnapshot3D& sn,
                                 push_scale();
                             }
                         }
+                    }
+                    field_row("Format");
+                    // As the 2D Format row: red while refused, sent once accepted.
+                    if (*a.bad) ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.55f, 0.15f, 0.15f, 1.0f));
+                    const bool typed = ImGui::InputTextWithHint("##fmt", "%g", a.fmt, a.fmt_size);
+                    if (*a.bad) ImGui::PopStyleColor();
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("printf for one number: %%.2f, %%.0f%%%%, %%.1e ... Empty = the scale's default.");
+                    if (typed) {
+                        const std::string f = a.fmt;
+                        *a.bad = !f.empty() && !tick_format_ok(f);
+                        if (!*a.bad) edit_box.update3d(idx, [&](AxesEdit3D& e){ e.*a.fmt_field = f; });
                     }
                     ImGui::PopID();
                 }

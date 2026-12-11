@@ -1093,6 +1093,17 @@ namespace sextant {
         Axes3D& set_zticks(std::span<const double> positions,
                            std::vector<std::string> labels = {});
 
+        // The axis' tick label format, as Axes::set_xtick_format(): one %f, %F,
+        // %e, %E, %g or %G plus any %% and text ("%.1f", "%.0f%%", "$%.2g$ m"),
+        // used for the generated labels and set_xticks() positions given
+        // without one. Throws std::invalid_argument otherwise. Empty restores
+        // the scale's default ("%g", powers on log and symlog).
+        Axes3D& set_xtick_format(std::string_view fmt);
+
+        Axes3D& set_ytick_format(std::string_view fmt);
+
+        Axes3D& set_ztick_format(std::string_view fmt);
+
         // Grid lines on the three back panes at the tick positions. On by default.
         Axes3D& grid(bool enable = true, GridOptions opts = {});
 

@@ -11,6 +11,7 @@
 #include "style_file.h"
 #include "sextant/figure.h"
 #include "tick.h"
+#include "ticker.h"
 #include "yaml_describe.h"
 #include "yaml_io.h"
 
@@ -277,6 +278,24 @@ void scale_read(const Node& n, std::optional<AxisScale>& dst, Issues& is, const 
     }
 }
 
+// A tick format, checked as the setters check it (tick_format_ok()): one they
+// would refuse is reported and leaves the current one.
+bool format_read(Obj& o, std::string_view k, std::string& dst) {
+    std::string v;
+    if (!o.leaf(k, v)) return false;
+    if (!v.empty() && !tick_format_ok(v)) {
+        o.is.add(o.sub(k) + ": \"" + v + "\" is not one %f/%e/%g conversion and text");
+        return false;
+    }
+    dst = std::move(v);
+    return true;
+}
+
+void format_read(Obj& o, std::string_view k, std::optional<std::string>& dst) {
+    std::string v;
+    if (format_read(o, k, v)) dst = std::move(v);
+}
+
 Node aspect_node(const AxesAspect& a) {
     Node m = Node::make_map();
     put(m, "ratio", a.ratio);
@@ -475,8 +494,8 @@ void axes2d_read(Obj& o, const D& cur, AxesEdit& e) {
     look_read(o, cur, e);
     if (const Node* n = o.at("xscale")) scale_read(*n, e.xscale, o.is, o.sub("xscale"));
     if (const Node* n = o.at("yscale")) scale_read(*n, e.yscale, o.is, o.sub("yscale"));
-    o.set("xtick_format", e.xtick_format);
-    o.set("ytick_format", e.ytick_format);
+    format_read(o, "xtick_format", e.xtick_format);
+    format_read(o, "ytick_format", e.ytick_format);
     if (const Node* n = o.at("aspect")) aspect_read(*n, e.aspect, o.is, o.sub("aspect"));
     o.set("axis_on", e.axis_on);
 }
@@ -537,7 +556,7 @@ void polar_read(Obj& o, const P& cur, AxesEdit& e) {
     double rl = cur.style.rlabel_position;
     if (o.leaf("rlabel_position", rl)) s().rlabel_position = rl;
     std::string fmt = cur.style.rtick_format;
-    if (o.leaf("rtick_format", fmt)) s().rtick_format = fmt;
+    if (format_read(o, "rtick_format", fmt)) s().rtick_format = fmt;
     if (const Node* n = o.at("rticks"))
         if (auto t = ticks_read(*n, o.is, o.sub("rticks")))
             s().rticks_override = t->empty() ? std::nullopt : std::optional(std::move(*t));
@@ -575,6 +594,9 @@ Node axes3d_node(const A3& d, bool state) {
     m.add("xscale", scale_node(d.xscale));
     m.add("yscale", scale_node(d.yscale));
     m.add("zscale", scale_node(d.zscale));
+    put(m, "xtick_format", d.xtick_format);
+    put(m, "ytick_format", d.ytick_format);
+    put(m, "ztick_format", d.ztick_format);
 
     if (d.plane_count() > 0) {
         Node planes = Node::make_seq();
@@ -625,6 +647,9 @@ void axes3d_read(Obj& o, const A3& cur, AxesEdit3D& e) {
     if (const Node* n = o.at("xscale")) scale_read(*n, e.xscale, o.is, o.sub("xscale"));
     if (const Node* n = o.at("yscale")) scale_read(*n, e.yscale, o.is, o.sub("yscale"));
     if (const Node* n = o.at("zscale")) scale_read(*n, e.zscale, o.is, o.sub("zscale"));
+    format_read(o, "xtick_format", e.xtick_format);
+    format_read(o, "ytick_format", e.ytick_format);
+    format_read(o, "ztick_format", e.ztick_format);
 
     if (const Node* pn = o.at("planes")) {
         const std::string here = o.sub("planes");

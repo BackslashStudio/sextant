@@ -3,7 +3,8 @@
 // box, the panel's edit lane and the style file; and per kind (scatter3d, line3d,
 // surface, surface_tri, bar3d, error bars, quiver3d, planes) a check that it sits
 // where the log scale, not the linear one, puts it, and that a value the log axis
-// can't place is dropped or stands on the axis' low end. Part of sextant_layout_test.
+// can't place is dropped or stands on the axis' low end; minor ticks and the
+// tick format. Part of sextant_layout_test.
 #include "layout_test.h"
 #include "axis_limits.h"
 #include "figure_impl.h"
@@ -1066,5 +1067,169 @@ namespace lt {
         };
         check(minors(1e9, 1e9) == 0 && minors(100.0, 100.0) == 98,
               "minor ticks: none above base 100, every integer multiple up to it");
+    }
+    void test_scale3d_format() {
+        std::printf("\n[3D tick format]\n");
+
+        const auto labels = [](const std::vector<Tick>& t) {
+            std::vector<std::string> v;
+            for (const Tick& k: t) v.push_back(k.label);
+            return v;
+        };
+        const auto formatted = [](const std::vector<Tick>& t, const char* fmt) {
+            bool ok = !t.empty();
+            for (const Tick& k: t) ok = ok && k.label == format_tick(fmt, k.value);
+            return ok;
+        };
+        const auto box_of = [](const FigureSnapshot& s) {
+            return *compute_figure_layout(s, 480, 400).cells[0].box3d;
+        };
+
+        // ---- The setters: the format reaches each axis' labels, empty restores the default.
+        auto fig = Figure::create({.width = 480, .height = 400});
+        auto ax = fig->add_subplot3d(1, 1, 1);
+        ax->set_xlim(0.0, 1.0).set_ylim(0.0, 1.0).set_zlim(0.0, 1.0);
+        const Box3DLayout plain = box_of(*snap_of(*fig));
+        ax->set_ztick_format("%.1f");
+        {
+            const auto s = snap_of(*fig);
+            const Box3DLayout b = box_of(*s);
+            check(s->axes[0].snap3d()->ztick_format == "%.1f", "3D format: the snapshot carries it");
+            check(formatted(b.zticks, "%.1f") && labels(b.zticks) != labels(plain.zticks),
+                  "3D format: set_ztick_format(\"%.1f\") labels z's ticks 0.0, 0.2 ...");
+            check(labels(b.xticks) == labels(plain.xticks) && labels(b.yticks) == labels(plain.yticks),
+                  "3D format: x and y keep \"%g\"");
+        }
+        ax->set_xtick_format("%.2f").set_ytick_format("$%.0f$%%");
+        {
+            const Box3DLayout b = box_of(*snap_of(*fig));
+            check(formatted(b.xticks, "%.2f") && formatted(b.yticks, "$%.0f$%%"),
+                  "3D format: each axis takes its own, math and %% included");
+        }
+
+        // ---- Refusals: 2D's grammar and throw; a refused call changes nothing.
+        bool all_throw = true;
+        for (const char* f: {"%d", "%s", "%.1f %.1f", "no conversion", "%", "%.1f%", "%lf", "%*f"})
+            all_throw = all_throw && throws([&] { ax->set_xtick_format(f); }) &&
+                        throws([&] { ax->set_ytick_format(f); }) && throws([&] { ax->set_ztick_format(f); });
+        check(all_throw, "3D format: %d, %s, two conversions, none, a dangling % ... throw on every axis");
+        {
+            const RenderSnapshot3D& r = *snap_of(*fig)->axes[0].snap3d();
+            check(r.xtick_format == "%.2f" && r.ytick_format == "$%.0f$%%" && r.ztick_format == "%.1f",
+                  "3D format: a refused format leaves the one set");
+        }
+        ax->set_xtick_format("").set_ytick_format("").set_ztick_format("");
+        {
+            const Box3DLayout b = box_of(*snap_of(*fig));
+            check(labels(b.xticks) == labels(plain.xticks) && labels(b.zticks) == labels(plain.zticks),
+                  "3D format: empty restores \"%g\"");
+        }
+        ax->set_ztick_format("%.1f");
+        ax->cla();
+        check(snap_of(*fig)->axes[0].snap3d()->ztick_format.empty(), "3D format: cla() clears it");
+
+        // ---- Log: the format replaces the power labels; set_zticks() labels stay.
+        {
+            FigureSnapshot fs = fixed(0.0, 1.0, 0.0, 1.0, 1.0, 1e4, {}, {}, log10s());
+            const Box3DLayout pw = box_of(fs);
+            check(!pw.zticks.empty() && pw.zticks[2].label.find("10^{") != std::string::npos,
+                  "3D format: a log z labels powers by default");
+            fs.axes[0].snap3d()->ztick_format = "%.0e";
+            const Box3DLayout b = box_of(fs);
+            check(values(b.zticks) == values(pw.zticks) && formatted(b.zticks, "%.0e") && b.zticks[2].label == "1e+02",
+                  "3D format: on log the format replaces the power labels, positions unchanged");
+
+            const double pos[] = {10.0, 100.0, 1000.0};
+            fs.axes[0].snap3d()->zticks_override = make_tick_override(pos, {"ten"});
+            check(labels(box_of(fs).zticks) == std::vector<std::string>{"ten", "1e+02", "1e+03"},
+                  "3D format: set_zticks() positions without a label take it, a given label stays");
+        }
+
+        // ---- PNG and SVG: a formatted axis draws as the same labels given by hand.
+        // 1: by the format, 2: the same labels through set_zticks(), 0: neither.
+        const auto make = [](int by_format) {
+            auto f = Figure::create({.width = 480, .height = 400});
+            auto a = f->add_subplot3d(1, 1, 1);
+            a->set_xlim(0.0, 1.0).set_ylim(0.0, 1.0).set_zscale(Scale::Log).set_zlim(1.0, 1000.0);
+            const double pos[] = {1.0, 10.0, 100.0, 1000.0};
+            if (by_format == 1) a->set_ztick_format("%.1f");
+            if (by_format == 2) a->set_zticks(pos, {"1.0", "10.0", "100.0", "1000.0"});
+            return f;
+        };
+        auto by_fmt = make(1), by_hand = make(2), unformatted = make(0);
+        const auto sf = snap_of(*by_fmt);
+        const Box3DLayout bf = box_of(*sf);
+        const Box3DPlan plan = plan_box3d(bf.proj, *sf->axes[0].snap3d(), bf.xticks, bf.yticks, bf.zticks, bf.minors);
+        const std::string svg = render_figure_svg(*sf, 480, 400);
+        bool in_svg = false;
+        for (const auto& lb: plan.tick_labels)
+            if (lb.text == "100.0") in_svg = svg.find(">100.0</text>") != std::string::npos;
+        check(in_svg, "3D format: the SVG writes the formatted label");
+        check(svg == render_figure_svg(*snap_of(*by_hand), 480, 400),
+              "3D format: the SVG matches the same labels given through set_zticks()");
+        const RgbaImage png = by_fmt->render_rgba();
+        check(same_render(png, by_hand->render_rgba()), "3D format: so does the PNG");
+        check(!same_render(png, unformatted->render_rgba(), true), "3D format: and both differ from the power labels");
+
+        // ---- The panel's edit lane, its undo, and the style file.
+        auto efig = Figure::create({.width = 480, .height = 400});
+        auto eax = efig->add_subplot3d(1, 1, 1);
+        eax->set_xlim(0.0, 1.0).set_ylim(0.0, 1.0).set_zlim(0.0, 1.0);
+        auto& fi = detail::FigureAccess::impl(*efig);
+        fi.host_frame();
+        fi.edit_box.update3d(1, [](AxesEdit3D& e) { e.ztick_format = std::string("%.2f"); });
+        FigureEdits inv;
+        const auto s1 = fi.host_frame(&inv);
+        check(s1->axes[0].snap3d()->ztick_format == "%.2f" && formatted(box_of(*s1).zticks, "%.2f"),
+              "3D format: the panel's edit reaches the snapshot and the labels");
+        check(inv.per_axes3d.size() == 1 && inv.per_axes3d[0].second.ztick_format &&
+                  inv.per_axes3d[0].second.ztick_format->empty(),
+              "3D format: the inverse holds the old (empty) format");
+        const FigureEdits redo = fi.apply_edits(inv);
+        check(fi.snapshot_box.load()->axes[0].snap3d()->ztick_format.empty(), "3D format: undo restores it");
+        fi.apply_edits(redo);
+        fi.apply_edits_and_publish();
+        check(fi.snapshot_box.load()->axes[0].snap3d()->ztick_format == "%.2f",
+              "3D format: redo re-does it and the journal keeps it");
+
+        eax->set_xtick_format("%.1e");
+        const std::string text = efig->style_yaml();
+        check(text.find("ztick_format") != std::string::npos && text.find("xtick_format") != std::string::npos,
+              "3D format: the style file writes the formats");
+        auto f2 = Figure::create({.width = 480, .height = 400});
+        auto a2 = f2->add_subplot3d(1, 1, 1);
+        const auto msgs = f2->apply_style_yaml(text);
+        for (const std::string& m: msgs) std::printf("    %s\n", m.c_str());
+        const RenderSnapshot3D& r2 = *snap_of(*f2)->axes[0].snap3d();
+        check(msgs.empty() && r2.ztick_format == "%.2f" && r2.xtick_format == "%.1e" && f2->style_yaml() == text,
+              "3D format: and round-trips");
+
+        // A file's format the setter would refuse is reported and not applied, 3D, 2D and polar alike.
+        const auto refused = [](const std::string& yaml, const std::string& key) {
+            std::string bad = yaml;
+            const std::size_t k = bad.find(key + ":");
+            if (k == std::string::npos) return std::string{};
+            const std::size_t eol = bad.find('\n', k);
+            bad.replace(k, eol - k, key + ": \"%s\"");
+            return bad;
+        };
+        auto f3 = Figure::create({.width = 480, .height = 400});
+        auto a3 = f3->add_subplot3d(1, 1, 1);
+        a3->set_ztick_format("%.3f");
+        const std::string bad3 = refused(f3->style_yaml(), "ztick_format");
+        const auto m3 = f3->apply_style_yaml(bad3);
+        check(!bad3.empty() && m3.size() == 1 && m3[0].find("ztick_format") != std::string::npos &&
+                  snap_of(*f3)->axes[0].snap3d()->ztick_format == "%.3f",
+              "3D format: a file's \"%s\" is reported and leaves the axis' format");
+
+        auto f4 = Figure::create({.width = 480, .height = 400});
+        auto a4 = f4->add_subplot(1, 2, 1);
+        a4->set_xtick_format("%.1f");
+        auto p4 = f4->add_subplot_polar(1, 2, 2);
+        p4->set_rtick_format("%.1f");
+        std::string bad4 = refused(refused(f4->style_yaml(), "xtick_format"), "rtick_format");
+        const auto m4 = f4->apply_style_yaml(bad4);
+        check(!bad4.empty() && m4.size() == 2 && f4->style_yaml().find("\"%s\"") == std::string::npos,
+              "style file: a 2D or polar format the setter would refuse is reported, not applied");
     }
 } // namespace lt

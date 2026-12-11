@@ -59,6 +59,8 @@ namespace sextant {
         StyleStamps style_stamps;
 
         std::optional<std::vector<Tick>> xticks_override, yticks_override, zticks_override;
+        // set_xtick_format()/...; empty = the scale's default.
+        std::string xtick_format, ytick_format, ztick_format;
 
         // Caller-thread side of RenderSnapshot3D's plane accessors. Plane2D::Impl
         // and PlaneSnapshot share member names so one edit body writes both.
@@ -175,6 +177,9 @@ namespace sextant {
             s.xticks_override = xticks_override;
             s.yticks_override = yticks_override;
             s.zticks_override = zticks_override;
+            s.xtick_format = xtick_format;
+            s.ytick_format = ytick_format;
+            s.ztick_format = ztick_format;
             return s;
         }
     };
