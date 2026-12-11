@@ -704,12 +704,16 @@ void draw_cosmetic_3d(CosmeticRefs& st, const RenderSnapshot3D& sn,
                                 e.camera_seen = sn.camera_stamp;
                             }); };
     auto push_box    = [&]{ edit_box.update3d(idx, [&](AxesEdit3D& e){ e.box_style = st.cosmetic.box3d_local; }); };
-    // Clamped: Axes3D::set_box_aspect() rejects non-positive sides.
+    // Clamped: Axes3D::set_box_aspect() rejects non-positive sides. Like the
+    // setter, back to Aspect3D::Auto (one edit, so one undo restores both).
     auto push_aspect = [&]{
         st.cosmetic.aspect_local.x = std::clamp(st.cosmetic.aspect_local.x, 0.05, 20.0);
         st.cosmetic.aspect_local.y = std::clamp(st.cosmetic.aspect_local.y, 0.05, 20.0);
         st.cosmetic.aspect_local.z = std::clamp(st.cosmetic.aspect_local.z, 0.05, 20.0);
-        edit_box.update3d(idx, [&](AxesEdit3D& e){ e.aspect = st.cosmetic.aspect_local; });
+        edit_box.update3d(idx, [&](AxesEdit3D& e){
+            e.aspect = st.cosmetic.aspect_local;
+            e.aspect_mode = Aspect3D::Auto;
+        });
     };
 
     // Five groups:
@@ -771,13 +775,57 @@ void draw_cosmetic_3d(CosmeticRefs& st, const RenderSnapshot3D& sn,
             split_next();
             if (drag_double("##aspz", &st.cosmetic.aspect_local.z, 0.005f, "z %.2f")) push_aspect();
             split_end();
+            // Axes3D::set_aspect(): Equal sizes the box from the limits; the
+            // sides above are Auto's (and set_box_aspect() returns to it).
+            field_row("Equal");
+            {
+                static const char* const kModes[] = {"Off", "x y z", "x y", "x z", "y z"};
+                int m = static_cast<int>(sn.aspect_mode);
+                if (ImGui::Combo("##aspmode", &m, kModes, IM_ARRAYSIZE(kModes)))
+                    edit_box.update3d(idx, [&](AxesEdit3D& e){ e.aspect_mode = static_cast<Aspect3D>(m); });
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("One unit as long on the named axes (a decade on log); the limits stay.");
+            }
             field_row("Margin");
             if (drag_float("##boxmargin", &st.cosmetic.box3d_local.margin, 0.0f, 0.45f, 0.001f, "%.3f")) push_box();
             end_field_table();
         }
         // Chosen, not measured: 3D label positions depend on the camera fit.
         ImGui::TextDisabled("Margin reserves room for labels, which move with the camera.");
-        if (ImGui::Checkbox("Panes", &st.cosmetic.box3d_local.panes)) push_box();
+        // Box3DStyle::pane_xy, ...: the camera picks which face is the back one.
+        // Shown from the snapshot and sent as one pane changed over the pending
+        // box (else the drawn one), so a newer set_box_visible() on another
+        // pane is not overwritten by the selection-time copy.
+        if (begin_field_table("panes3d", 3)) {
+            auto pane = [&](const char* id, bool Box3DStyle::*f) {
+                bool on = sn.box_style.*f;
+                if (!ImGui::Checkbox(id, &on)) return;
+                st.cosmetic.box3d_local.*f = on;
+                edit_box.update3d(idx, [&](AxesEdit3D& e){
+                    Box3DStyle b = e.box_style ? *e.box_style : sn.box_style;
+                    b.*f = on;
+                    e.box_style = b;
+                });
+            };
+            field_row("Pane xy");
+            pane("##panexy", &Box3DStyle::pane_xy);
+            field_next("yz");
+            pane("##paneyz", &Box3DStyle::pane_yz);
+            field_next("zx");
+            pane("##panezx", &Box3DStyle::pane_zx);
+            end_field_table();
+        }
+        // Axes3D::set_xaxis_visible(), ...: line, ticks, labels, title, grid.
+        if (begin_field_table("axes3don", 3)) {
+            field_row("Axis x");
+            bool x = sn.xaxis_on, y = sn.yaxis_on, z = sn.zaxis_on;
+            if (ImGui::Checkbox("##xaxis3d", &x)) edit_box.update3d(idx, [&](AxesEdit3D& e){ e.xaxis_on = x; });
+            field_next("y");
+            if (ImGui::Checkbox("##yaxis3d", &y)) edit_box.update3d(idx, [&](AxesEdit3D& e){ e.yaxis_on = y; });
+            field_next("z");
+            if (ImGui::Checkbox("##zaxis3d", &z)) edit_box.update3d(idx, [&](AxesEdit3D& e){ e.zaxis_on = z; });
+            end_field_table();
+        }
         if (begin_field_table("boxcol", 2)) {
             field_row("Color");
             if (color_swatch("##panecol", st.cosmetic.box3d_local.pane_color)) push_box();
@@ -1752,13 +1800,34 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
             end_field_table();
         }
         // Axes::set_axis_visible(), this layer's own.
-        if (begin_field_table("axison", 2)) {
+        if (begin_field_table("axison", polar ? 1 : 3)) {
             field_row("Axis");
             bool on = cur2d->axis_on;
             if (ImGui::Checkbox("##axison", &on))
-                edit_box.update(idx, [&](AxesEdit& e) { e.axis_on = on; });
+                // As the setter: both axes with it.
+                edit_box.update(idx, [&](AxesEdit& e) { e.axis_on = e.xaxis_on = e.yaxis_on = on; });
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Off hides the spines, ticks, axis titles, grid and background.");
+            // Axes::set_xaxis_visible()/set_yaxis_visible(); a twin's shared
+            // axis is the host's, so it shows its own only.
+            ImGui::BeginDisabled(!cur2d->axis_on);
+            if (!polar && layer != kLayerTwinX) {
+                field_next("X");
+                bool x = cur2d->xaxis_on;
+                if (ImGui::Checkbox("##xaxison", &x))
+                    edit_box.update(idx, [&](AxesEdit& e) { e.xaxis_on = x; });
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Off hides this axis' spine, ticks, labels, title and grid lines.");
+            }
+            if (!polar && layer != kLayerTwinY) {
+                field_next("Y");
+                bool y = cur2d->yaxis_on;
+                if (ImGui::Checkbox("##yaxison", &y))
+                    edit_box.update(idx, [&](AxesEdit& e) { e.yaxis_on = y; });
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Off hides this axis' spine, ticks, labels, title and grid lines.");
+            }
+            ImGui::EndDisabled();
             end_field_table();
         }
         // A polar axes' frame (PolarAxes): where θ = 0 sits and turns, and the

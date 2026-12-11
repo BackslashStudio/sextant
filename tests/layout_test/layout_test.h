@@ -332,6 +332,7 @@ namespace lt {
     void test_axes3d_projection();
 
     void test_axes3d_box_plan();
+    void test_axes3d_visibility();
 
     void test_axes3d_limits_rescale_not_resize();
 

@@ -473,10 +473,11 @@ Node axes2d_node(const D& d, bool state, int layer) {
     if (y) m.add("yscale", scale_node(d.yscale));
     if (x) put(m, "xtick_format", d.xtick_format);
     if (y) put(m, "ytick_format", d.ytick_format);
-    if (host) {
-        m.add("aspect", aspect_node(d.aspect));
-        put(m, "axis_on", d.axis_on);
-    }
+    if (host) m.add("aspect", aspect_node(d.aspect));
+    // A twin's too: whole off keeps the host's spine, its own axis off does not.
+    put(m, "axis_on", d.axis_on);
+    if (x) put(m, "xaxis_on", d.xaxis_on);
+    if (y) put(m, "yaxis_on", d.yaxis_on);
     Node plots = plots_node(d);
     if (!plots.map.empty()) m.add("plots", std::move(plots));
     return m;
@@ -498,6 +499,8 @@ void axes2d_read(Obj& o, const D& cur, AxesEdit& e) {
     format_read(o, "ytick_format", e.ytick_format);
     if (const Node* n = o.at("aspect")) aspect_read(*n, e.aspect, o.is, o.sub("aspect"));
     o.set("axis_on", e.axis_on);
+    o.set("xaxis_on", e.xaxis_on);
+    o.set("yaxis_on", e.yaxis_on);
 }
 
 template <class P>
@@ -590,6 +593,10 @@ Node axes3d_node(const A3& d, bool state) {
     put_section(m, "axes_style", d.axes_style);
     put_section(m, "box_style", d.box_style);
     put_section(m, "aspect", d.aspect);
+    put(m, "aspect_mode", d.aspect_mode);
+    put(m, "xaxis_on", d.xaxis_on);
+    put(m, "yaxis_on", d.yaxis_on);
+    put(m, "zaxis_on", d.zaxis_on);
     put_section(m, "camera", d.camera);
     m.add("xscale", scale_node(d.xscale));
     m.add("yscale", scale_node(d.yscale));
@@ -623,6 +630,32 @@ Node axes3d_node(const A3& d, bool state) {
     return m;
 }
 
+// box_style, taking a file from before 1.4.1: its `panes: b` is all three
+// panes (pane_xy, pane_yz, pane_zx), each unless the file names it too.
+void box_style_read(Obj& o, const Box3DStyle& cur, std::optional<Box3DStyle>& dst) {
+    const Node* n = o.at("box_style");
+    if (!n) return;
+    const Node* legacy = n->is_map() ? n->find("panes") : nullptr;
+    if (!legacy) {
+        o.section("box_style", cur, dst);
+        return;
+    }
+    Node copy = *n;
+    std::erase_if(copy.map, [](const auto& kv) { return kv.first == "panes"; });
+    bool on = true;
+    std::string err;
+    if (!dt::decode_leaf(*legacy, on, err)) {
+        o.is.add(join(o.sub("box_style"), "panes") + ": " + err);
+    } else {
+        for (const char* k : {"pane_xy", "pane_yz", "pane_zx"})
+            if (!copy.find(k)) copy.add(k, dt::encode_leaf(on));
+    }
+    Box3DStyle fresh{};
+    keep_data(fresh, cur);
+    read_opts(copy, fresh, o.is, o.sub("box_style"));
+    dst = fresh;
+}
+
 template <class A3>
 void axes3d_read(Obj& o, const A3& cur, AxesEdit3D& e) {
     o.set("title", e.title);
@@ -641,8 +674,12 @@ void axes3d_read(Obj& o, const A3& cur, AxesEdit3D& e) {
     o.section("legend_options", cur.legend_opts, e.legend_opts);
     o.section("colorbar_options", cur.colorbar_opts, e.colorbar_opts);
     o.section("axes_style", cur.axes_style, e.axes_style);
-    o.section("box_style", cur.box_style, e.box_style);
+    box_style_read(o, cur.box_style, e.box_style);
     o.section("aspect", cur.aspect, e.aspect);
+    o.set("aspect_mode", e.aspect_mode);
+    o.set("xaxis_on", e.xaxis_on);
+    o.set("yaxis_on", e.yaxis_on);
+    o.set("zaxis_on", e.zaxis_on);
     o.section("camera", cur.camera, e.camera);
     if (const Node* n = o.at("xscale")) scale_read(*n, e.xscale, o.is, o.sub("xscale"));
     if (const Node* n = o.at("yscale")) scale_read(*n, e.yscale, o.is, o.sub("yscale"));

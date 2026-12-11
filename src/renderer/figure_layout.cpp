@@ -185,7 +185,12 @@ namespace sextant {
             p.minors3.x = minors_for(sty.minor_xticks, snap.xticks_override, xmin, xmax, snap.xscale);
             p.minors3.y = minors_for(sty.minor_yticks, snap.yticks_override, ymin, ymax, snap.yscale);
             p.minors3.z = minors_for(sty.minor_zticks, snap.zticks_override, zmin, zmax, snap.zscale);
-            p.tf3 = {xmin, xmax, ymin, ymax, zmin, zmax, snap.aspect, snap.xscale, snap.yscale, snap.zscale};
+            // Axes3D::set_aspect(): Equal sizes the box from the spans.
+            const BoxAspect box = box_sides(snap.aspect_mode, snap.aspect,
+                                            snap.xscale.fwd(xmax) - snap.xscale.fwd(xmin),
+                                            snap.yscale.fwd(ymax) - snap.yscale.fwd(ymin),
+                                            snap.zscale.fwd(zmax) - snap.zscale.fwd(zmin));
+            p.tf3 = {xmin, xmax, ymin, ymax, zmin, zmax, box, snap.xscale, snap.yscale, snap.zscale};
             return p;
         }
 
@@ -224,7 +229,9 @@ namespace sextant {
             }
             const auto& st = snap.axes_style;
             // Axes::set_axis_visible(false): no ticks, labels or x/y titles.
-            const bool sx = snap.axis_on && st.show_xticks, sy = snap.axis_on && st.show_yticks;
+            // set_xaxis_visible(false): the same, for that axis.
+            const bool ax = snap.axis_on && snap.xaxis_on, ay = snap.axis_on && snap.yaxis_on;
+            const bool sx = ax && st.show_xticks, sy = ay && st.show_yticks;
             const bool xl = sx && prep.xlabels, yl = sy && prep.ylabels;
             const TickLook xk = tick_look(st, TickAxis::X), yk = tick_look(st, TickAxis::Y);
             const float xlabel_lh = xl ? tallest_label(prep.xticks, st.font_path, xk.label_fontsize) : 0.0f;
@@ -268,11 +275,10 @@ namespace sextant {
             }
 
             // Titles don't move with an interior axis: they stay outside cell_a.
-            if (!snap.axis_on) return;
-            if (!snap.ytitle.empty())
+            if (ay && !snap.ytitle.empty())
                 grow(prep.ytitle_right ? m.titles.right : m.titles.left,
                      kTitleGap + title_height(snap.ytitle, st.font_path, st.ytitle_fontsize));
-            if (!snap.xtitle.empty())
+            if (ax && !snap.xtitle.empty())
                 grow(prep.xtitle_top ? m.titles.top : m.titles.bottom,
                      kTitleGap + title_height(snap.xtitle, st.font_path, st.xtitle_fontsize));
         }
@@ -1483,6 +1489,11 @@ namespace sextant {
             c.yaxis_x = c.tr.to_px(ya.pos);
             c.xaxis_interior = xa.interior;
             c.yaxis_interior = ya.interior;
+            c.axis_on = s2.axis_on;
+            c.xaxis_on = s2.axis_on && s2.xaxis_on;
+            c.yaxis_on = s2.axis_on && s2.yaxis_on;
+            c.xgrid = c.xgrid && c.xaxis_on;
+            c.ygrid = c.ygrid && c.yaxis_on;
             c.xtick_dir = xa.high ? -1.0f : 1.0f;
             c.ytick_dir = ya.high ? 1.0f : -1.0f;
 
@@ -1681,6 +1692,31 @@ namespace sextant {
             return out;
         }
     } // namespace
+
+    namespace {
+        // The edge a hidden axis lies on, off; an interior one has none.
+        void hide_axis_edges(AxesStyle& st, const CellLayout& c, bool x, bool y) {
+            if (x && !c.xaxis_on && !c.xaxis_interior) (c.xtick_dir < 0.0f ? st.spine_top : st.spine_bottom) = false;
+            if (y && !c.yaxis_on && !c.yaxis_interior) (c.ytick_dir > 0.0f ? st.spine_right : st.spine_left) = false;
+        }
+    } // namespace
+
+    AxesStyle drawn_style(const AxesStyle& st, const CellLayout& c) {
+        AxesStyle out = st;
+        out.show_xticks = out.show_xticks && c.xaxis_on;
+        out.show_yticks = out.show_yticks && c.yaxis_on;
+        return out;
+    }
+
+    AxesStyle drawn_frame_style(const AxesStyle& host, const CellLayout& c) {
+        AxesStyle out = host;
+        hide_axis_edges(out, c, true, true);
+        // A twin's own axis only: its shared one is the host's. A twin with
+        // its whole axis off keeps the edge (set_axis_visible() is the layer's).
+        for (const CellLayout& t: c.twins)
+            if (t.axis_on) hide_axis_edges(out, t, t.layer != kLayerTwinX, t.layer != kLayerTwinY);
+        return out;
+    }
 
     FigureLayout compute_figure_layout(const FigureSnapshot& fsnap, int fig_w, int fig_h,
                                        FigureMeasure* out_measure) {

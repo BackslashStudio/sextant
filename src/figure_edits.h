@@ -334,8 +334,9 @@ struct AxesEdit {
     // Axes::set_aspect() (StyleStamps::aspect). Datalim with a ratio is skipped
     // on an axes whose two axes are both shared, as the setter refuses it.
     std::optional<AxesAspect> aspect;
-    // Axes::set_axis_visible() (StyleStamps::axis).
-    std::optional<bool> axis_on;
+    // Axes::set_axis_visible(), set_xaxis_visible(), set_yaxis_visible()
+    // (StyleStamps::axis).
+    std::optional<bool> axis_on, xaxis_on, yaxis_on;
     // A polar axes' view (rotating it, the panel's θ and r fields) and its
     // rings and spokes, each whole, against polar_seen. Skipped on an axes
     // that isn't polar.
@@ -384,7 +385,11 @@ struct AxesEdit3D {
     // The camera_stamp of the snapshot it was navigated from (see TitleStamps).
     unsigned long long camera_seen = ~0ull;
     std::optional<Box3DStyle> box_style;
+    // set_box_aspect() and set_aspect(), one group (StyleStamps::aspect).
     std::optional<BoxAspect>  aspect;
+    std::optional<Aspect3D>   aspect_mode;
+    // Axes3D::set_xaxis_visible()/... (StyleStamps::axis).
+    std::optional<bool> xaxis_on, yaxis_on, zaxis_on;
 
     // Per-plane placement from the plane's Data-panel tab; entries naming a
     // plane that no longer exists are skipped.
@@ -474,6 +479,7 @@ inline bool is_navigation_only(const FigureEdits& f) {
     for (const auto& [idx, e] : f.per_axes) {
         if (e.title || e.xtitle || e.ytitle || e.grid_enabled || e.axes_style || e.grid_opts
             || e.xscale || e.yscale || e.xtick_format || e.ytick_format || e.aspect || e.axis_on
+            || e.xaxis_on || e.yaxis_on
             || e.legend_enabled || e.legend_opts || e.colorbar_opts
             || !e.plot_ops.empty() || !e.plot_styles.empty())
             return false;
@@ -484,7 +490,8 @@ inline bool is_navigation_only(const FigureEdits& f) {
             || e.xmin || e.xmax || e.ymin || e.ymax || e.zmin || e.zmax
             || e.xticks_override || e.yticks_override || e.zticks_override
             || e.axes_style || e.grid_opts || e.legend_enabled || e.legend_opts
-            || e.colorbar_opts || e.box_style || e.aspect || !e.planes.empty()
+            || e.colorbar_opts || e.box_style || e.aspect || e.aspect_mode || !e.planes.empty()
+            || e.xaxis_on || e.yaxis_on || e.zaxis_on
             || e.xscale || e.yscale || e.zscale || e.xtick_format || e.ytick_format || e.ztick_format
             || !e.bars3d.empty() || !e.surfaces.empty() || !e.scatter3d.empty()
             || !e.lines3d.empty() || !e.surface_tri.empty() || !e.texts.empty()
@@ -1743,12 +1750,22 @@ void apply_style_edits(T& dst, const E& e, E* inv = nullptr) {
             put(dst.aspect, e.aspect, undo(&E::aspect));
         if (have.axis <= seen.axis) put(dst.axis_on, e.axis_on, undo(&E::axis_on));
     }
+    if constexpr (requires { dst.xaxis_on; e.xaxis_on; })
+        if (have.axis <= seen.axis) {
+            put(dst.xaxis_on, e.xaxis_on, undo(&E::xaxis_on));
+            put(dst.yaxis_on, e.yaxis_on, undo(&E::yaxis_on));
+        }
+    if constexpr (requires { dst.zaxis_on; e.zaxis_on; })
+        if (have.axis <= seen.axis) put(dst.zaxis_on, e.zaxis_on, undo(&E::zaxis_on));
     if constexpr (requires { dst.zticks_override; e.zticks_override; })
         if (have.zticks <= seen.zticks)
             ticks(dst.zticks_override, e.zticks_override, undo(&E::zticks_override));
     if constexpr (requires { dst.box_style; e.box_style; }) {
         if (have.box <= seen.box)       put(dst.box_style, e.box_style, undo(&E::box_style));
-        if (have.aspect <= seen.aspect) put(dst.aspect,    e.aspect,    undo(&E::aspect));
+        if (have.aspect <= seen.aspect) {
+            put(dst.aspect,      e.aspect,      undo(&E::aspect));
+            put(dst.aspect_mode, e.aspect_mode, undo(&E::aspect_mode));
+        }
     }
 }
 
@@ -1913,6 +1930,14 @@ void merge_style_edits(E& dst, const E& src) {
         take_latest(dst.polar_view, src.polar_view, dst.polar_seen.view, src.polar_seen.view);
         take_latest(dst.polar_style, src.polar_style, dst.polar_seen.style, src.polar_seen.style);
     }
+    if constexpr (requires { src.xaxis_on; }) {
+        take_latest(dst.xaxis_on, src.xaxis_on, ds.axis, ss.axis);
+        take_latest(dst.yaxis_on, src.yaxis_on, ds.axis, ss.axis);
+    }
+    if constexpr (requires { src.zaxis_on; })
+        take_latest(dst.zaxis_on, src.zaxis_on, ds.axis, ss.axis);
+    if constexpr (requires { src.aspect_mode; })
+        take_latest(dst.aspect_mode, src.aspect_mode, ds.aspect, ss.aspect);
     // The 2D aspect, or the 3D box aspect.
     take_latest(dst.aspect, src.aspect, ds.aspect, ss.aspect);
     for (const PlotStyleEdit& s : src.plot_styles)
@@ -1964,6 +1989,10 @@ bool style_edits_empty(const E& e) {
     if constexpr (requires { e.axis_on; })
         empty = empty && !e.axis_on
                 && !e.polar_view && !e.polar_style;
+    if constexpr (requires { e.xaxis_on; })
+        empty = empty && !e.xaxis_on && !e.yaxis_on;
+    if constexpr (requires { e.zaxis_on; })
+        empty = empty && !e.zaxis_on && !e.aspect_mode;
     if constexpr (requires { e.box_style; })
         empty = empty && !e.zticks_override && !e.box_style && e.planes.empty()
                 && e.bars3d.empty() && e.surfaces.empty() && e.scatter3d.empty()
@@ -2091,6 +2120,14 @@ void compose_axes_inverse(E& older, const E& newer) {
         keep_older(older.axis_on, newer.axis_on);
         keep_older(older.polar_view, newer.polar_view);
         keep_older(older.polar_style, newer.polar_style);
+    }
+    if constexpr (requires { older.xaxis_on; }) {
+        keep_older(older.xaxis_on, newer.xaxis_on);
+        keep_older(older.yaxis_on, newer.yaxis_on);
+    }
+    if constexpr (requires { older.zaxis_on; }) {
+        keep_older(older.zaxis_on, newer.zaxis_on);
+        keep_older(older.aspect_mode, newer.aspect_mode);
     }
     older.plot_ops.insert(older.plot_ops.begin(), newer.plot_ops.begin(), newer.plot_ops.end());
     edits_detail::compose_entries(older.plot_styles, newer.plot_styles,

@@ -180,12 +180,27 @@ void Axes::Impl::set_twin_style(const AxesStyle& s) {
 }
 
 Axes& Axes::set_axis_visible(bool on) {
-    d->axis_on = on;
+    d->axis_on = d->xaxis_on = d->yaxis_on = on;
     d->style_stamps.axis = next_snapshot_generation();
     return *this;
 }
 
 bool Axes::axis_visible() const { return d->axis_on; }
+
+Axes& Axes::set_xaxis_visible(bool on) {
+    d->xaxis_on = on;
+    d->style_stamps.axis = next_snapshot_generation();
+    return *this;
+}
+
+Axes& Axes::set_yaxis_visible(bool on) {
+    d->yaxis_on = on;
+    d->style_stamps.axis = next_snapshot_generation();
+    return *this;
+}
+
+bool Axes::xaxis_visible() const { return d->xaxis_on; }
+bool Axes::yaxis_visible() const { return d->yaxis_on; }
 
 std::shared_ptr<Axes> Axes::twinx() { return d->make_twin(true, "Axes::twinx"); }
 std::shared_ptr<Axes> Axes::twiny() { return d->make_twin(false, "Axes::twiny"); }

@@ -1358,12 +1358,14 @@ static void emit_spines(std::ostringstream& o, const SvgAxesData& d) {
 static void emit_interior_axes(std::ostringstream& o, const SvgAxesData& d) {
     const AxesStyle& st = d.axes_style;
     const PlotRect&  r  = d.layout.frame;
-    if (!d.layout.xaxis_interior && !d.layout.yaxis_interior) return;
+    const bool xi = d.layout.xaxis_interior && d.layout.xaxis_on;
+    const bool yi = d.layout.yaxis_interior && d.layout.yaxis_on;
+    if (!xi && !yi) return;
 
     o << "  <path d=\"";
-    if (d.layout.xaxis_interior)
+    if (xi)
         o << "M" << r.x << " " << d.layout.xaxis_y << "H" << r.x + r.w << " ";
-    if (d.layout.yaxis_interior)
+    if (yi)
         o << "M" << d.layout.yaxis_x << " " << r.y << "V" << r.y + r.h << " ";
     o << "\" fill=\"none\" stroke=\"" << rgb(st.spine_color)
       << "\" stroke-opacity=\"" << st.spine_color.a

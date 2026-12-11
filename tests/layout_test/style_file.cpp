@@ -218,6 +218,66 @@ namespace lt {
             check(throws_invalid([&] { f->apply_style_yaml("sextant_style: abc\n"); }), "document: a bad version throws");
         }
 
+        // A file from before 1.4.1: box_style's `panes` is all three panes,
+        // each unless the file names it; the new keys round-trip.
+        {
+            auto f = Figure::create();
+            auto ax = f->add_subplot3d(1, 1, 1);
+            const std::string head = "sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes3d\n    box_style:\n";
+            auto msgs = f->apply_style_yaml(head + "      panes: false\n");
+            check(msgs.empty(), "legacy panes: applies clean");
+            check(!ax->box_visible(PlaneOrientation::XY) && !ax->box_visible(PlaneOrientation::YZ)
+                      && !ax->box_visible(PlaneOrientation::ZX),
+                  "legacy panes: false hides all three panes");
+            msgs = f->apply_style_yaml(head + "      panes: false\n      pane_zx: true\n");
+            check(msgs.empty() && !ax->box_visible(PlaneOrientation::XY) && ax->box_visible(PlaneOrientation::ZX),
+                  "legacy panes: a pane the file names wins");
+            msgs = f->apply_style_yaml(head + "      panes: maybe\n");
+            check(joined(msgs).find("box_style.panes") != std::string::npos, "legacy panes: a bad value is named");
+
+            auto g = Figure::create();
+            auto bx = g->add_subplot3d(1, 1, 1);
+            bx->set_box_visible(PlaneOrientation::YZ, false).set_zaxis_visible(false).set_aspect(Aspect3D::EqualXZ);
+            const std::string text = g->style_yaml();
+            check(text.find("panes:") == std::string::npos, "new files: no legacy panes key");
+            auto h = Figure::create();
+            auto hx = h->add_subplot3d(1, 1, 1);
+            check(h->apply_style_yaml(text).empty() && !hx->box_visible(PlaneOrientation::YZ)
+                      && hx->box_visible(PlaneOrientation::XY) && !hx->zaxis_visible() && hx->xaxis_visible()
+                      && hx->aspect() == Aspect3D::EqualXZ,
+                  "3D panes, axes and aspect round-trip");
+
+            auto p = Figure::create();
+            auto px = p->add_subplot(1, 1, 1);
+            px->set_yaxis_visible(false);
+            auto q = Figure::create();
+            auto qx = q->add_subplot(1, 1, 1);
+            check(q->apply_style_yaml(p->style_yaml()).empty() && !qx->yaxis_visible() && qx->xaxis_visible(),
+                  "2D per-axis visibility round-trips");
+
+            // A twin: whole off (the host's spine stays) and its own axis off
+            // (it goes) are different, and each round-trips as itself.
+            auto twin_pair = [](bool whole) {
+                auto tf = Figure::create();
+                auto host = tf->add_subplot(1, 1, 1);
+                host->line(V{1, 2, 3}, V{1, 2, 3});
+                auto t = host->twinx();
+                t->line(V{1, 2, 3}, V{10, 30, 20});
+                if (whole) t->set_axis_visible(false);
+                else t->set_yaxis_visible(false);
+                return std::pair{tf, t};
+            };
+            for (bool whole : {true, false}) {
+                auto [src, st] = twin_pair(whole);
+                auto [dst, dt] = twin_pair(false);
+                dt->set_yaxis_visible(true);
+                check(dst->apply_style_yaml(src->style_yaml()).empty()
+                          && dt->axis_visible() == st->axis_visible() && dt->yaxis_visible() == st->yaxis_visible()
+                          && dst->render_svg().svg == src->render_svg().svg,
+                      whole ? "twin whole-off round-trips as whole-off" : "twin y-off round-trips as y-off");
+            }
+        }
+
         // The window's side: the same files from a published snapshot, edits
         // through the edit box (File > Export Style / Import Style).
         {

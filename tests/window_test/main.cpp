@@ -3855,6 +3855,186 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     printf("[main] animation done\n");
 }
 
+// ColorNorm on the 3D colormapped kinds (surface, surface_tri, scatter3d,
+// line3d). What to look for, in the window, PNG and SVG alike:
+//   1. surface, log norm 1..1e4: the faint shoulders show as well as the peak;
+//      the colorbar is log;
+//   2. the same heights, linear: only the peak is coloured above the floor;
+//   3. surface_tri, two-slope at 0 on RdBu: the palette's near-white middle
+//      (under the shading) where the sheet crosses z = 0, though the range is
+//      -1..4;
+//   4. scatter3d, log norm: points over four decades in even colour steps; the
+//      three with value <= 0 (at the cloud's top) are not drawn, hover skips them;
+//   5. line3d, boundary norm 0/1/2/3/4: hard colour steps along the helix, a
+//      stepped colorbar; the stretch with value above 4 is not drawn;
+//   6. surface, boundary norm with `edgecolor`: banded cells, the wireframe
+//      kept beside the cells that are not drawn (a cell's mean height outside
+//      -2..2).
+[[maybe_unused]] static void part_norm3d() {
+    using V = std::vector<double>;
+    using sextant::ColorNorm;
+    using sextant::PlaneOrientation;
+    auto fig = sextant::Figure::create({.width = 1700, .height = 950, .title = "3D colour norms"});
+    fig->suptitle("ColorNorm on surface, surface_tri, scatter3d and line3d");
+
+    V u, v, h;
+    for (int i = 0; i < 41; ++i) u.push_back(-3.0 + 6.0 * i / 40.0);
+    v = u;
+    for (double a: u)
+        for (double b: v)
+            h.push_back(1.0 + 1e4 * std::exp(-(a * a + b * b) / 0.4)
+                        + 30.0 * std::exp(-((a - 1.8) * (a - 1.8) + b * b) / 0.5)
+                        + 300.0 * std::exp(-((a + 1.5) * (a + 1.5) + (b - 1.5) * (b - 1.5)) / 0.3));
+    fig->add_subplot3d(2, 3, 1)
+            ->surface(PlaneOrientation::XY, u, v, h, {.colormap = true, .norm = ColorNorm::log(), .colorbar = true,
+                                                      .name = "height (log)"})
+            .set_title("surface, log norm: shoulders at 30 and 300 show");
+    fig->add_subplot3d(2, 3, 2)
+            ->surface(PlaneOrientation::XY, u, v, h, {.colormap = true, .colorbar = true, .name = "height"})
+            .set_title("the same, linear: only the peak");
+
+    { // 3 -- surface_tri, two-slope.
+        V x, y, z;
+        for (int i = 0; i < 400; ++i) {
+            const double a = 6.2831853 * (i % 20) / 20.0, r = 0.15 + 2.85 * (i / 20) / 19.0;
+            x.push_back(r * std::cos(a));
+            y.push_back(r * std::sin(a));
+            z.push_back(4.0 * std::exp(-((x.back() - 0.8) * (x.back() - 0.8) + y.back() * y.back()))
+                        - std::exp(-((x.back() + 1.2) * (x.back() + 1.2) + y.back() * y.back()) / 0.8));
+        }
+        fig->add_subplot3d(2, 3, 3)
+                ->surface_tri(x, y, z, PlaneOrientation::XY, z,
+                              {.cmap = sextant::Colormap::RdBu.reversed(), .norm = ColorNorm::two_slope(0.0f),
+                               .colorbar = true, .name = "z"})
+                .set_title("surface_tri, two-slope at 0: the middle colour at z = 0");
+    }
+    { // 4 -- scatter3d, log norm; three points <= 0 are not drawn.
+        V x, y, z, c;
+        for (int i = 0; i < 60; ++i) {
+            x.push_back(std::cos(0.7 * i) * (1.0 + i / 30.0));
+            y.push_back(std::sin(0.7 * i) * (1.0 + i / 30.0));
+            z.push_back(i / 10.0);
+            c.push_back(i < 57 ? std::pow(10.0, i / 14.0) : -1.0 * (i - 56));
+        }
+        fig->add_subplot3d(2, 3, 4)
+                ->scatter3d(x, y, z, c, {.size = 12.0f, .norm = ColorNorm::log(), .colorbar = true,
+                                         .name = "value (log)"})
+                .set_title("scatter3d, log norm: the top three (<= 0) not drawn");
+    }
+    { // 5 -- line3d, boundary norm; values above 4 are not drawn.
+        V x, y, z, c;
+        for (int i = 0; i <= 300; ++i) {
+            const double t = i / 300.0;
+            x.push_back(std::cos(12.0 * t));
+            y.push_back(std::sin(12.0 * t));
+            z.push_back(t);
+            c.push_back(4.6 * t);
+        }
+        fig->add_subplot3d(2, 3, 5)
+                ->line3d(x, y, z, c, {.linewidth = 4.0f, .norm = ColorNorm::boundaries({0.0, 1.0, 2.0, 3.0, 4.0}),
+                                      .colorbar = true, .name = "value"})
+                .set_title("line3d, boundaries 0..4: steps; above 4 not drawn");
+    }
+    { // 6 -- surface, boundary norm, with a wireframe.
+        V hh;
+        for (double a: u)
+            for (double b: v) hh.push_back(std::sin(a) * std::cos(b) * 3.0);
+        fig->add_subplot3d(2, 3, 6)
+                ->surface(PlaneOrientation::XY, u, v, hh,
+                          {.colormap = true, .cmap = sextant::Colormap::Plasma,
+                           .norm = ColorNorm::boundaries({-2.0, -1.0, 0.0, 1.0, 2.0}), .colorbar = true,
+                           .name = "height", .edges = true, .edgecolor = sextant::Color::Black,
+                           .edge_linewidth = 0.5f})
+                .set_title("surface, boundaries -2..2: bands; cells averaging past 2 not drawn");
+    }
+
+    savefig_and_check_memory(fig, "part_norm3d");
+    fig->show(true);
+}
+
+// Axis and box visibility, equal aspect (2D and 3D). What to look for:
+// Top row (2D), against cell 1 (both axes):
+//   2. set_xaxis_visible(false): the x ticks, labels, title, vertical grid and
+//      the bottom spine go; the frame grows down (and sideways only by the end
+//      labels' overhang), the background stays;
+//   3. set_yaxis_visible(false) on a twinx host's twin: the right axis goes,
+//      the host's left axis and the shared x stay;
+//   4. set_axis_visible(false): everything but the data, title and legend.
+// Bottom row (3D):
+//   5. set_zaxis_visible(false): no z line, ticks, labels, title, and no
+//      horizontal grid lines on either side pane; the panes stay;
+//   6. set_box_visible(XY, false) at azimuth -60, and 7. the same at +120: the
+//      floor or the ceiling (whichever is the back face) goes, its grid stays;
+//   8. set_aspect(Equal) over x 0..10, y 0..5, z 0..2: the box is 10:5:2.
+// The panel: the "Axis" row's X / Y boxes (2D), the 3D Equal combo, the
+// "Pane xy/yz/zx" and "Axis x/y/z" boxes do the same.
+[[maybe_unused]] static void part_axis_visibility() {
+    using V = std::vector<double>;
+    using sextant::PlaneOrientation;
+    auto fig = sextant::Figure::create({.width = 1800, .height = 950, .title = "axis visibility"});
+    fig->suptitle("set_x/y/zaxis_visible, set_box_visible, Axes3D::set_aspect");
+
+    V x, y;
+    for (int i = 0; i <= 60; ++i) {
+        x.push_back(i / 6.0);
+        y.push_back(std::sin(i / 6.0));
+    }
+    auto two_d = [&](int cell, const char* title) {
+        auto a = fig->add_subplot(2, 4, cell);
+        a->line(x, y, {.name = "sin"}).grid(true).legend();
+        a->set_title(title).set_xtitle("x title").set_ytitle("y title");
+        return a;
+    };
+    two_d(1, "both axes");
+    two_d(2, "x axis hidden: frame grows down")->set_xaxis_visible(false);
+    {
+        auto host = two_d(3, "twin's y hidden: right axis gone");
+        auto twin = host->twinx();
+        V y2;
+        for (double t: x) y2.push_back(100.0 * std::cos(t));
+        twin->line(x, y2, {.color = sextant::Color::Red, .name = "cos x100"});
+        twin->set_ytitle("twin title").set_yaxis_visible(false);
+    }
+    two_d(4, "set_axis_visible(false)")->set_axis_visible(false);
+
+    V u, v, hh;
+    for (int i = 0; i < 21; ++i) u.push_back(-2.0 + 4.0 * i / 20.0);
+    v = u;
+    for (double a: u)
+        for (double b: v) hh.push_back(std::exp(-(a * a + b * b)));
+    auto three_d = [&](int cell, const char* title) {
+        auto a = fig->add_subplot3d(2, 4, cell);
+        a->surface(PlaneOrientation::XY, u, v, hh, {.colormap = true});
+        a->set_title(title).set_xtitle("x").set_ytitle("y").set_ztitle("z");
+        return a;
+    };
+    three_d(5, "z axis hidden: no z grid on either pane")->set_zaxis_visible(false);
+    three_d(6, "XY pane hidden (azimuth -60): the floor goes")->set_box_visible(PlaneOrientation::XY, false);
+    three_d(7, "XY pane hidden, from below: the ceiling goes")
+            ->set_box_visible(PlaneOrientation::XY, false)
+            .set_view(120.0, -30.0);
+    {
+        auto a = fig->add_subplot3d(2, 4, 8);
+        V sx, sy, sz;
+        for (int i = 0; i <= 100; ++i) {
+            const double t = i / 100.0;
+            sx.push_back(5.0 + 5.0 * std::cos(6.2831853 * t));
+            sy.push_back(2.5 + 2.5 * std::sin(6.2831853 * t));
+            sz.push_back(2.0 * t);
+        }
+        a->line3d(sx, sy, sz, {.linewidth = 2.5f});
+        a->set_xlim(0.0, 10.0).set_ylim(0.0, 5.0).set_zlim(0.0, 2.0);
+        a->set_aspect(sextant::Aspect3D::Equal).set_title("set_aspect(Equal): box 10 : 5 : 2");
+    }
+
+    savefig_and_check_memory(fig, "part_axis_visibility");
+    fig->show(true);
+}
+
+[[maybe_unused]] static void test_norm3d() { part_norm3d(); }
+
+[[maybe_unused]] static void test_axis_visibility() { part_axis_visibility(); }
+
 // ============================ the tests ============================
 // One topic each; a test that has several figures shows them one after the
 // other (close a window to advance).
@@ -4144,6 +4324,8 @@ int main(int argc, char** argv) {
         {"surface_tri", test_surface_tri},
         {"line3d", test_line3d},
         {"scatter3d", test_scatter3d},
+        {"norm3d", test_norm3d},
+        {"axis_visibility", test_axis_visibility},
         {"show_nonblocking", test_show_nonblocking},
         {"animation", test_animation},
         {"events", test_events},

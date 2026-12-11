@@ -377,10 +377,23 @@ namespace sextant {
         // data, title, legend, colorbars and texts stay, as do pan, zoom and
         // hover. The style setters keep their values, so on again draws what
         // was set. On a twin, its own layer only. pie() turns it off; cla()
-        // turns it back on.
+        // turns it back on. Also sets both axes (set_xaxis_visible()).
         Axes& set_axis_visible(bool on = true);
 
         bool axis_visible() const;
+
+        // One axis drawn or not: off hides its spine (the frame edge it lies
+        // on, or its line across the frame), tick marks and labels, title and
+        // grid lines, and the layout gives their room to the frame. The other
+        // axis, the other spines and the background stay. On a twin, its own
+        // layer only (its shared axis is the host's). cla() turns both back on.
+        Axes& set_xaxis_visible(bool on = true);
+
+        Axes& set_yaxis_visible(bool on = true);
+
+        bool xaxis_visible() const;
+
+        bool yaxis_visible() const;
 
         Axes& grid(bool enable = true, GridOptions opts = {});
 

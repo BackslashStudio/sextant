@@ -23,6 +23,19 @@ namespace sextant {
         double x = 1.0, y = 1.0, z = 1.0;
     };
 
+    // How Axes3D::set_aspect() sizes the box, as matplotlib's 3D set_aspect():
+    //
+    //   Auto     the BoxAspect (set_box_aspect()).
+    //   Equal    one unit as long on every axis: the sides follow the limit
+    //            spans in scale space (decades on a log axis), the longest as
+    //            long as the BoxAspect's longest side.
+    //   EqualXY  the same for the two named axes only; the third keeps its
+    //   EqualXZ  BoxAspect side, scaled as the pair's diagonal is.
+    //   EqualYZ
+    //
+    // The box changes, never the limits.
+    enum class Aspect3D { Auto, Equal, EqualXY, EqualXZ, EqualYZ };
+
     // Orthographic (default) keeps parallel edges parallel, so lengths are
     // comparable anywhere in the box; perspective adds depth cues.
     enum class Projection {
@@ -463,7 +476,11 @@ namespace sextant {
 
     // The box's own furniture; axis annotation is AxesStyle, shared with 2D.
     struct Box3DStyle {
-        bool panes = true;
+        // The three back panes, named by the axes each spans (pane_xy lies
+        // across z); the camera picks which of the two faces is the back one.
+        // Off hides that pane's fill and edges; its grid lines stay. See
+        // Axes3D::set_box_visible().
+        bool pane_xy = true, pane_yz = true, pane_zx = true;
         Color pane_color = {0.94f, 0.94f, 0.96f, 1.0f};
         Color pane_edge_color = {0.75f, 0.75f, 0.78f, 1.0f};
 
@@ -1137,7 +1154,43 @@ namespace sextant {
 
         Axes3D& set_box_style(Box3DStyle opts = {});
 
+        // Sets the aspect back to Aspect3D::Auto.
         Axes3D& set_box_aspect(BoxAspect aspect);
+
+        // See Aspect3D. set_box_aspect() returns to Auto; cla() too.
+        Axes3D& set_aspect(Aspect3D aspect);
+
+        Aspect3D aspect() const;
+
+        // One axis drawn or not: off hides its axis line, tick marks and
+        // labels, title and its (major and minor) grid lines on both panes it
+        // lies in. The panes stay, as does Box3DStyle::margin's room.
+        // cla() turns every axis back on.
+        Axes3D& set_xaxis_visible(bool on = true);
+
+        Axes3D& set_yaxis_visible(bool on = true);
+
+        Axes3D& set_zaxis_visible(bool on = true);
+
+        bool xaxis_visible() const;
+
+        bool yaxis_visible() const;
+
+        bool zaxis_visible() const;
+
+        // Every axis and every pane at once, as matplotlib's set_axis_off()
+        // and set_axis_on(). axis_visible() is true while all six are on.
+        Axes3D& set_axis_visible(bool on = true);
+
+        bool axis_visible() const;
+
+        // The panes (Box3DStyle::pane_xy, ...): all three, or the one spanning
+        // `pane`'s two axes.
+        Axes3D& set_box_visible(bool on = true);
+
+        Axes3D& set_box_visible(PlaneOrientation pane, bool on);
+
+        bool box_visible(PlaneOrientation pane) const;
 
         // Keys every named series of this axes, then of its planes in plane order.
         Axes3D& legend(LegendOptions opts = {});

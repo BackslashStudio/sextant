@@ -1125,6 +1125,10 @@ spines, ticks, tick labels, axis titles, grid and background, and the frame grow
 into the freed room. Data, title, legend, colorbars and texts stay;
 `set_axis_visible(true)` brings back exactly what was set, and `axis_visible()`
 reads it. The window has an "Axis" checkbox for it, and `pie()` turns it off.
+`set_xaxis_visible(false)` and `set_yaxis_visible(false)` hide one axis: its
+spine, ticks, labels, title and grid lines, and the frame grows into that side
+(and, at the ends, into the room its outermost tick labels overhung); the other
+spines and the background stay. On a twin they hide its own axis.
 
 ---
 

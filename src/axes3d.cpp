@@ -718,8 +718,78 @@ namespace sextant {
             !std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(a.z))
             throw std::invalid_argument("Axes3D::set_box_aspect: sides must be finite and positive");
         d->aspect = a;
+        d->aspect_mode = Aspect3D::Auto;
         d->style_stamps.aspect = next_snapshot_generation();
         return *this;
+    }
+
+    Axes3D& Axes3D::set_aspect(Aspect3D a) {
+        d->aspect_mode = a;
+        d->style_stamps.aspect = next_snapshot_generation();
+        return *this;
+    }
+
+    Aspect3D Axes3D::aspect() const { return d->aspect_mode; }
+
+    namespace {
+        bool& pane_of(Box3DStyle& s, PlaneOrientation p) {
+            switch (p) {
+                case PlaneOrientation::XY: return s.pane_xy;
+                case PlaneOrientation::YZ: return s.pane_yz;
+                case PlaneOrientation::ZX: return s.pane_zx;
+            }
+            throw std::invalid_argument("Axes3D::set_box_visible: not a PlaneOrientation");
+        }
+    } // namespace
+
+    Axes3D& Axes3D::set_xaxis_visible(bool on) {
+        d->xaxis_on = on;
+        d->style_stamps.axis = next_snapshot_generation();
+        return *this;
+    }
+
+    Axes3D& Axes3D::set_yaxis_visible(bool on) {
+        d->yaxis_on = on;
+        d->style_stamps.axis = next_snapshot_generation();
+        return *this;
+    }
+
+    Axes3D& Axes3D::set_zaxis_visible(bool on) {
+        d->zaxis_on = on;
+        d->style_stamps.axis = next_snapshot_generation();
+        return *this;
+    }
+
+    bool Axes3D::xaxis_visible() const { return d->xaxis_on; }
+    bool Axes3D::yaxis_visible() const { return d->yaxis_on; }
+    bool Axes3D::zaxis_visible() const { return d->zaxis_on; }
+
+    Axes3D& Axes3D::set_axis_visible(bool on) {
+        d->xaxis_on = d->yaxis_on = d->zaxis_on = on;
+        d->style_stamps.axis = next_snapshot_generation();
+        return set_box_visible(on);
+    }
+
+    bool Axes3D::axis_visible() const {
+        const Box3DStyle& b = d->box_style;
+        return d->xaxis_on && d->yaxis_on && d->zaxis_on && b.pane_xy && b.pane_yz && b.pane_zx;
+    }
+
+    Axes3D& Axes3D::set_box_visible(bool on) {
+        d->box_style.pane_xy = d->box_style.pane_yz = d->box_style.pane_zx = on;
+        d->style_stamps.box = next_snapshot_generation();
+        return *this;
+    }
+
+    Axes3D& Axes3D::set_box_visible(PlaneOrientation pane, bool on) {
+        pane_of(d->box_style, pane) = on;
+        d->style_stamps.box = next_snapshot_generation();
+        return *this;
+    }
+
+    bool Axes3D::box_visible(PlaneOrientation pane) const {
+        Box3DStyle b = d->box_style;
+        return pane_of(b, pane);
     }
 
     // Every camera setter goes through clamp_camera(), as navigation does, and

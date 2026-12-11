@@ -96,6 +96,7 @@ namespace {
         {"color", test_colormap_cyclic},
         {"axes3d", test_axes3d_projection},
         {"axes3d", test_axes3d_box_plan},
+        {"axes3d", test_axes3d_visibility},
         {"axes3d", test_axes3d_limits_rescale_not_resize},
         {"axes3d", test_axes3d_coexistence},
         {"axes3d", test_axes3d_public_api},

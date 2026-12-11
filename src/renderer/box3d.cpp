@@ -82,21 +82,24 @@ namespace sextant {
         };
 
         // ---- Panes and their grid -------------------------------------------
-        if (snap.box_style.panes) {
+        // Each pane on its own (Box3DStyle::pane_yz, ...), in this order.
+        const Box3DStyle& bs = snap.box_style;
+        if (bs.pane_yz)
             add_polygon(plan.panes, proj, {
                             {bx, -h.y, -h.z}, {bx, h.y, -h.z},
                             {bx, h.y, h.z}, {bx, -h.y, h.z}
                         });
+        if (bs.pane_zx)
             add_polygon(plan.panes, proj, {
                             {-h.x, by, -h.z}, {h.x, by, -h.z},
                             {h.x, by, h.z}, {-h.x, by, h.z}
                         });
+        if (bs.pane_xy)
             add_polygon(plan.panes, proj, {
                             {-h.x, -h.y, bz}, {h.x, -h.y, bz},
                             {h.x, h.y, bz}, {-h.x, h.y, bz}
                         });
-            plan.pane_edges = plan.panes;
-        }
+        plan.pane_edges = plan.panes;
 
         // Each pane carries the ticks of the two axes lying in it.
         const auto rule = [&](std::vector<Box3DPlan::Poly>& out, const auto& xs, const auto& ys, const auto& zs) {
@@ -120,14 +123,22 @@ namespace sextant {
             }
         };
         if (snap.grid_enabled && snap.grid_opts.linestyle != LineStyle::None) {
-            const auto values = [](const std::vector<Tick>& ts) {
+            // A hidden axis (set_xaxis_visible(false)) rules no lines.
+            const auto values = [](bool shown, const std::vector<Tick>& ts) {
                 std::vector<double> v;
+                if (!shown) return v;
                 v.reserve(ts.size());
                 for (const Tick& t: ts) v.push_back(t.value);
                 return v;
             };
-            if (snap.grid_opts.minor) rule(plan.minor_grid, minors.x, minors.y, minors.z);
-            rule(plan.grid, values(xticks), values(yticks), values(zticks));
+            const auto shown_or_none = [](bool shown, const std::vector<double>& v) {
+                return shown ? v : std::vector<double>{};
+            };
+            if (snap.grid_opts.minor)
+                rule(plan.minor_grid, shown_or_none(snap.xaxis_on, minors.x),
+                     shown_or_none(snap.yaxis_on, minors.y), shown_or_none(snap.zaxis_on, minors.z));
+            rule(plan.grid, values(snap.xaxis_on, xticks), values(snap.yaxis_on, yticks),
+                 values(snap.zaxis_on, zticks));
         }
 
         // ---- The three labelled edges ---------------------------------------
@@ -195,7 +206,10 @@ namespace sextant {
             plan.tick_begin[ax.axis] = plan.tick_marks.size();
             plan.minor_begin[ax.axis] = plan.minor_marks.size();
             const TickLook look = tick_look(st, static_cast<TickAxis>(ax.axis));
-            // An axis entirely behind the eye draws nothing.
+            // A hidden axis (set_xaxis_visible(false)) and one entirely behind
+            // the eye draw nothing.
+            const bool shown[3] = {snap.xaxis_on, snap.yaxis_on, snap.zaxis_on};
+            if (!shown[ax.axis]) continue;
             Px3 pa, pb;
             if (!proj.project_segment(ax.a, ax.b, pa, pb)) continue;
             add_poly(plan.axis_lines, {pa, pb});

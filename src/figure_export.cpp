@@ -221,12 +221,15 @@ std::string render_figure_svg(const FigureSnapshot& fsnap,
 
             dst.title           = snap.title;
             // Axes::set_axis_visible(false) drops the x/y titles with the axis.
-            dst.xtitle          = snap.axis_on ? snap.xtitle : std::string{};
-            dst.ytitle          = snap.axis_on ? snap.ytitle : std::string{};
+            // set_xaxis_visible(false) its own.
+            dst.xtitle          = snap.axis_on && snap.xaxis_on ? snap.xtitle : std::string{};
+            dst.ytitle          = snap.axis_on && snap.yaxis_on ? snap.ytitle : std::string{};
             dst.grid_enabled    = snap.grid_enabled;
             dst.axis_on         = snap.axis_on;
             dst.grid_opts       = snap.grid_opts;
-            dst.axes_style      = snap.axes_style;
+            // A hidden axis' marks and labels off (drawn_style()); the
+            // host's frame edges are set below, once its twins are known.
+            dst.axes_style      = drawn_style(snap.axes_style, dst.layout);
             dst.legend_opts     = snap.legend_opts;
             dst.colorbar_opts   = snap.colorbar_opts;
             dst.texts           = plan_texts(snap.texts, dst.layout.tr, dst.layout.frame);
@@ -280,6 +283,8 @@ std::string render_figure_svg(const FigureSnapshot& fsnap,
             sd.twins.push_back(std::move(td));
         }
         sd.edges = twin_edge_colors(fsnap.axes[i]);
+        if (!layout.cells[i].polar && fsnap.axes[i].snap2d())
+            sd.axes_style = drawn_frame_style(sd.axes_style, layout.cells[i]);
 
         fd.axes.push_back(std::move(sd));
     }

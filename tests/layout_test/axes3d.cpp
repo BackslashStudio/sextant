@@ -1,6 +1,7 @@
 // The 3D coordinate chain, the box on screen, and a rendered 3D cell. Part of
 // sextant_layout_test; see layout_test.h.
 #include "layout_test.h"
+#include "figure_impl.h"
 
 namespace lt {
     // ===========================================================================
@@ -630,7 +631,7 @@ namespace lt {
 
         // The raster path drew the box (panes off gives a different picture).
         FigureSnapshot no_panes = snapshot(def, "Box");
-        no_panes.axes[0].snap3d()->box_style.panes = false;
+        no_panes.axes[0].snap3d()->box_style.pane_xy = no_panes.axes[0].snap3d()->box_style.pane_yz = no_panes.axes[0].snap3d()->box_style.pane_zx = false;
         no_panes.axes[0].snap3d()->grid_enabled = false;
         render(no_panes, "box3d_bare");
 
@@ -824,7 +825,7 @@ namespace lt {
             s->zmin = 0;
             s->zmax = 1;
             s->zlim_auto = false;
-            s->box_style.panes = false;
+            s->box_style.pane_xy = s->box_style.pane_yz = s->box_style.pane_zx = false;
             s->grid_enabled = false;
             s->xticks_override = std::vector<Tick>{};
             s->yticks_override = std::vector<Tick>{};
@@ -890,5 +891,161 @@ namespace lt {
         check(count_of(svg_p, size_attr) == static_cast<int>(plan_p.tick_labels.size()) &&
               !plan_p.tick_labels.empty(),
               "3D perspective: with every tick label still at exactly the orthographic size");
+    }
+    // Axes3D::set_x/y/zaxis_visible(), set_box_visible(), set_aspect().
+    void test_axes3d_visibility() {
+        std::printf("\n[3D: axis and box visibility, equal aspect]\n");
+
+        using namespace sextant;
+
+        RenderSnapshot3D snap;
+        snap.xticks_override = std::vector<Tick>{{0.0, "0"}, {0.5, "a"}, {1.0, "1"}}; // 3
+        snap.yticks_override = std::vector<Tick>{{0.0, "0"}, {1.0, "1"}}; // 2
+        snap.zticks_override = std::vector<Tick>{{0.0, "0"}, {0.25, "q"}, {0.5, "h"}, {1.0, "1"}}; // 4
+        snap.xtitle = "X";
+        snap.ytitle = "Y";
+        snap.ztitle = "Z";
+        const PlotRect frame{50.0f, 40.0f, 300.0f, 240.0f};
+        const Transform3D tf{0, 1, 0, 1, 0, 1, BoxAspect{}};
+        auto plan_of = [&](const RenderSnapshot3D& s) {
+            Projector3D proj(tf, s.camera, frame, s.box_style.margin);
+            return plan_box3d(proj, s, *snap.xticks_override, *snap.yticks_override, *snap.zticks_override);
+        };
+        const Box3DPlan all = plan_of(snap);
+
+        // ---- One axis hidden: its grid lines leave both panes it lies in.
+        RenderSnapshot3D nox = snap;
+        nox.xaxis_on = false;
+        const Box3DPlan px = plan_of(nox);
+        check(px.grid.size() == all.grid.size() - 2 * 3,
+              "3D x axis off: its three grid lines leave both panes it rules (18 -> 12)");
+        check(px.tick_marks.size() == 6 && px.tick_labels.size() == 6 && px.axis_titles.size() == 2
+                  && px.axis_lines.size() == 2,
+              "3D x axis off: its line, ticks, labels and title go; y and z keep theirs");
+        check(px.panes.size() == 3, "3D x axis off: the panes stay");
+        RenderSnapshot3D noz = snap;
+        noz.zaxis_on = false;
+        noz.axes_style.minor_zticks = true;
+        RenderSnapshot3D minz = snap;
+        minz.axes_style.minor_zticks = true;
+        minz.grid_opts.minor = noz.grid_opts.minor = true;
+        MinorTicks3D minors;
+        minors.z = {0.125, 0.375};
+        Projector3D proj0(tf, snap.camera, frame, snap.box_style.margin);
+        const Box3DPlan mz_on = plan_box3d(proj0, minz, *snap.xticks_override, *snap.yticks_override,
+                                           *snap.zticks_override, minors);
+        const Box3DPlan mz_off = plan_box3d(proj0, noz, *snap.xticks_override, *snap.yticks_override,
+                                            *snap.zticks_override, minors);
+        check(mz_on.minor_grid.size() == 4 && mz_off.minor_grid.empty(),
+              "3D z axis off: its minor grid lines go too");
+
+        // ---- One pane hidden, at two opposite cameras: the back face chosen by
+        // depth is the one that goes; the other two panes and all grid lines stay.
+        // From above the XY back face is the floor, from below the ceiling: the
+        // oracle projects that face's corners itself.
+        for (double el: {30.0, -30.0}) {
+            RenderSnapshot3D s = snap;
+            s.camera.elevation = el;
+            const Box3DPlan full = plan_of(s);
+            s.box_style.pane_xy = false;
+            const Box3DPlan hid = plan_of(s);
+            Projector3D proj(tf, s.camera, frame, s.box_style.margin);
+            const Vec3 h = tf.half_extent();
+            const double fz = el > 0.0 ? -h.z : h.z;
+            std::vector<float> face;
+            for (const auto& [cx, cy]: {std::pair{-h.x, -h.y}, {h.x, -h.y}, {h.x, h.y}, {-h.x, h.y}}) {
+                const Px3 p = proj.project_box({cx, cy, fz});
+                face.push_back(p.x);
+                face.push_back(p.y);
+            }
+            const auto is_face = [&](const Box3DPlan::Poly& p) {
+                if (p.xy.size() < face.size()) return false;
+                for (std::size_t i = 0; i < face.size(); ++i)
+                    if (std::fabs(p.xy[i] - face[i]) > 1e-3f) return false;
+                return true;
+            };
+            const auto has_face = [&](const std::vector<Box3DPlan::Poly>& v) {
+                return std::any_of(v.begin(), v.end(), is_face);
+            };
+            // plan_box3d() adds the panes as YZ, ZX, XY.
+            check(full.panes.size() == 3 && is_face(full.panes[2]) && has_face(full.pane_edges),
+                  el > 0.0 ? "3D from above: the XY back pane is the floor" : "3D from below: the XY back pane is the ceiling");
+            check(hid.panes.size() == 2 && hid.pane_edges.size() == 2 && !has_face(hid.panes)
+                      && !has_face(hid.pane_edges) && hid.panes[0].xy == full.panes[0].xy
+                      && hid.panes[1].xy == full.panes[1].xy,
+                  el > 0.0 ? "3D pane_xy off from above: the floor (fill and edge) goes, the others stay"
+                           : "3D pane_xy off from below: the ceiling (fill and edge) goes, the others stay");
+            check(hid.grid.size() == full.grid.size(), "3D pane off: its grid lines stay");
+        }
+
+        // ---- Public API: flags, set_axis_visible(), set_box_visible(), cla().
+        auto fig = Figure::create();
+        auto ax = fig->add_subplot3d(1, 1, 1);
+        ax->set_xlim(0.0, 10.0).set_ylim(0.0, 5.0).set_zlim(0.0, 1.0);
+        ax->set_yaxis_visible(false).set_box_visible(PlaneOrientation::YZ, false);
+        check(!ax->yaxis_visible() && ax->xaxis_visible() && ax->zaxis_visible() && !ax->axis_visible(),
+              "3D: per-axis flags read back; axis_visible() needs all of them");
+        check(!ax->box_visible(PlaneOrientation::YZ) && ax->box_visible(PlaneOrientation::XY),
+              "3D: set_box_visible(pane) is Box3DStyle's flag");
+        ax->set_axis_visible(true);
+        check(ax->axis_visible() && ax->yaxis_visible() && ax->box_visible(PlaneOrientation::YZ),
+              "3D: set_axis_visible(true) turns every axis and pane on");
+        ax->set_axis_visible(false);
+        check(!ax->xaxis_visible() && !ax->zaxis_visible() && !ax->box_visible(PlaneOrientation::ZX),
+              "3D: set_axis_visible(false) turns every axis and pane off");
+        ax->set_box_visible(true);
+        check(ax->box_visible(PlaneOrientation::XY) && ax->box_visible(PlaneOrientation::YZ)
+                  && ax->box_visible(PlaneOrientation::ZX) && !ax->xaxis_visible(),
+              "3D: set_box_visible(true) is the panes only");
+        {
+            const std::string svg = fig->render_svg().svg;
+            check(svg.find("<polyline") == std::string::npos,
+                  "3D all axes off: no grid, axis line or tick mark reaches the SVG");
+        }
+        ax->set_axis_visible(true);
+
+        // ---- Equal aspect through the layout.
+        auto box_of = [&](const std::shared_ptr<Figure>& f) {
+            const FigureSnapshot fs = detail::FigureAccess::impl(*f).build_figure_snapshot();
+            return compute_figure_layout(fs, 600, 500).cells[0].box3d->proj.transform().aspect;
+        };
+        auto near = [](BoxAspect a, double x, double y, double z) {
+            return std::fabs(a.x - x) < 1e-12 && std::fabs(a.y - y) < 1e-12 && std::fabs(a.z - z) < 1e-12;
+        };
+        check(ax->aspect() == Aspect3D::Auto && near(box_of(fig), 1.0, 1.0, 1.0), "3D: Auto by default");
+        ax->set_aspect(Aspect3D::Equal);
+        check(ax->aspect() == Aspect3D::Equal && near(box_of(fig), 1.0, 0.5, 0.1),
+              "3D Equal: the sides follow the spans 10 : 5 : 1");
+        ax->set_xscale(Scale::Log).set_xlim(1.0, 1000.0).set_ylim(0.0, 1.5).set_zlim(0.0, 3.0);
+        check(near(box_of(fig), 1.0, 0.5, 1.0), "3D Equal: a log axis counts decades (3 : 1.5 : 3)");
+        ax->set_xscale(Scale::Linear).set_xlim(0.0, 4.0).set_ylim(0.0, 2.0).set_zlim(0.0, 1.0);
+        ax->set_aspect(Aspect3D::EqualXY);
+        {
+            // x : y = 2 : 1; z keeps 1 scaled by hypot(4, 2) / hypot(1, 1), then all to longest 1.
+            const double zr = std::hypot(4.0, 2.0) / std::sqrt(2.0);
+            const double m = std::max(4.0, zr);
+            check(near(box_of(fig), 4.0 / m, 2.0 / m, zr / m), "3D EqualXY: x and y follow their spans, z the diagonal");
+        }
+        ax->set_box_aspect({2.0, 1.0, 1.0});
+        check(ax->aspect() == Aspect3D::Auto && near(box_of(fig), 2.0, 1.0, 1.0),
+              "3D: set_box_aspect() returns to Auto");
+        ax->set_aspect(Aspect3D::Equal).set_yaxis_visible(false);
+        ax->cla();
+        check(ax->aspect() == Aspect3D::Auto && ax->yaxis_visible(), "3D: cla() resets aspect and axes");
+        check(box_sides(Aspect3D::Equal, BoxAspect{}, 0.0, 2.0, 1.0).x == 1.0,
+              "3D Equal: a zero span keeps its BoxAspect side");
+        {   // Extreme but finite spans: ratios, not overflow.
+            const auto close = [](BoxAspect b, double x, double y, double z) {
+                return std::fabs(b.x - x) < 1e-9 && std::fabs(b.y - y) < 1e-9 && std::fabs(b.z - z) < 1e-9;
+            };
+            check(close(box_sides(Aspect3D::Equal, {20.0, 1.0, 1.0}, 1e307, 5e306, 1e306), 20.0, 10.0, 2.0),
+                  "3D Equal: huge spans stay finite");
+            const BoxAspect t = box_sides(Aspect3D::EqualXY, BoxAspect{}, 1e-310, 2e-310, 1.0);
+            check(std::isfinite(t.x) && std::isfinite(t.y) && std::isfinite(t.z) && std::fabs(t.y - 1.0) < 1e-9
+                      && std::fabs(t.x - 0.5) < 1e-9,
+                  "3D EqualXY: subnormal spans stay finite");
+            const BoxAspect h = box_sides(Aspect3D::EqualXZ, BoxAspect{}, 1e308, 1.0, 1e308);
+            check(std::isfinite(h.y) && h.y > 0.0, "3D EqualXZ: huge pair stays finite");
+        }
     }
 } // namespace lt

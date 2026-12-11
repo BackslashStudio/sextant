@@ -32,6 +32,47 @@ namespace sextant {
     }
 
     // -------------------------------------------------------------------------
+    // Axes3D::set_aspect(): the box's sides
+    // -------------------------------------------------------------------------
+    // From the limit spans in scale space (`*span`, any sign). Equal: sides
+    // proportional to the spans, the longest as long as `base`'s longest; an
+    // axis with a span that is 0 or not finite keeps its `base` side. A pair:
+    // its two sides proportional to their spans, the third `base`'s scaled as
+    // the pair's diagonal is (matplotlib's), then all three so the longest is
+    // `base`'s longest; `base` when either span is unusable. Auto: `base`.
+    inline BoxAspect box_sides(Aspect3D mode, BoxAspect base, double xspan, double yspan, double zspan) {
+        if (mode == Aspect3D::Auto) return base;
+        double s[3] = {std::fabs(xspan), std::fabs(yspan), std::fabs(zspan)};
+        bool ok[3];
+        for (int i = 0; i < 3; ++i) ok[i] = std::isfinite(s[i]) && s[i] > 0.0;
+        const double b[3] = {base.x, base.y, base.z};
+        const double longest = std::max({base.x, base.y, base.z});
+        double out[3] = {b[0], b[1], b[2]};
+        if (mode == Aspect3D::Equal) {
+            double m = 0.0;
+            for (int i = 0; i < 3; ++i) if (ok[i]) m = std::max(m, s[i]);
+            if (m <= 0.0) return base;
+            // Ratios first: extreme spans must not overflow.
+            for (int i = 0; i < 3; ++i) if (ok[i]) out[i] = longest * (s[i] / m);
+            return {out[0], out[1], out[2]};
+        }
+        const int a = mode == Aspect3D::EqualYZ ? 1 : 0;
+        const int c = mode == Aspect3D::EqualXY ? 1 : 2;
+        const int r = 3 - a - c;   // the third
+        if (!ok[a] || !ok[c]) return base;
+        // In units of the pair's longer span, so nothing overflows.
+        const double k = std::max(s[a], s[c]);
+        out[a] = s[a] / k;
+        out[c] = s[c] / k;
+        out[r] = b[r] * (std::hypot(out[a], out[c]) / std::hypot(b[a], b[c]));
+        const double m = std::max({out[0], out[1], out[2]});
+        if (!(m > 0.0) || !std::isfinite(m)) return base;
+        for (double& v: out) v = longest * (v / m);
+        for (double v: out) if (!(v > 0.0) || !std::isfinite(v)) return base;
+        return {out[0], out[1], out[2]};
+    }
+
+    // -------------------------------------------------------------------------
     // Transform3D: data space -> box space
     // -------------------------------------------------------------------------
     // Maps each axis's resolved limits onto the origin-centred box (BoxAspect side

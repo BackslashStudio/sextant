@@ -44,7 +44,7 @@ namespace lt {
             s->camera.projection = Projection::Orthographic;
             s->camera.azimuth = -55.0;
             s->camera.elevation = 24.0;
-            s->box_style.panes = false;
+            s->box_style.pane_xy = s->box_style.pane_yz = s->box_style.pane_zx = false;
             s->grid_enabled = false;
             s->xticks_override = std::vector<Tick>{};
             s->yticks_override = std::vector<Tick>{};
@@ -337,7 +337,7 @@ namespace lt {
             s->camera.projection = Projection::Orthographic;
             s->camera.azimuth = -60.0;
             s->camera.elevation = 30.0;
-            s->box_style.panes = false;
+            s->box_style.pane_xy = s->box_style.pane_yz = s->box_style.pane_zx = false;
             s->grid_enabled = false;
             s->xticks_override = std::vector<Tick>{};
             s->yticks_override = std::vector<Tick>{};
@@ -676,7 +676,7 @@ namespace lt {
             s->camera.projection = Projection::Orthographic;
             s->camera.azimuth = -55.0;
             s->camera.elevation = 28.0;
-            s->box_style.panes = false;
+            s->box_style.pane_xy = s->box_style.pane_yz = s->box_style.pane_zx = false;
             s->grid_enabled = false;
             s->xticks_override = std::vector<Tick>{};
             s->yticks_override = std::vector<Tick>{};
@@ -890,7 +890,7 @@ namespace lt {
             s->camera.projection = Projection::Orthographic;
             s->camera.azimuth = -50.0;
             s->camera.elevation = 22.0;
-            s->box_style.panes = false;
+            s->box_style.pane_xy = s->box_style.pane_yz = s->box_style.pane_zx = false;
             s->grid_enabled = false;
             s->xticks_override = std::vector<Tick>{};
             s->yticks_override = std::vector<Tick>{};

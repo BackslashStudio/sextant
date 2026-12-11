@@ -122,8 +122,9 @@ struct Axes::Impl {
     std::string xtick_format, ytick_format;
     // set_aspect().
     AxesAspect aspect;
-    // set_axis_visible().
+    // set_axis_visible(); set_xaxis_visible()/set_yaxis_visible().
     bool axis_on = true;
+    bool xaxis_on = true, yaxis_on = true;
 
     // Explicit tick override set via Axes::set_xticks/set_yticks (or the
     // widget panel's tick table). Absent = auto-generated ticks.
@@ -186,6 +187,7 @@ struct Axes::Impl {
         s.xtick_format = xtick_format; s.ytick_format = ytick_format;
         s.aspect = aspect;
         s.axis_on = axis_on;
+        s.xaxis_on = xaxis_on; s.yaxis_on = yaxis_on;
         s.xticks_override = xticks_override;
         s.yticks_override = yticks_override;
         return s;

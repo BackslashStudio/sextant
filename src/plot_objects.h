@@ -1054,7 +1054,7 @@ struct StyleStamps {
     unsigned long long xticks = 0, yticks = 0, zticks = 0;
     unsigned long long box = 0;     // 3D only
     unsigned long long aspect = 0;  // 3D set_box_aspect(), 2D set_aspect()
-    unsigned long long axis = 0;    // 2D only: set_axis_visible()
+    unsigned long long axis = 0;    // set_axis_visible(), set_xaxis_visible(), ...
 
     static constexpr StyleStamps any() {
         constexpr auto m = ~0ull;
@@ -1145,6 +1145,9 @@ struct RenderSnapshot {
     // the x/y titles, the grid and the background fill; axes_style keeps what
     // was set, so turning it back on restores it.
     bool axis_on = true;
+    // Axes::set_xaxis_visible()/set_yaxis_visible(): false hides that axis'
+    // spine, marks, labels, title and grid lines (drawn: axis_on && xaxis_on).
+    bool xaxis_on = true, yaxis_on = true;
 
     // Explicit ticks; absent = generate_ticks().
     std::optional<std::vector<Tick>> xticks_override, yticks_override;
@@ -1265,6 +1268,11 @@ struct RenderSnapshot3D {
     AxesStyle   axes_style;
     Box3DStyle  box_style;
     BoxAspect   aspect;
+    // Axes3D::set_aspect(); Auto draws `aspect` (box3d_aspect()).
+    Aspect3D    aspect_mode = Aspect3D::Auto;
+    // Axes3D::set_xaxis_visible()/...: false hides that axis' line, marks,
+    // labels, title and grid lines.
+    bool xaxis_on = true, yaxis_on = true, zaxis_on = true;
     Camera3D    camera;
     // As TitleStamps, for the camera: set_camera()/set_view()/set_projection()/
     // set_fov() take a fresh stamp, cla() resets it to 0.

@@ -175,7 +175,7 @@ namespace lt {
             c.elevation = 60.0;
             e.camera = c;
             Box3DStyle b;
-            b.panes = false;
+            b.pane_xy = b.pane_yz = b.pane_zx = false;
             e.box_style = b;
             e.aspect = BoxAspect{ 2.0, 1.0, 1.0 };
             e.ztitle = "z";

@@ -248,7 +248,7 @@ namespace lt {
             RenderSnapshot3D* s = fs.axes[0].snap3d();
             s->camera.azimuth = 0.0;
             s->camera.elevation = 0.0;
-            s->box_style.panes = false;
+            s->box_style.pane_xy = s->box_style.pane_yz = s->box_style.pane_zx = false;
             s->grid_enabled = false;
             s->xticks_override = std::vector<Tick>{};
             s->yticks_override = std::vector<Tick>{};
@@ -469,7 +469,7 @@ namespace lt {
             RenderSnapshot3D* s = fs.axes[0].snap3d();
             s->camera.azimuth = -50.0;
             s->camera.elevation = 22.0;
-            s->box_style.panes = false;
+            s->box_style.pane_xy = s->box_style.pane_yz = s->box_style.pane_zx = false;
             s->grid_enabled = false;
             s->xticks_override = std::vector<Tick>{};
             s->yticks_override = std::vector<Tick>{};

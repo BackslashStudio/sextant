@@ -23,7 +23,7 @@ namespace lt {
             RenderSnapshot3D* s = fs.axes[0].snap3d();
             s->camera.projection = mode;
             s->camera.fov = 60.0;
-            s->box_style.panes = false;
+            s->box_style.pane_xy = s->box_style.pane_yz = s->box_style.pane_zx = false;
             s->grid_enabled = false;
             s->xticks_override = std::vector<Tick>{};
             s->yticks_override = std::vector<Tick>{};
@@ -519,7 +519,7 @@ namespace lt {
             FigureSnapshot fs = make_snapshot3d(1, 1, 1);
             RenderSnapshot3D* s = fs.axes[0].snap3d();
             s->camera.projection = Projection::Orthographic;
-            s->box_style.panes = false;
+            s->box_style.pane_xy = s->box_style.pane_yz = s->box_style.pane_zx = false;
             s->grid_enabled = false;
             s->xticks_override = std::vector<Tick>{};
             s->yticks_override = std::vector<Tick>{};
@@ -886,7 +886,7 @@ namespace lt {
         // func must not reject the bar.
         FigureSnapshot fs = make_snapshot3d(1, 1, 1); {
             RenderSnapshot3D* s = fs.axes[0].snap3d();
-            s->box_style.panes = false;
+            s->box_style.pane_xy = s->box_style.pane_yz = s->box_style.pane_zx = false;
             s->grid_enabled = false;
             s->xticks_override = std::vector<Tick>{};
             s->yticks_override = std::vector<Tick>{};

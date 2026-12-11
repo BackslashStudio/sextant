@@ -346,6 +346,10 @@ namespace sextant {
         float xaxis_y = 0.0f, yaxis_x = 0.0f;
         float xtick_dir = 1.0f, ytick_dir = -1.0f;
         bool xaxis_interior = false, yaxis_interior = false;
+        // 2D: Axes::set_xaxis_visible()/set_yaxis_visible() (with axis_on): a
+        // hidden axis draws no spine, marks, labels, title or grid lines.
+        // `axis_on`: Axes::set_axis_visible() alone, the layer's.
+        bool xaxis_on = true, yaxis_on = true, axis_on = true;
 
         // x labels hang from xlabel_top (NVG_ALIGN_TOP); y labels are centred on
         // the tick at ylabel_x, aligned by ylabel_align (facing their axis).
@@ -356,6 +360,15 @@ namespace sextant {
         bool has_legend() const { return legend.w > 0.0f; }
         bool has_colorbar() const { return !colorbars.empty(); }
     };
+
+    // The look a 2D layer's ticks are drawn with: an axis hidden on its own
+    // (CellLayout::xaxis_on) has no marks or labels, and no spine on the
+    // frame edge it lies on.
+    AxesStyle drawn_style(const AxesStyle& st, const CellLayout& c);
+
+    // The host's frame edges as drawn (a twin's frame is its host's): its own
+    // hidden axes' edges off, and each twin's hidden own axis' edge.
+    AxesStyle drawn_frame_style(const AxesStyle& host, const CellLayout& c);
 
     struct FigureLayout {
         std::vector<CellLayout> cells; // index-parallel with FigureSnapshot::axes

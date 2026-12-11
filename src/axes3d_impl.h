@@ -44,6 +44,8 @@ namespace sextant {
         AxesStyle axes_style;
         Box3DStyle box_style;
         BoxAspect aspect;
+        Aspect3D aspect_mode = Aspect3D::Auto;
+        bool xaxis_on = true, yaxis_on = true, zaxis_on = true;
 
         Camera3D camera;
         unsigned long long camera_stamp = 0;
@@ -156,6 +158,10 @@ namespace sextant {
             s.axes_style = axes_style;
             s.box_style = box_style;
             s.aspect = aspect;
+            s.aspect_mode = aspect_mode;
+            s.xaxis_on = xaxis_on;
+            s.yaxis_on = yaxis_on;
+            s.zaxis_on = zaxis_on;
             s.camera = camera;
             s.camera_stamp = camera_stamp;
             s.default_camera = default_camera;

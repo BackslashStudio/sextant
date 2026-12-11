@@ -811,13 +811,23 @@ Passed to `set_box_aspect()`.
 |---|---|---|---|
 | `x`, `y`, `z` | `double` | `1` | Relative side lengths of the box |
 
+### Aspect3D
+
+Passed to `Axes3D::set_aspect()`; `set_box_aspect()` returns it to `Auto`.
+
+| Value | Box sides |
+|---|---|
+| `Auto` | The `BoxAspect` |
+| `Equal` | Proportional to the limit spans in scale space (decades on a log axis); the longest as long as the `BoxAspect`'s longest |
+| `EqualXY`, `EqualXZ`, `EqualYZ` | The named pair proportional to its spans; the third keeps its `BoxAspect` side, scaled as the pair's diagonal is |
+
 ### Box3DStyle
 
 Passed to `set_box_style()`.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `panes` | `bool` | `true` | Draw the three back panes |
+| `pane_xy`, `pane_yz`, `pane_zx` | `bool` | `true` | Draw that back pane (fill and edges; its grid lines stay). Replaces 1.4.0's `panes` |
 | `pane_color` | `Color` | `{0.94, 0.94, 0.96, 1}` | |
 | `pane_edge_color` | `Color` | `{0.75, 0.75, 0.78, 1}` | |
 | `margin` | `float` | `0.12` | Fraction of the cell left around the box for labels |

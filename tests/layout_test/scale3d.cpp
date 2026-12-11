@@ -337,7 +337,7 @@ namespace lt {
             cam.elevation = 0.0;
             ax->set_camera(cam);
             Box3DStyle bs;
-            bs.panes = false;
+            bs.pane_xy = bs.pane_yz = bs.pane_zx = false;
             ax->set_box_style(bs);
             ax->grid(false);
             ax->set_xticks(std::vector<double>{}).set_yticks(std::vector<double>{}).set_zticks(std::vector<double>{});

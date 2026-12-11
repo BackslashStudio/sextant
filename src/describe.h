@@ -188,7 +188,7 @@ namespace sextant {
                      F(color) F(alpha) F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(amp) F(pivot) F(width)
                      F(head_width) F(head_length) F(depthshade) F(name) F(show_legend) F(visible)
                      F(hint_labels))
-    SEXTANT_DESCRIBE(Box3DStyle, F(panes) F(pane_color) F(pane_edge_color) F(margin))
+    SEXTANT_DESCRIBE(Box3DStyle, F(pane_xy) F(pane_yz) F(pane_zx) F(pane_color) F(pane_edge_color) F(margin))
 
 #undef F
 #undef SEXTANT_DESCRIBE
@@ -321,6 +321,10 @@ namespace sextant {
     SEXTANT_ENUM_NAMES(PlaneOrientation,
                        {"xy", PlaneOrientation::XY}, {"yz", PlaneOrientation::YZ},
                        {"zx", PlaneOrientation::ZX})
+    SEXTANT_ENUM_NAMES(Aspect3D,
+                       {"auto", Aspect3D::Auto}, {"equal", Aspect3D::Equal},
+                       {"equalxy", Aspect3D::EqualXY}, {"equalxz", Aspect3D::EqualXZ},
+                       {"equalyz", Aspect3D::EqualYZ})
 
 #undef SEXTANT_ENUM_NAMES
 

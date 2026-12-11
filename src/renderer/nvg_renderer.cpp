@@ -643,13 +643,14 @@ namespace sextant {
         }
 
         // An interior axis line gets its own stroke, over the grid lines.
-        if (cell.xaxis_interior || cell.yaxis_interior) {
+        const bool xi = cell.xaxis_interior && cell.xaxis_on, yi = cell.yaxis_interior && cell.yaxis_on;
+        if (xi || yi) {
             nvgBeginPath(vg_);
-            if (cell.xaxis_interior) {
+            if (xi) {
                 nvgMoveTo(vg_, r.x, xa);
                 nvgLineTo(vg_, r.x + r.w, xa);
             }
-            if (cell.yaxis_interior) {
+            if (yi) {
                 nvgMoveTo(vg_, ya, r.y);
                 nvgLineTo(vg_, ya, r.y + r.h);
             }
@@ -677,14 +678,14 @@ namespace sextant {
             label(cell.title_x, cell.title_y, kCentred, snap.title, fp, style.title_fontsize);
         }
 
-        if (snap.axis_on && !snap.xtitle.empty()) {
+        if (snap.axis_on && snap.xaxis_on && !snap.xtitle.empty()) {
             const auto& c = style.xtitle_color;
             nvgFillColor(vg_, nvgRGBAf(c.r, c.g, c.b, c.a));
             nvgFontSize(vg_, style.xtitle_fontsize);
             label(cell.xtitle_x, cell.xtitle_y, kCentred, snap.xtitle, fp, style.xtitle_fontsize);
         }
 
-        if (snap.axis_on && !snap.ytitle.empty()) {
+        if (snap.axis_on && snap.yaxis_on && !snap.ytitle.empty()) {
             const auto& c = style.ytitle_color;
             nvgFillColor(vg_, nvgRGBAf(c.r, c.g, c.b, c.a));
             nvgFontSize(vg_, style.ytitle_fontsize);

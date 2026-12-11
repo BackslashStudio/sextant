@@ -169,12 +169,12 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
         // axes' colors.
         // Axes::set_axis_visible(false) skips a layer's border, ticks and grid.
         if (snap.axis_on) {
-            nvg.draw_axes_border(c.frame, snap.axes_style, twin_edge_colors(fsnap.axes[i]));
-            nvg.draw_ticks(c, snap.axes_style, snap.grid_enabled, snap.grid_opts);
+            nvg.draw_axes_border(c.frame, drawn_frame_style(snap.axes_style, c), twin_edge_colors(fsnap.axes[i]));
+            nvg.draw_ticks(c, drawn_style(snap.axes_style, c), snap.grid_enabled, snap.grid_opts);
         }
         for (std::size_t k = 0; k < twins.size(); ++k) {
             const RenderSnapshot& t = twins[k].snap;
-            if (t.axis_on) nvg.draw_ticks(c.twins[k], t.axes_style, t.grid_enabled, t.grid_opts);
+            if (t.axis_on) nvg.draw_ticks(c.twins[k], drawn_style(t.axes_style, c.twins[k]), t.grid_enabled, t.grid_opts);
         }
         nvg.draw_titles(c, snap);
         for (std::size_t k = 0; k < twins.size(); ++k) nvg.draw_titles(c.twins[k], twins[k].snap);

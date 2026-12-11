@@ -128,6 +128,84 @@ namespace lt {
             ax->cla();
             check(ax->axis_visible(), "cla() turns the axis back on");
         }
+
+        // One axis hidden: its room goes to the frame on that side only.
+        void per_axis() {
+            auto svg_of = [](int which) {  // 0 both, 1 x off, 2 y off
+                auto [fig, ax] = make(true);
+                if (which == 1) ax->set_xaxis_visible(false);
+                if (which == 2) ax->set_yaxis_visible(false);
+                return fig->render_svg().svg;
+            };
+            const std::string both = svg_of(0), nox = svg_of(1), noy = svg_of(2);
+            PlotRect fb{}, fx{}, fy{};
+            check(frame_of(both, fb) && frame_of(nox, fx) && frame_of(noy, fy), "per axis: frames found");
+            // The x labels' overhang past the right edge is the x axis' room too
+            // (and the y labels' above the top), so those edges move a little.
+            check(fx.x == fb.x && fx.y == fb.y && fx.h > fb.h + 20.0f && fx.w >= fb.w && fx.w < fb.w + 10.0f,
+                  "x axis off: the frame grows down (and by the label overhang right); top and left stay");
+            check(fy.x + fy.w == fb.x + fb.w && fy.y + fy.h == fb.y + fb.h && fy.x < fb.x - 20.0f
+                      && fy.y <= fb.y && fy.y > fb.y - 10.0f,
+                  "y axis off: the frame grows left (and by the label overhang up); bottom and right stay");
+            check(nox.find("x title") == std::string::npos && nox.find("y title") != std::string::npos,
+                  "x axis off: its title goes, the y title stays");
+            check(noy.find("y title") == std::string::npos && noy.find("x title") != std::string::npos,
+                  "y axis off: its title goes, the x title stays");
+            check(count(nox, "<line") < count(both, "<line") && count(nox, "<line") > 1,
+                  "x axis off: its ticks and grid go, the y axis' stay");
+
+            // Both per-axis off is not set_axis_visible(false): background and the far spines stay.
+            auto [fig, ax] = make(true);
+            ax->set_xaxis_visible(false).set_yaxis_visible(false);
+            check(!ax->xaxis_visible() && !ax->yaxis_visible() && ax->axis_visible(),
+                  "per axis: the flags read back; axis_visible() is separate");
+            const std::string none = fig->render_svg().svg;
+            check(count(none, "<line") == 1, "both axes off: no ticks or grid lines left");
+            check(none != plot(false)->render_svg().svg, "both axes off differs from axis off (background, far spines)");
+
+            ax->set_xaxis_visible(true).set_yaxis_visible(true);
+            check(fig->render_svg().svg == both, "per axis off then on: byte-identical");
+            ax->set_axis_visible(false);
+            check(!ax->xaxis_visible() && !ax->yaxis_visible(), "set_axis_visible(false) sets both axes too");
+            ax->set_axis_visible(true);
+            ax->set_xaxis_visible(false);
+            ax->cla();
+            check(ax->xaxis_visible() && ax->yaxis_visible(), "cla() turns both axes back on");
+
+            // Edit journal.
+            auto [fig2, ax2] = make(true);
+            auto& fi = detail::FigureAccess::impl(*fig2);
+            fi.apply_edits_and_publish();
+            FigureEdits e;
+            AxesEdit ae;
+            ae.yaxis_on = false;
+            e.per_axes.push_back({1, ae});
+            const FigureEdits undo = fi.apply_edits(e);
+            fi.apply_edits_and_publish();
+            check(!fi.snapshot_box.load()->axes[0].snap2d()->yaxis_on && !ax2->yaxis_visible() && ax2->xaxis_visible(),
+                  "y axis edit: reaches the snapshot and the live axes");
+            fi.apply_edits(undo);
+            fi.apply_edits_and_publish();
+            check(ax2->yaxis_visible(), "y axis edit: undo turns it back on");
+        }
+
+        // A twin's per-axis flag hides its own axis only.
+        void twin_per_axis() {
+            auto fig = Figure::create();
+            auto host = fig->add_subplot(1, 1, 1);
+            host->line(kX, kY).set_ytitle("host title");
+            auto twin = host->twinx();
+            twin->line(kX, kY);
+            twin->set_ytitle("twin title");
+            const std::string both = fig->render_svg().svg;
+            twin->set_yaxis_visible(false);
+            const std::string off = fig->render_svg().svg;
+            check(off.find("twin title") == std::string::npos && off.find("host title") != std::string::npos,
+                  "twin y axis off: its title goes, the host's stays");
+            check(count(off, "<line") < count(both, "<line"), "twin y axis off: its ticks go");
+            twin->set_yaxis_visible(true);
+            check(fig->render_svg().svg == both, "twin y axis on again: byte-identical");
+        }
     } // namespace
 
     void test_axis_off() {
@@ -136,5 +214,7 @@ namespace lt {
         raster_parts();
         twin_layer();
         panel_edits();
+        per_axis();
+        twin_per_axis();
     }
 } // namespace lt
