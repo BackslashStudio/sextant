@@ -152,6 +152,13 @@ namespace lt {
     // that expects one).
     bool same_render(const sextant::RgbaImage& a, const sextant::RgbaImage& b, bool quiet = false);
 
+    // The check that two renders differ: never !same_render, whose 1% allowance on
+    // the software renderer swallows a small real change (a few tick labels). Any
+    // pixel off where the renderer repeats itself, else at least 0.025% of pixels
+    // off by more than 64 levels: its repeat noise stays under ~50 levels, and the
+    // smallest real change checked (4 tick labels in 480x400) moves 261 such pixels.
+    bool render_differs(const sextant::RgbaImage& a, const sextant::RgbaImage& b);
+
     // A plane carrying one heatmap, built directly.
     sextant::PlaneSnapshot make_plane(sextant::PlaneOrientation o, double offset,
                                       std::vector<float> data, int rows, int cols,

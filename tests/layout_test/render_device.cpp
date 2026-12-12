@@ -143,7 +143,7 @@ namespace lt {
             DataRenderer d;
             alone2 = render_figure_rgba(dev, d, f2, W, H, 1);
         }
-        check(!same_render(alone1, alone2, true), "two figures: (control) the two figures differ");
+        check(render_differs(alone1, alone2), "two figures: (control) the two figures differ");
 
         RenderDevice dev;
         {

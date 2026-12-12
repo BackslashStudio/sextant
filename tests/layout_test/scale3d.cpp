@@ -1169,7 +1169,7 @@ namespace lt {
               "3D format: the SVG matches the same labels given through set_zticks()");
         const RgbaImage png = by_fmt->render_rgba();
         check(same_render(png, by_hand->render_rgba()), "3D format: so does the PNG");
-        check(!same_render(png, unformatted->render_rgba(), true), "3D format: and both differ from the power labels");
+        check(render_differs(png, unformatted->render_rgba()), "3D format: and both differ from the power labels");
 
         // ---- The panel's edit lane, its undo, and the style file.
         auto efig = Figure::create({.width = 480, .height = 400});

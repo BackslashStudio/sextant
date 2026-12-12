@@ -350,7 +350,7 @@ namespace lt {
                 if (auto drained = box.load_and_clear()) fi.apply_edits(std::move(*drained));
                 fi.apply_edits_and_publish();
             }
-            check(!same_render(c->render_rgba(), make(1.0)->render_rgba(), true),
+            check(render_differs(c->render_rgba(), make(1.0)->render_rgba()),
                   "window: one entry changed the figure");
 
             // Mismatches are messages, bad documents throw.

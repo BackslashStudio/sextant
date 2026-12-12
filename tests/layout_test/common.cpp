@@ -153,6 +153,20 @@ namespace lt {
         return same;
     }
 
+    bool render_differs(const sextant::RgbaImage& a, const sextant::RgbaImage& b) {
+        if (a.width != b.width || a.height != b.height || a.pixels.size() != b.pixels.size()) return true;
+        const bool exact = renderer_repeats_exactly();
+        std::size_t off = 0;
+        for (std::size_t i = 0; i + 3 < a.pixels.size(); i += 4) {
+            int px = 0;
+            for (std::size_t c = 0; c < 4; ++c)
+                px = std::max(px, std::abs(int(a.pixels[i + c]) - int(b.pixels[i + c])));
+            if (px > (exact ? 0 : 64)) ++off;
+        }
+        const std::size_t n = a.pixels.size() / 4;
+        return exact ? off > 0 : off * 4000 >= n;
+    }
+
     bool same_picture(const std::string& a_png, const std::string& b_png) {
         auto slurp = [](const std::string& p) {
             std::ifstream f(p, std::ios::binary);
