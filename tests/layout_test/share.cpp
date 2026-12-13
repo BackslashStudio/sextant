@@ -200,6 +200,231 @@ namespace lt {
             (void)s0;
         }
 
+        // The journal on a share group: a member's copy of a panel scale edit is
+        // rejected with its source (one ticks stamp per group), and the limits a
+        // scale drops are journaled from what the patch saw, in batch order.
+        void test_journal_stamps() {
+            const auto log_x = [](AxesEdit& e) { AxisScale s; s.kind = Scale::Log; e.xscale = s; };
+            const auto log_y = [](AxesEdit& e) { AxisScale s; s.kind = Scale::Log; e.yscale = s; };
+            {
+                // A panel Log on top, then top->set_xtick_format() before the replay:
+                // top's entry is rejected, and so is bottom's copy.
+                Column c;
+                c.fi->host_frame();
+                c.fi->edit_box.update(1, log_x);
+                c.fi->host_frame();
+                c.top->set_xtick_format("%.1f");
+                c.fi->apply_edits_and_publish();
+                check(c.top->xscale() == Scale::Linear && c.bottom->xscale() == Scale::Linear,
+                      "share journal: a member's copy doesn't apply a scale its source rejects");
+            }
+            {
+                // The same with set_xticks() on the other member.
+                Column c;
+                c.fi->host_frame();
+                c.fi->edit_box.update(1, log_x);
+                c.fi->host_frame();
+                const std::vector<double> at{2.0, 4.0};
+                c.bottom->set_xticks(at);
+                c.fi->apply_edits_and_publish();
+                check(c.top->xscale() == Scale::Linear && c.bottom->xscale() == Scale::Linear,
+                      "share journal: another member's set_xticks() rejects the scale on all");
+            }
+            {
+                // sharey, set_ytick_format() on the edited member.
+                auto fig = Figure::create();
+                auto l = fig->add_subplot(1, 2, 1);
+                auto r = fig->add_subplot(1, 2, 2);
+                l->line(kX1, kY2);
+                r->line(kX2, kY2);
+                r->sharey(*l);
+                auto& fi = detail::FigureAccess::impl(*fig);
+                fi.host_frame();
+                fi.edit_box.update(2, log_y);
+                fi.host_frame();
+                r->set_ytick_format("%.2f");
+                fi.apply_edits_and_publish();
+                check(l->yscale() == Scale::Linear && r->yscale() == Scale::Linear,
+                      "share journal: sharey's copy is rejected with its source");
+            }
+            {
+                // twinx: the host's setter rejects the twin's copy.
+                auto fig = Figure::create();
+                auto host = fig->add_subplot(1, 1, 1);
+                host->line(kX2, kY2);
+                auto twin = host->twinx();
+                auto& fi = detail::FigureAccess::impl(*fig);
+                fi.host_frame();
+                fi.edit_box.update(1, log_x);
+                fi.host_frame();
+                host->set_xtick_format("%.1f");
+                fi.apply_edits_and_publish();
+                check(host->xscale() == Scale::Linear && twin->xscale() == Scale::Linear,
+                      "share journal: a twin's copy is rejected with its host's");
+            }
+            {
+                // Log pushed over the drawn snapshot; the caller then sets a tick
+                // format and publishes before the render patch, which patches that
+                // newer snapshot. Bottom's copy keeps top's old stamp: rejected too.
+                Column c;
+                c.fi->host_frame();
+                c.fi->edit_box.update(1, log_x);
+                c.top->set_xtick_format("%.1f");
+                c.fi->snapshot_box.store(std::make_shared<const FigureSnapshot>(c.fi->build_figure_snapshot()));
+                c.fi->host_frame();
+                c.fi->apply_edits_and_publish();
+                check(c.top->xscale() == Scale::Linear && c.bottom->xscale() == Scale::Linear,
+                      "share journal: a copy patched over a newer publish keeps its source's stamp");
+            }
+            {
+                // A panel Log journaled, top->set_xscale(Linear), then bottom->cla():
+                // the reset gives the group a new ticks stamp, not bottom alone a zero.
+                Column c;
+                c.fi->host_frame();
+                c.fi->edit_box.update(1, log_x);
+                c.fi->host_frame();
+                c.top->set_xscale(Scale::Linear);
+                c.bottom->cla();
+                c.fi->apply_edits_and_publish();
+                check(c.top->xscale() == Scale::Linear && c.bottom->xscale() == Scale::Linear,
+                      "share journal: a member's cla() doesn't let its copy through");
+            }
+            {
+                // Without a setter the copy still lands (control).
+                Column c;
+                c.fi->host_frame();
+                c.fi->edit_box.update(1, log_x);
+                c.fi->host_frame();
+                c.fi->apply_edits_and_publish();
+                check(c.top->xscale() == Scale::Log && c.bottom->xscale() == Scale::Log,
+                      "share journal: an unopposed panel scale reaches every member");
+            }
+            {
+                // A panel Log placed [1, 10] when drawn; set_xlim(-2, 2) before the
+                // replay. Log is still accepted (a limit setter isn't a ticks one), so
+                // the limits it can't place turn auto at the end of the replay.
+                Column c;
+                c.top->set_xlim(1.0, 10.0);
+                c.fi->host_frame();
+                c.fi->edit_box.update(1, log_x);
+                c.fi->host_frame();
+                c.top->set_xlim(-2.0, 2.0);
+                c.fi->apply_edits_and_publish();
+                const FigureSnapshot s = c.fi->build_figure_snapshot();
+                check(c.top->xscale() == Scale::Log && s.find2d(1)->xlim_auto && s.find2d(2)->xlim_auto,
+                      "share journal: limits the replayed scale can't place turn auto on the group");
+            }
+            {
+                // Only an axis whose scale the replay wrote is checked: limits a Log
+                // axis can't place, from the panel with a grid toggle, stay as the
+                // patch left them.
+                auto fig = Figure::create();
+                auto a = fig->add_subplot(1, 1, 1);
+                a->line(kX2, kY2);
+                a->set_xscale(Scale::Log);
+                a->set_xlim(1.0, 10.0);
+                auto& fi = detail::FigureAccess::impl(*fig);
+                fi.host_frame();
+                fi.edit_box.update(1, [](AxesEdit& e) { e.xmin = -1.0; e.grid_enabled = true; });
+                fi.host_frame();
+                fi.apply_edits_and_publish();
+                const FigureSnapshot fs = fi.build_figure_snapshot();
+                const RenderSnapshot& s = *fs.find2d(1);
+                check(!s.xlim_auto && s.xmin == -1.0 && s.grid_enabled,
+                      "share journal: the replay's limit check leaves axes no scale was written to");
+            }
+            {
+                // Setters and joins give the whole group one ticks stamp.
+                auto fig = Figure::create();
+                auto a = fig->add_subplot(1, 3, 1);
+                auto b = fig->add_subplot(1, 3, 2);
+                auto c = fig->add_subplot(1, 3, 3);
+                a->set_xtick_format("%.1f");
+                b->set_xtick_format("%.2f");
+                b->sharex(*a);
+                auto& fi = detail::FigureAccess::impl(*fig);
+                const auto stamps = [&] {
+                    const FigureSnapshot s = fi.build_figure_snapshot();
+                    return std::tuple(s.find2d(1)->style_stamps.xticks, s.find2d(2)->style_stamps.xticks,
+                                      s.find2d(3)->style_stamps.xticks);
+                };
+                auto [s1, s2, s3] = stamps();
+                check(s1 == s2 && s1 > s3, "share journal: a join gives the group one ticks stamp");
+                c->set_xtick_format("%.3f");
+                c->sharex(*b);
+                auto [t1, t2, t3] = stamps();
+                check(t1 == t2 && t2 == t3 && t1 > s1, "share journal: and a later join a new one for all");
+                a->set_xtick_format("%g");
+                auto [u1, u2, u3] = stamps();
+                check(u1 == u2 && u2 == u3 && u1 > t1, "share journal: a member's tick setter stamps the group");
+            }
+            {
+                // One apply_edits() batch, top [1, 10] then Log on bottom, over manual
+                // [-1, 1]: the patch sees [1, 10] when Log lands, which it places.
+                Column c;
+                c.top->set_xlim(-1.0, 1.0);
+                c.fi->host_frame();
+                FigureEdits batch;
+                AxesEdit lim;
+                lim.xmin = 1.0; lim.xmax = 10.0; lim.xlim_auto = false;
+                AxesEdit sc;
+                log_x(sc);
+                batch.per_axes.push_back({1, lim});
+                batch.per_axes.push_back({2, sc});
+                c.fi->apply_edits(batch);
+                const RenderSnapshot& b = *c.fi->snapshot_box.load()->find2d(2);
+                check(!b.xlim_auto && b.xmin == 1.0 && b.xmax == 10.0, "share journal: the batch patch keeps [1, 10]");
+                c.fi->apply_edits_and_publish();
+                check(c.bottom->xscale() == Scale::Log && same(c.bottom->xlim(), Range{1.0, 10.0})
+                          && same(c.top->xlim(), Range{1.0, 10.0}),
+                      "share journal: and the replay agrees (resets from the batch's own order)");
+            }
+            {
+                // Undo of a shared batch: top [-1, 1], then Log on bottom (which turns
+                // them auto), over Linear [1, 10]. The inverse runs bottom's first, so
+                // top's brings back the starting limits.
+                Column c;
+                c.top->set_xlim(1.0, 10.0);
+                c.fi->host_frame();
+                FigureEdits batch;
+                AxesEdit lim;
+                lim.xmin = -1.0; lim.xmax = 1.0; lim.xlim_auto = false;
+                AxesEdit sc;
+                log_x(sc);
+                batch.per_axes.push_back({1, lim});
+                batch.per_axes.push_back({2, sc});
+                const FigureEdits undo = c.fi->apply_edits(batch);
+                c.fi->apply_edits(undo);
+                const auto snap = c.fi->snapshot_box.load();
+                for (int k : {1, 2}) {
+                    const RenderSnapshot& s = *snap->find2d(k);
+                    check(s.xscale.linear() && !s.xlim_auto && s.xmin == 1.0 && s.xmax == 10.0,
+                          "share journal: undo of a shared batch restores the starting scale and limits");
+                }
+            }
+            {
+                // The reverse: top [-1, 1] then Log on bottom, over manual [1, 10].
+                Column c;
+                c.top->set_xlim(1.0, 10.0);
+                c.fi->host_frame();
+                FigureEdits batch;
+                AxesEdit lim;
+                lim.xmin = -1.0; lim.xmax = 1.0; lim.xlim_auto = false;
+                AxesEdit sc;
+                log_x(sc);
+                batch.per_axes.push_back({1, lim});
+                batch.per_axes.push_back({2, sc});
+                c.fi->apply_edits(batch);
+                const RenderSnapshot& b = *c.fi->snapshot_box.load()->find2d(2);
+                check(b.xlim_auto, "share journal: Log over the batch's [-1, 1] turns the patch auto");
+                c.fi->apply_edits_and_publish();
+                check(c.bottom->xscale() == Scale::Log && c.top->xscale() == Scale::Log
+                          && c.fi->build_figure_snapshot().find2d(1)->xlim_auto
+                          && c.fi->build_figure_snapshot().find2d(2)->xlim_auto,
+                      "share journal: and the replay too");
+            }
+        }
+
         // Inner tick labels hide by themselves and give their room back.
         void test_inner_labels() {
             auto plain = Figure::create();
@@ -364,5 +589,6 @@ namespace lt {
         test_inner_labels();
         test_shared_extent();
         test_shared_decorations();
+        test_journal_stamps();
     }
 } // namespace lt

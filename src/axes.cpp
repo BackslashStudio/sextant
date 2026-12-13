@@ -53,6 +53,15 @@ void Axes::Impl::adopt_shared_y() {
             if (m != this) { copy_shared_y(*this, *m); return; }
 }
 
+void Axes::Impl::stamp_ticks(bool x) {
+    const unsigned long long st = next_snapshot_generation();
+    unsigned long long StyleStamps::* lane = x ? &StyleStamps::xticks : &StyleStamps::yticks;
+    if (const auto& g = x ? xshare : yshare)
+        for (Impl* m : g->members) m->style_stamps.*lane = st;
+    else
+        style_stamps.*lane = st;
+}
+
 namespace {
 unsigned long long next_share_id() {
     static std::atomic<unsigned long long> counter{0};
@@ -78,8 +87,7 @@ void Axes::Impl::share(Impl& other, bool x, const char* who) {
     auto& tg = other.*group;
     if (og && og == tg) return;
 
-    // Everyone joining takes other's scale.
-    const AxisScale& to = x ? other.xscale : other.yscale;
+    // Everyone joining takes other's scale (copy_shared_x/y()).
     const std::vector<Impl*> joining = og ? og->members : std::vector<Impl*>{this};
     // An axes new to sharing on this axis whose other axis is shared too can
     // no longer widen one under Datalim (set_aspect()).
@@ -95,20 +103,17 @@ void Axes::Impl::share(Impl& other, bool x, const char* who) {
         tg->members.push_back(&other);
     }
     for (Impl* m : joining) {
-        // A changed scale re-stamps the ticks lane, as set_xscale() does.
-        const AxisScale& was = x ? m->xscale : m->yscale;
-        if (was.kind != to.kind || was.base != to.base || was.linthresh != to.linthresh
-            || was.linscale != to.linscale)
-            (x ? m->style_stamps.xticks : m->style_stamps.yticks) = next_snapshot_generation();
         m->*group = tg;
         tg->members.push_back(m);
         if (x) copy_shared_x(*m, other);
         else   copy_shared_y(*m, other);
     }
-    // A program change for the whole group: a pan made over the old limits on
-    // any member is not replayed, and the members' stamps stay one.
+    // A program change for the whole group: a pan or panel scale made over the
+    // old limits or scale on any member is not replayed, and the members'
+    // limit and ticks stamps are one from here (stamp_ticks()).
     const unsigned long long st = next_snapshot_generation();
     for (Impl* m : tg->members) (x ? m->limit_stamps.x : m->limit_stamps.y) = st;
+    stamp_ticks(x);
 }
 
 // ---------------------------------------------------------------------------
@@ -1091,20 +1096,18 @@ Axes& Axes::set_ylim(double lo, double hi) {
     return *this;
 }
 Axes& Axes::set_xscale(Scale scale, ScaleOptions opts) {
-    // The scale is the group's: every member's ticks lane takes the new stamp.
+    // The scale is the group's, and so is its ticks stamp (stamp_ticks()).
     set_scale(d->xscale, d->xmin, d->xmax, d->xlim_auto, d->limit_stamps.x,
               d->style_stamps.xticks, scale, opts, "set_xscale");
     d->sync_shared_x();
-    if (d->xshare)
-        for (Impl* m : d->xshare->members) m->style_stamps.xticks = d->style_stamps.xticks;
+    d->stamp_ticks(true);
     return *this;
 }
 Axes& Axes::set_yscale(Scale scale, ScaleOptions opts) {
     set_scale(d->yscale, d->ymin, d->ymax, d->ylim_auto, d->limit_stamps.y,
               d->style_stamps.yticks, scale, opts, "set_yscale");
     d->sync_shared_y();
-    if (d->yshare)
-        for (Impl* m : d->yshare->members) m->style_stamps.yticks = d->style_stamps.yticks;
+    d->stamp_ticks(false);
     return *this;
 }
 Axes& Axes::grid(bool enable, GridOptions opts) {
@@ -1132,7 +1135,7 @@ Axes& Axes::set_xticks(std::span<const double> pos, std::vector<std::string> lab
     Impl& a = d->axis_owner(true);
     if (pos.empty()) a.xticks_override.reset();
     else             a.xticks_override = make_tick_override(pos, std::move(labels));
-    a.style_stamps.xticks = next_snapshot_generation();
+    a.stamp_ticks(true);
     return *this;
 }
 Axes& Axes::set_yticks(std::span<const double> pos, std::vector<std::string> labels) {
@@ -1140,7 +1143,7 @@ Axes& Axes::set_yticks(std::span<const double> pos, std::vector<std::string> lab
     Impl& a = d->axis_owner(false);
     if (pos.empty()) a.yticks_override.reset();
     else             a.yticks_override = make_tick_override(pos, std::move(labels));
-    a.style_stamps.yticks = next_snapshot_generation();
+    a.stamp_ticks(false);
     return *this;
 }
 Axes& Axes::set_xtick_format(std::string_view fmt) {
@@ -1150,7 +1153,7 @@ Axes& Axes::set_xtick_format(std::string_view fmt) {
     warn_math(d->mathtext, "set_xtick_format", fmt);
     Impl& a = d->axis_owner(true);
     a.xtick_format = fmt;
-    a.style_stamps.xticks = next_snapshot_generation();
+    a.stamp_ticks(true);
     return *this;
 }
 Axes& Axes::set_ytick_format(std::string_view fmt) {
@@ -1160,7 +1163,7 @@ Axes& Axes::set_ytick_format(std::string_view fmt) {
     warn_math(d->mathtext, "set_ytick_format", fmt);
     Impl& a = d->axis_owner(false);
     a.ytick_format = fmt;
-    a.style_stamps.yticks = next_snapshot_generation();
+    a.stamp_ticks(false);
     return *this;
 }
 Axes& Axes::set_color_cycle(std::vector<Color> colors) {
@@ -1197,6 +1200,10 @@ Axes& Axes::cla() {
     d->twin_defaults();
     d->adopt_shared_x();
     d->adopt_shared_y();
+    // A shared axis keeps one ticks stamp with its group: a new one for all,
+    // so a panel scale made before the reset lands on no member.
+    if (d->xshare) d->stamp_ticks(true);
+    if (d->yshare) d->stamp_ticks(false);
     return *this;
 }
 

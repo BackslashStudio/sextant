@@ -158,6 +158,26 @@ inline void stamp_figure_edits(FigureEdits& f, const FigureSnapshot& snap) {
     f.fig_seen = snap.stamps;
 }
 
+// What journaling one axes edit reads from the snapshot it is applied to: the
+// limits its scale turns auto there (scale_limit_resets()) and, for a shared
+// axis, every other member with its resets (journal_shared()).
+// Figure::Impl's patch takes it just before it applies the edit, so the journal
+// reads what the patch reads (FigureEditBox::journal_view()).
+struct JournalView {
+    struct Member {
+        int key = 0;
+        bool x = false, y = false;
+        LimitEdits resets;
+    };
+    LimitEdits resets;
+    std::vector<Member> members;
+};
+
+// One JournalView per axes edit of a FigureEdits, in its order (empty: none).
+struct JournalViews {
+    std::vector<JournalView> per_axes, per_axes3d;
+};
+
 // Thread-safe merge holder for widget-panel edits (the reverse of SnapshotBox):
 // per-field deltas accumulate between drains. Draining is destructive, so each
 // edit is applied exactly once.
@@ -215,33 +235,79 @@ public:
         drawn_ = std::move(snap);
     }
 
-    // Caller-thread drain; applied straight to Axes::Impl, so no journal.
+    // Drain without a journal: the caller thread's (applied straight to
+    // Axes::Impl), and the render thread's, whose patch journals what it
+    // drained (journal(f, views)) as it publishes.
     std::optional<FigureEdits> load_and_clear() {
         std::scoped_lock lk(mutex_);
         return take_pending();
     }
 
-    // Render-thread drain; also journals everything for replay. `over` is the
-    // snapshot the edits are about to be applied to (none in tests without one).
-    std::optional<FigureEdits> load_and_clear_journaled(const FigureSnapshot* over = nullptr) {
+    // How many discard_ratios() a drain had seen, per dimension: the render
+    // thread journals what it drained later, and a setter in between must
+    // still win over the drained ratios (journal(f, views, since)).
+    struct DrainMark { std::uint64_t cols = 0, rows = 0; };
+    std::optional<FigureEdits> load_and_clear(DrainMark& mark) {
         std::scoped_lock lk(mutex_);
-        journal_locked(pending_, over);
+        mark = {col_discards_, row_discards_};
         return take_pending();
     }
 
-    // Journals an edit applied to the snapshot `over` by other means than a
-    // drain (Figure::Impl::apply_edits()), after anything already journaled.
-    void journal(const FigureEdits& f, const FigureSnapshot* over = nullptr) {
+    // Drain and journal over one snapshot `over` (else the drawn one): every
+    // edit's view is taken from it, which is exact for one axes edit, or none
+    // on a shared axis. The figure journals through the patch instead (tests).
+    std::optional<FigureEdits> load_and_clear_journaled(const FigureSnapshot* over = nullptr) {
         std::scoped_lock lk(mutex_);
-        journal_locked(f, over);
+        journal_locked(pending_, views_over(pending_, over ? over : drawn_.get()));
+        return take_pending();
+    }
+
+    // Journals `f` after anything already journaled, each axes edit with its
+    // view (JournalView) from the snapshot the patch applied it to.
+    void journal(const FigureEdits& f, const JournalViews& views) {
+        std::scoped_lock lk(mutex_);
+        journal_locked(f, views);
+    }
+
+    // The same for edits drained at `since`: grid ratios a discard_ratios()
+    // has overridden since then are left out.
+    void journal(const FigureEdits& f, const JournalViews& views, const DrainMark& since) {
+        std::scoped_lock lk(mutex_);
+        journal_locked(f, views, since.cols == col_discards_, since.rows == row_discards_);
+    }
+
+    // What journaling axes edit `e` at key `idx` reads from `at`, the snapshot
+    // it is about to be applied to.
+    static JournalView journal_view(int idx, const AxesEdit& e, const FigureSnapshot& at) {
+        JournalView v;
+        const RenderSnapshot* s = at.find2d(idx);
+        if (!s) return v;
+        v.resets = scale_limit_resets(e, *s);
+        if (!s->xshare && !s->yshare) return v;
+        // Twins are members like any other.
+        at.for_each2d([&](int key, const RenderSnapshot& m) {
+            if (key == idx) return;
+            const bool x = s->xshare && m.xshare == s->xshare;
+            const bool y = s->yshare && m.yshare == s->yshare;
+            if (!x && !y) return;
+            JournalView::Member mv{key, x, y, {}};
+            mv.resets = scale_limit_resets(shared_part(e, mv), m);
+            v.members.push_back(mv);
+        });
+        return v;
+    }
+    static JournalView journal_view(int idx, const AxesEdit3D& e, const FigureSnapshot& at) {
+        JournalView v;
+        if (const RenderSnapshot3D* s = at.find3d(idx)) v.resets = scale_limit_resets(e, *s);
+        return v;
     }
 
     // An explicit set_col_ratios()/set_row_ratios() overrides any pending or
     // journaled drag.
     void discard_ratios(bool cols, bool rows) {
         std::scoped_lock lk(mutex_);
-        if (cols) { pending_.col_ratios.reset(); journal_.col_ratios.reset(); }
-        if (rows) { pending_.row_ratios.reset(); journal_.row_ratios.reset(); }
+        if (cols) { pending_.col_ratios.reset(); journal_.col_ratios.reset(); ++col_discards_; }
+        if (rows) { pending_.row_ratios.reset(); journal_.row_ratios.reset(); ++row_discards_; }
     }
 
     // Whether a replay is waiting for the caller thread. Pending edits are not
@@ -323,20 +389,56 @@ private:
             if (const RenderSnapshotPolar* p = drawn_ ? drawn_->findpolar(idx) : nullptr) stamp_polar(e, *p);
     }
 
+    // Every axes edit's view from the one snapshot `at` (none without one).
+    static JournalViews views_over(const FigureEdits& f, const FigureSnapshot* at) {
+        JournalViews v;
+        if (!at) return v;
+        for (const auto& [idx, e] : f.per_axes) v.per_axes.push_back(journal_view(idx, e, *at));
+        for (const auto& [idx, e] : f.per_axes3d) v.per_axes3d.push_back(journal_view(idx, e, *at));
+        return v;
+    }
+
+    // A shared member's copy of `e`: the limits and scale of the axes it
+    // shares, with `e`'s own stamps. A group has one ticks stamp
+    // (Axes::Impl::stamp_ticks()), so the member rejects the copy exactly when the
+    // source rejects `e`, whichever snapshot the patch applied it to.
+    static AxesEdit shared_part(const AxesEdit& e, const JournalView::Member& m) {
+        AxesEdit part;
+        if (m.x) {
+            part.xlim_auto = e.xlim_auto; part.xmin = e.xmin; part.xmax = e.xmax;
+            part.lim_seen.x = e.lim_seen.x;
+            part.xscale = e.xscale;
+        }
+        if (m.y) {
+            part.ylim_auto = e.ylim_auto; part.ymin = e.ymin; part.ymax = e.ymax;
+            part.lim_seen.y = e.lim_seen.y;
+            part.yscale = e.yscale;
+        }
+        part.style_seen = e.style_seen;
+        return part;
+    }
+
     // Both lanes into one journal keyed by slot (a slot is one kind only).
-    void journal_locked(const FigureEdits& f, const FigureSnapshot* over) {
-        for (const auto& [idx, e] : f.per_axes) {
+    void journal_locked(const FigureEdits& f, const JournalViews& v, bool cols = true, bool rows = true) {
+        const auto view = [](const std::vector<JournalView>& vs, std::size_t i) {
+            return i < vs.size() ? &vs[i] : nullptr;
+        };
+        for (std::size_t i = 0; i < f.per_axes.size(); ++i) {
+            const auto& [idx, e] = f.per_axes[i];
+            const JournalView* jv = view(v.per_axes, i);
             journal_titles(idx, e);
-            journal_limits(idx, e, over);
+            journal_limits(idx, e, jv ? &jv->resets : nullptr);
             journal_style(journal_.styles, idx, e);
-            journal_shared(idx, e, over);
+            if (jv) journal_shared(e, *jv);
             if (e.plot_ops.empty()) continue;
             auto& dst = journal_slot(idx);
             dst.insert(dst.end(), e.plot_ops.begin(), e.plot_ops.end());
         }
-        for (const auto& [idx, e] : f.per_axes3d) {
+        for (std::size_t i = 0; i < f.per_axes3d.size(); ++i) {
+            const auto& [idx, e] = f.per_axes3d[i];
+            const JournalView* jv = view(v.per_axes3d, i);
             journal_titles(idx, e);
-            journal_limits(idx, e, over);
+            journal_limits(idx, e, jv ? &jv->resets : nullptr);
             journal_style(journal_.styles3d, idx, e);
             if (e.camera) journal_camera(idx, {*e.camera, e.camera_seen});
             if (e.plot_ops.empty()) continue;
@@ -345,8 +447,8 @@ private:
         }
         merge_figure_edits(journal_.figure, f);
         // Grid ratios, latest value only.
-        if (f.col_ratios) journal_.col_ratios = f.col_ratios;
-        if (f.row_ratios) journal_.row_ratios = f.row_ratios;
+        if (cols && f.col_ratios) journal_.col_ratios = f.col_ratios;
+        if (rows && f.row_ratios) journal_.row_ratios = f.row_ratios;
     }
 
     // A 2D key may name a twin (axes_key()); 3D axes have none.
@@ -383,20 +485,15 @@ private:
         journal_.titles.push_back({idx, std::move(typed)});
     }
 
-    // Limits, latest value only, with the limits a scale in `e` turns to auto
-    // on `over` (the snapshot `e` is applied to): the style lane keeps only the
-    // latest scale, which may place limits an earlier one dropped.
+    // Limits, latest value only, with `resets`: the limits a scale in `e`
+    // turns to auto on the snapshot `e` is applied to (JournalView). The
+    // replay's style lane keeps set limits (ScaleLimits::Keep), so these are
+    // what drop them.
     template <typename E>
-    void journal_limits(int idx, const E& e, const FigureSnapshot* over) {
+    void journal_limits(int idx, const E& e, const LimitEdits* resets) {
         LimitEdits made;
         merge_limit_edits(made, e);
-        if (over) {
-            if constexpr (std::is_same_v<E, AxesEdit>) {
-                if (const RenderSnapshot* s = over->find2d(idx)) merge_limit_edits(made, scale_limit_resets(e, *s));
-            } else if (const RenderSnapshot3D* s = over->find3d(idx)) {
-                merge_limit_edits(made, scale_limit_resets(e, *s));
-            }
-        }
+        if (resets) merge_limit_edits(made, *resets);
         if (made.empty()) return;
         for (auto& [i, l] : journal_.limits)
             if (i == idx) { merge_limit_edits(l, made); return; }
@@ -407,32 +504,13 @@ private:
     // other member of its group too. The journal keeps one latest value per
     // slot and no order across slots, so a replay member by member would
     // otherwise end on whichever slot comes last, not on the latest edit.
-    void journal_shared(int idx, const AxesEdit& e, const FigureSnapshot* over) {
-        const RenderSnapshot* s = drawn_axes<RenderSnapshot>(idx);
-        if (!s || (!s->xshare && !s->yshare)) return;
-        // Twins are members like any other.
-        drawn_->for_each2d([&](int key, const RenderSnapshot& ms) {
-            const RenderSnapshot* m = &ms;
-            if (key == idx) return;
-            const bool x = s->xshare && m->xshare == s->xshare;
-            const bool y = s->yshare && m->yshare == s->yshare;
-            if (!x && !y) return;
-            AxesEdit part;
-            if (x) {
-                part.xlim_auto = e.xlim_auto; part.xmin = e.xmin; part.xmax = e.xmax;
-                part.lim_seen.x = e.lim_seen.x;
-                part.xscale = e.xscale;
-            }
-            if (y) {
-                part.ylim_auto = e.ylim_auto; part.ymin = e.ymin; part.ymax = e.ymax;
-                part.lim_seen.y = e.lim_seen.y;
-                part.yscale = e.yscale;
-            }
-            // The member's own ticks-lane stamps, as if pushed over it.
-            part.style_seen = m->style_stamps;
-            journal_limits(key, part, over);
-            journal_style(journal_.styles, key, part);
-        });
+    // The members (and their resets) come from the edit's JournalView.
+    void journal_shared(const AxesEdit& e, const JournalView& v) {
+        for (const JournalView::Member& m : v.members) {
+            const AxesEdit part = shared_part(e, m);
+            journal_limits(m.key, part, &m.resets);
+            journal_style(journal_.styles, m.key, part);
+        }
     }
 
     // The camera, latest value only.
@@ -450,6 +528,7 @@ private:
     }
 
     std::mutex      mutex_;
+    std::uint64_t   col_discards_ = 0, row_discards_ = 0;   // DrainMark
     FigureEdits     pending_;
     PlotDataJournal journal_;
     std::shared_ptr<const FigureSnapshot> drawn_;

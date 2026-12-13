@@ -340,6 +340,34 @@ LimitEdits scale_limit_resets(const E& e, const S& over) {
     return out;
 }
 
+// Whether a scale applied by apply_style_edits() turns set limits it can't
+// place to auto (Reset), or leaves them (Keep, the journal's replay).
+enum class ScaleLimits { Reset, Keep };
+
+// Which axes a replayed scale wrote (ScaleLimits::Keep); drop_unplaceable_limits().
+struct ScaledAxes {
+    bool x = false, y = false, z = false;
+    bool any() const { return x || y || z; }
+    // From the inverse apply_style_edits() recorded: a scale is in it iff written.
+    template <typename E>
+    static ScaledAxes written(const E& undo) {
+        ScaledAxes s{undo.xscale.has_value(), undo.yscale.has_value()};
+        if constexpr (requires { undo.zscale; }) s.z = undo.zscale.has_value();
+        return s;
+    }
+};
+
+// Set limits that `d`'s scale can't place turn auto, on the axes `which` names:
+// the end of the journal's replay, for each axis whose scale it wrote with
+// ScaleLimits::Keep. Other axes keep their limits, as the patch did.
+template <typename T>
+void drop_unplaceable_limits(T& d, ScaledAxes which) {
+    if (which.x && !d.xlim_auto && !limits_fit(d.xscale, d.xmin, d.xmax)) d.xlim_auto = true;
+    if (which.y && !d.ylim_auto && !limits_fit(d.yscale, d.ymin, d.ymax)) d.ylim_auto = true;
+    if constexpr (requires { d.zscale; })
+        if (which.z && !d.zlim_auto && !limits_fit(d.zscale, d.zmin, d.zmax)) d.zlim_auto = true;
+}
+
 // Applies each axis `e` carries unless dst's was set after the snapshot it was
 // made over, as apply_title_edits().
 template <typename T, typename E>
@@ -1744,8 +1772,11 @@ void apply_plot_style_edits(T& t, const std::vector<PlotStyleEdit>& es,
 // The setter-group edits shared by 2D and 3D axes (and in 3D the box and
 // aspect), each group applied unless its setter ran after the snapshot the
 // panel drew (StyleStamps). For Axes::Impl, Axes3D::Impl and both snapshots.
+// With ScaleLimits::Keep a scale leaves set limits as they are: the journal's
+// replay, whose limit lane already carries each reset (LimitEdits::ScaleReset)
+// and which ends with drop_unplaceable_limits().
 template <typename T, typename E>
-void apply_style_edits(T& dst, const E& e, E* inv = nullptr) {
+void apply_style_edits(T& dst, const E& e, E* inv = nullptr, ScaleLimits sl = ScaleLimits::Reset) {
     const StyleStamps& have = dst.style_stamps;
     const StyleStamps& seen = e.style_seen;
     // The inverse's field for member `m`, or null.
@@ -1786,7 +1817,7 @@ void apply_style_edits(T& dst, const E& e, E* inv = nullptr) {
             if (!v) return;
             if (old) *old = d;
             d = *v;
-            if (lim_auto || limits_fit(d, lo, hi)) return;
+            if (sl == ScaleLimits::Keep || lim_auto || limits_fit(d, lo, hi)) return;
             if (old_auto && !*old_auto) {
                 *old_auto = false;
                 *old_lo = lo;
@@ -1842,10 +1873,10 @@ void apply_style_edits(T& dst, const E& e, E* inv = nullptr) {
 // a style edit keeps `hint_labels`, a data op never touches options, and both
 // find their object by id.
 template <typename T>
-void apply_axes_edit(T& dst, const AxesEdit& e, AxesEdit* inv = nullptr) {
+void apply_axes_edit(T& dst, const AxesEdit& e, AxesEdit* inv = nullptr, ScaleLimits sl = ScaleLimits::Reset) {
     apply_title_edits(dst, e, inv);
     apply_limit_edits(dst, e, inv);
-    apply_style_edits(dst, e, inv);
+    apply_style_edits(dst, e, inv, sl);
     apply_plot_data_ops(dst, e.plot_ops, inv ? &inv->plot_ops : nullptr);
     apply_plot_style_edits(dst, e.plot_styles, inv ? &inv->plot_styles : nullptr);
 }
@@ -1882,10 +1913,11 @@ inline bool polar_relayouts(const AxesEdit& e, const RenderSnapshotPolar& s) {
 // Apply a 3D edit to Axes3D::Impl (caller thread) or RenderSnapshot3D (render
 // thread); one template so both paths stay identical.
 template <typename T>
-void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr) {
+void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr,
+                       ScaleLimits sl = ScaleLimits::Reset) {
     apply_title_edits(dst, e, inv);
     apply_limit_edits(dst, e, inv);
-    apply_style_edits(dst, e, inv);
+    apply_style_edits(dst, e, inv, sl);
     if (e.camera && dst.camera_stamp <= e.camera_seen) {
         if (inv) inv->camera = dst.camera;
         dst.camera = *e.camera;

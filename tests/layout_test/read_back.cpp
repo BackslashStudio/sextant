@@ -16,6 +16,21 @@ namespace lt {
 
         bool range_is(Range r, double lo, double hi) { return near(r.lo, lo) && near(r.hi, hi); }
 
+        // A journal's style lane replayed as Figure::Impl::apply_edits_and_publish()
+        // does: scales keep set limits, then the axes they wrote drop what they can't place.
+        template <typename Styles>
+        void replay_styles(RenderSnapshot& s, const Styles& styles) {
+            ScaledAxes scaled;
+            for (const auto& [i, e] : styles) {
+                AxesEdit undo;
+                apply_axes_edit(s, e, &undo, ScaleLimits::Keep);
+                const ScaledAxes w = ScaledAxes::written(undo);
+                scaled.x |= w.x;
+                scaled.y |= w.y;
+            }
+            drop_unplaceable_limits(s, scaled);
+        }
+
         template <typename F>
         bool throws_out_of_range(F&& f) {
             try { f(); } catch (const std::out_of_range&) { return true; } catch (...) {}
@@ -1079,7 +1094,7 @@ namespace lt {
                 entries = journal.styles.size();
                 RenderSnapshot merged = s, unmerged = s;
                 for (const auto& [i, l] : journal.limits) apply_limit_edits(merged, l);
-                for (const auto& [i, e] : journal.styles) apply_axes_edit(merged, e);
+                replay_styles(merged, journal.styles);
                 for (const AxesEdit& e : edits) apply_axes_edit(unmerged, e);
                 return std::pair(merged, unmerged);
             };
@@ -1202,7 +1217,7 @@ namespace lt {
                     }
                     const auto journal = box.take_journal().value();
                     for (const auto& [i, l] : journal.limits) apply_limit_edits(caller, l);
-                    for (const auto& [i, e] : journal.styles) apply_axes_edit(caller, e);
+                    replay_styles(caller, journal.styles);
                     return caller;
                 };
                 RenderSnapshot set;   // set_xlim(-2, 2) since
@@ -1228,6 +1243,92 @@ namespace lt {
                 const RenderSnapshot r3 = replay_after_setter({bound}, set);
                 check(!r3.xlim_auto && r3.xmin == -3.0 && r3.xmax == 2.0,
                       "journal xscale: a later bound doesn't restamp the reset");
+            }
+            {
+                // Log @7, then Linear @0 (after cla()) stay two entries; then limits
+                // Log can't place. The replay's style lane keeps set limits, so the
+                // kept Log entry doesn't turn them auto.
+                AxesEdit a, b, c;
+                a.style_seen.xticks = 7;
+                a.xscale = AxisScale{.kind = Scale::Log};
+                b.style_seen.xticks = 0;
+                b.xscale = AxisScale{};
+                c.lim_seen.x = 0;
+                c.xlim_auto = false;
+                c.xmin = -1.0;
+                c.xmax = 1.0;
+                RenderSnapshot s;
+                s.xlim_auto = false;
+                s.xmin = 1.0;
+                s.xmax = 10.0;
+                std::size_t n = 0;
+                const auto [m, u] = journal_vs_unmerged({a, b, c}, s, n);
+                check(n == 2 && !u.xlim_auto && !m.xlim_auto && m.xmin == -1.0 && m.xmax == 1.0,
+                      "journal xscale: a kept Log entry doesn't turn later limits auto");
+
+                // The same two entries replayed after set_xlim(-2, 2): the setter's
+                // limits stand.
+                auto replay_onto = [](const std::vector<AxesEdit>& edits, const RenderSnapshot& drawn_s,
+                                      RenderSnapshot caller) {
+                    FigureEditBox box;
+                    FigureSnapshot fs = make_snapshot(1, 1, 1);
+                    const int idx = fs.axes[0].slot.index;
+                    *fs.find2d(idx) = drawn_s;
+                    for (const AxesEdit& e : edits) {
+                        box.update(idx, [&](AxesEdit& d) { d = e; });
+                        const FigureEdits drained = box.load_and_clear_journaled(&fs).value();
+                        for (const auto& [i, d] : drained.per_axes) apply_axes_edit(*fs.find2d(i), d);
+                    }
+                    const auto journal = box.take_journal().value();
+                    for (const auto& [i, l] : journal.limits) apply_limit_edits(caller, l);
+                    replay_styles(caller, journal.styles);
+                    return caller;
+                };
+                RenderSnapshot set;
+                set.xlim_auto = false;
+                set.xmin = -2.0;
+                set.xmax = 2.0;
+                set.limit_stamps.x = 9;
+                const RenderSnapshot r = replay_onto({a, b}, s, set);
+                check(!r.xlim_auto && r.xmin == -2.0 && r.xmax == 2.0 && r.xscale.linear(),
+                      "journal xscale: a kept Log entry doesn't turn a newer set_xlim() auto");
+
+                // Only Log (it placed [1, 10] when drawn); the setter's [-2, 2] can't be
+                // placed by it: the final guard turns them auto.
+                const RenderSnapshot g = replay_onto({a}, s, set);
+                check(g.xlim_auto && g.xscale.kind == Scale::Log,
+                      "journal xscale: limits the final scale can't place turn auto after the replay");
+            }
+            {
+                // compare_and_store(): stores and commits only over the snapshot expected.
+                SnapshotBox box;
+                auto s1 = std::make_shared<const FigureSnapshot>();
+                auto s2 = std::make_shared<const FigureSnapshot>();
+                auto s3 = std::make_shared<const FigureSnapshot>();
+                box.store(s1);
+                int commits = 0;
+                const bool stale = box.compare_and_store(s2, s3, [&] { ++commits; });
+                check(!stale && commits == 0 && box.load() == s1,
+                      "snapshot box: a stale compare_and_store() neither stores nor commits");
+                const bool fresh = box.compare_and_store(s1, s3, [&] { ++commits; });
+                check(fresh && commits == 1 && box.load() == s3,
+                      "snapshot box: a current one stores and commits once");
+            }
+            {
+                // A column drag drained by the render thread, then set_col_ratios()
+                // (discard_ratios()) before it journals: the drag isn't journaled.
+                FigureEditBox box;
+                FigureEdits drag;
+                drag.col_ratios = std::vector<float>{1.0f, 2.0f};
+                drag.row_ratios = std::vector<float>{3.0f, 1.0f};
+                box.push(drag);
+                FigureEditBox::DrainMark mark;
+                const FigureEdits drained = box.load_and_clear(mark).value();
+                box.discard_ratios(true, false);
+                box.journal(drained, JournalViews{}, mark);
+                const auto journal = box.take_journal().value();
+                check(!journal.col_ratios && journal.row_ratios,
+                      "edit box: ratios discarded after the drain aren't journaled, the others are");
             }
             {
                 // A base drag: log after log drops nothing new, so it merges.

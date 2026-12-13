@@ -16,6 +16,7 @@ namespace sextant {
 
 struct ResolvedLimits;
 struct AxesEdit;
+struct ScaledAxes;
 
 struct Axes::Impl {
     std::vector<LinePlot>     lines;
@@ -90,6 +91,11 @@ struct Axes::Impl {
     void adopt_shared_x();
     void adopt_shared_y();
     void leave_groups();
+    // A new ticks stamp for the x (y) axis, the same on every member of its
+    // group: the scale is the group's, and each member replays its own copy of
+    // a panel scale edit (FigureEditBox::journal_shared()), so one member's
+    // setter must reject it on all.
+    void stamp_ticks(bool x);
     // sharex() (x) / sharey() on `other`; see Axes::sharex().
     void share(Impl& other, bool x, const char* who);
     // The limits as layout resolves them: a shared axis over its whole group.
@@ -97,6 +103,10 @@ struct Axes::Impl {
     // A panel edit replayed on the caller thread: applied (minus a scale the
     // group can't take), then the group follows. Defined in figure.cpp.
     void apply_shared_edit(const AxesEdit& e);
+    // The same for a journal style entry: a scale keeps the set limits (the
+    // limit lane carries its reset; ScaleLimits::Keep). Returns the axes whose
+    // scale it wrote (drop_unplaceable_limits()).
+    ScaledAxes replay_shared_edit(const AxesEdit& e);
 
     // twinx()/twiny(). The host owns its twins; a twin points
     // back at it (null once the host is gone, see ~Axes()) and is its layer

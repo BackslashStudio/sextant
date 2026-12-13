@@ -15,6 +15,20 @@ public:
         snapshot_ = std::move(s);
     }
 
+    // Stores `s` and runs `commit` under the lock, only if the box still holds
+    // `expected`: the render thread's patch, built from `expected`, must not
+    // replace a newer caller publish, and what it journals (`commit`) must be
+    // what it stored. Lock order: this box, then whatever `commit` takes.
+    template <class F>
+    bool compare_and_store(const std::shared_ptr<const FigureSnapshot>& expected,
+                           std::shared_ptr<const FigureSnapshot> s, F&& commit) {
+        std::scoped_lock lk(mutex_);
+        if (snapshot_ != expected) return false;
+        snapshot_ = std::move(s);
+        commit();
+        return true;
+    }
+
     std::shared_ptr<const FigureSnapshot> load() const {
         std::scoped_lock lk(mutex_);
         return snapshot_;

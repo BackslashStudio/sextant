@@ -216,14 +216,19 @@ struct Figure::Impl {
     // Render-thread counterpart: never touches live Axes::Impl. Patches a copy
     // of the published snapshot and republishes it. Every edit is also
     // journaled for the caller thread to replay, so it survives refresh().
-    // `inv`, if given, receives what undoes the patch (see patch_snapshot()).
+    // Published by compare-and-store: a caller publish in between makes it
+    // patch the new snapshot instead, and the journal is committed with the
+    // store, from the snapshot it patched. `inv`, if given, receives what
+    // undoes the patch (see patched()).
     void apply_panel_edits_to_snapshot(FigureEdits* inv = nullptr);
 
-    // Applies `edits` to a copy of the published snapshot and publishes it;
-    // with `inv`, records in it what undoes them, from the snapshot the user
-    // saw: only what was actually written, every entry addressed
-    // by id, data ops last-first. The journal is the caller's business.
-    void patch_snapshot(const FigureEdits& edits, FigureEdits* inv);
+    // `prev` with `edits` applied (a new generation); with `inv`, records in
+    // it what undoes them, from the snapshot the user saw: only what was
+    // actually written, every entry addressed by id, data ops last-first. With
+    // `views`, the JournalView of each axes edit, taken just before it is
+    // applied (after the earlier ones and their group syncs).
+    std::shared_ptr<FigureSnapshot> patched(const FigureSnapshot& prev, const FigureEdits& edits,
+                                            FigureEdits* inv, JournalViews* views) const;
 
     // The start of every frame that draws components, in this order: patch the
     // edits pushed last frame onto the snapshot, load it, and record it as the

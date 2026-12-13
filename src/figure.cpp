@@ -61,6 +61,13 @@ void Axes::Impl::apply_shared_edit(const AxesEdit& e) {
     sync_shared_x();
     sync_shared_y();
 }
+ScaledAxes Axes::Impl::replay_shared_edit(const AxesEdit& e) {
+    AxesEdit undo;
+    apply_axes_edit(*this, e, &undo, ScaleLimits::Keep);
+    sync_shared_x();
+    sync_shared_y();
+    return ScaledAxes::written(undo);
+}
 
 // -------------------------------------------------------------------------
 // Figure::Impl (declared in figure_impl.h)
@@ -252,13 +259,29 @@ void Figure::Impl::apply_edits_and_publish() {
             if (Axes3D::Impl* d3 = find_slot_impl3d(idx))
                 if (d3->camera_stamp <= c.seen) d3->camera = c.camera;
         // The style lane holds no titles, limits, camera or ops, so the
-        // whole-edit appliers apply just its styles.
+        // whole-edit appliers apply just its styles. Its scales keep the set
+        // limits (the limit lane above carried their resets, in order); on an
+        // axis whose scale was written, what the final scale still can't place
+        // turns auto at the end.
+        std::vector<std::pair<Axes::Impl*, ScaledAxes>> scaled2d;
+        std::vector<std::pair<Axes3D::Impl*, ScaledAxes>> scaled3d;
         for (const auto& [idx, e] : journal->styles) {
-            if (Axes::Impl* d2 = find_slot_impl(idx)) d2->apply_shared_edit(e);
+            if (Axes::Impl* d2 = find_slot_impl(idx))
+                if (const ScaledAxes s = d2->replay_shared_edit(e); s.any()) scaled2d.emplace_back(d2, s);
             if (PolarImpl* p = find_slot_polar(idx)) apply_polar_edit(*p, e);
         }
         for (const auto& [idx, e] : journal->styles3d)
-            if (Axes3D::Impl* d3 = find_slot_impl3d(idx)) apply_axes3d_edit(*d3, e);
+            if (Axes3D::Impl* d3 = find_slot_impl3d(idx)) {
+                AxesEdit3D undo;
+                apply_axes3d_edit(*d3, e, &undo, ScaleLimits::Keep);
+                if (const ScaledAxes s = ScaledAxes::written(undo); s.any()) scaled3d.emplace_back(d3, s);
+            }
+        for (auto [d2, s] : scaled2d) {
+            drop_unplaceable_limits(*d2, s);
+            d2->sync_shared_x();
+            d2->sync_shared_y();
+        }
+        for (auto [d3, s] : scaled3d) drop_unplaceable_limits(*d3, s);
         apply_figure_level(journal->figure);
         fold_ratios(journal->col_ratios, journal->row_ratios);
     }
@@ -278,17 +301,31 @@ void Figure::Impl::apply_edits_and_publish() {
 }
 
 void Figure::Impl::apply_panel_edits_to_snapshot(FigureEdits* inv) {
-    auto edits = edit_box.load_and_clear_journaled(snapshot_box.load().get());
+    FigureEditBox::DrainMark mark;
+    auto edits = edit_box.load_and_clear(mark);
     if (!edits) return;
-    patch_snapshot(*edits, inv);
+    for (;;) {
+        auto prev = snapshot_box.load();
+        if (!prev) {
+            edit_box.journal(*edits, JournalViews{}, mark);
+            return;
+        }
+        FigureEdits undo;
+        JournalViews views;
+        auto next = patched(*prev, *edits, inv ? &undo : nullptr, &views);
+        if (snapshot_box.compare_and_store(prev, std::move(next),
+                                           [&] { edit_box.journal(*edits, views, mark); })) {
+            if (inv) *inv = std::move(undo);
+            return;
+        }
+        // A caller publish came in between: patch that one.
+    }
 }
 
-void Figure::Impl::patch_snapshot(const FigureEdits& edits, FigureEdits* inv) {
-    auto prev = snapshot_box.load();
-    if (!prev) return;
-
+std::shared_ptr<FigureSnapshot> Figure::Impl::patched(const FigureSnapshot& prev, const FigureEdits& edits,
+                                                      FigureEdits* inv, JournalViews* views) const {
     // Shares plot buffers (CowVec); apply_plot_data_ops() clones on write.
-    auto next = std::make_shared<FigureSnapshot>(*prev);
+    auto next = std::make_shared<FigureSnapshot>(prev);
     // New content, so a new generation.
     next->generation = next_snapshot_generation();
 
@@ -302,10 +339,12 @@ void Figure::Impl::patch_snapshot(const FigureEdits& edits, FigureEdits* inv) {
     if (data_changed) next->data_generation = next_snapshot_generation();
     bool relayout = !is_navigation_only(edits);
     for (const auto& [idx, e] : edits.per_axes)
-        if (const RenderSnapshotPolar* p = prev->findpolar(idx); p && polar_relayouts(e, *p)) relayout = true;
+        if (const RenderSnapshotPolar* p = prev.findpolar(idx); p && polar_relayouts(e, *p)) relayout = true;
     if (relayout) next->layout_generation = next_snapshot_generation();
 
     for (const auto& [idx, e] : edits.per_axes) {
+        // Its view first: the journal reads what this patch reads.
+        if (views) views->per_axes.push_back(FigureEditBox::journal_view(idx, e, *next));
         // A 3D slot is addressed on the other lane.
         RenderSnapshot* sp = next->find2d(idx);
         if (!sp) continue;
@@ -318,6 +357,7 @@ void Figure::Impl::patch_snapshot(const FigureEdits& edits, FigureEdits* inv) {
     }
 
     for (const auto& [idx, e] : edits.per_axes3d) {
+        if (views) views->per_axes3d.push_back(FigureEditBox::journal_view(idx, e, *next));
         if (RenderSnapshot3D* s3 = next->find3d(idx)) {
             AxesEdit3D undo;
             apply_axes3d_edit(*s3, e, inv ? &undo : nullptr);
@@ -337,7 +377,13 @@ void Figure::Impl::patch_snapshot(const FigureEdits& edits, FigureEdits* inv) {
         if (inv) inv->row_ratios = next->row_ratios;
         next->row_ratios = *edits.row_ratios;
     }
-    snapshot_box.store(std::move(next));
+    // Undo runs the batch backwards: an edit on a shared axis may change what
+    // a later one found (and recorded), so the later inverse goes first.
+    if (inv) {
+        std::reverse(inv->per_axes.begin(), inv->per_axes.end());
+        std::reverse(inv->per_axes3d.begin(), inv->per_axes3d.end());
+    }
+    return next;
 }
 
 std::shared_ptr<const FigureSnapshot> Figure::Impl::begin_panel_frame(FigureEdits* inv) {
@@ -368,9 +414,13 @@ FigureEdits Figure::Impl::apply_edits(FigureEdits edits) {
     if (!snapshot_box.load()) apply_edits_and_publish();
     FigureEdits inv;
     if (edits.empty()) return inv;
-    stamp_figure_edits(edits, *snapshot_box.load());
-    edit_box.journal(edits, snapshot_box.load().get());
-    patch_snapshot(edits, &inv);
+    // The host's thread drives the figure: nothing publishes in between.
+    const auto prev = snapshot_box.load();
+    stamp_figure_edits(edits, *prev);
+    JournalViews views;
+    auto next = patched(*prev, edits, &inv, &views);
+    edit_box.journal(edits, views);
+    snapshot_box.store(std::move(next));
     return inv;
 }
 
