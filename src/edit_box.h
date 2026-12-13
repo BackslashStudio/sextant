@@ -165,7 +165,7 @@ inline void stamp_figure_edits(FigureEdits& f, const FigureSnapshot& snap) {
 // The render-thread drain only patches the published snapshot, so every edit
 // is also journaled and replayed onto Axes::Impl/Figure::Impl by the caller
 // thread (take_journal()): data ops in order, everything else as its latest
-// value, each with the stamps of the snapshot it was made over so a later
+// value (in order where that would change the replay), each with the stamps of the snapshot it was made over so a later
 // setter call wins.
 class FigureEditBox {
 public:
@@ -221,18 +221,19 @@ public:
         return take_pending();
     }
 
-    // Render-thread drain; also journals everything for replay.
-    std::optional<FigureEdits> load_and_clear_journaled() {
+    // Render-thread drain; also journals everything for replay. `over` is the
+    // snapshot the edits are about to be applied to (none in tests without one).
+    std::optional<FigureEdits> load_and_clear_journaled(const FigureSnapshot* over = nullptr) {
         std::scoped_lock lk(mutex_);
-        journal_locked(pending_);
+        journal_locked(pending_, over);
         return take_pending();
     }
 
-    // Journals an edit applied to the snapshot by other means than a drain
-    // (Figure::Impl::apply_edits()), after anything already journaled.
-    void journal(const FigureEdits& f) {
+    // Journals an edit applied to the snapshot `over` by other means than a
+    // drain (Figure::Impl::apply_edits()), after anything already journaled.
+    void journal(const FigureEdits& f, const FigureSnapshot* over = nullptr) {
         std::scoped_lock lk(mutex_);
-        journal_locked(f);
+        journal_locked(f, over);
     }
 
     // An explicit set_col_ratios()/set_row_ratios() overrides any pending or
@@ -323,19 +324,19 @@ private:
     }
 
     // Both lanes into one journal keyed by slot (a slot is one kind only).
-    void journal_locked(const FigureEdits& f) {
+    void journal_locked(const FigureEdits& f, const FigureSnapshot* over) {
         for (const auto& [idx, e] : f.per_axes) {
             journal_titles(idx, e);
-            journal_limits(idx, e);
+            journal_limits(idx, e, over);
             journal_style(journal_.styles, idx, e);
-            journal_shared(idx, e);
+            journal_shared(idx, e, over);
             if (e.plot_ops.empty()) continue;
             auto& dst = journal_slot(idx);
             dst.insert(dst.end(), e.plot_ops.begin(), e.plot_ops.end());
         }
         for (const auto& [idx, e] : f.per_axes3d) {
             journal_titles(idx, e);
-            journal_limits(idx, e);
+            journal_limits(idx, e, over);
             journal_style(journal_.styles3d, idx, e);
             if (e.camera) journal_camera(idx, {*e.camera, e.camera_seen});
             if (e.plot_ops.empty()) continue;
@@ -356,12 +357,16 @@ private:
         else return drawn_->find3d(idx);
     }
 
-    // Everything without a lane of its own, latest value only.
+    // Everything without a lane of its own, merged into the slot's latest
+    // entry unless that would change the replay (merges_in_order()).
     template <class E>
     static void journal_style(std::vector<std::pair<int, E>>& lane, int idx, const E& e) {
         if (style_edits_empty(e)) return;
-        for (auto& [i, j] : lane)
-            if (i == idx) { merge_style_edits(j, e); return; }
+        for (auto it = lane.rbegin(); it != lane.rend(); ++it) {
+            if (it->first != idx) continue;
+            if (merges_in_order(it->second, e)) { merge_style_edits(it->second, e); return; }
+            break;
+        }
         E made;
         merge_style_edits(made, e);
         lane.push_back({idx, std::move(made)});
@@ -378,11 +383,20 @@ private:
         journal_.titles.push_back({idx, std::move(typed)});
     }
 
-    // Limits, latest value only.
+    // Limits, latest value only, with the limits a scale in `e` turns to auto
+    // on `over` (the snapshot `e` is applied to): the style lane keeps only the
+    // latest scale, which may place limits an earlier one dropped.
     template <typename E>
-    void journal_limits(int idx, const E& e) {
+    void journal_limits(int idx, const E& e, const FigureSnapshot* over) {
         LimitEdits made;
         merge_limit_edits(made, e);
+        if (over) {
+            if constexpr (std::is_same_v<E, AxesEdit>) {
+                if (const RenderSnapshot* s = over->find2d(idx)) merge_limit_edits(made, scale_limit_resets(e, *s));
+            } else if (const RenderSnapshot3D* s = over->find3d(idx)) {
+                merge_limit_edits(made, scale_limit_resets(e, *s));
+            }
+        }
         if (made.empty()) return;
         for (auto& [i, l] : journal_.limits)
             if (i == idx) { merge_limit_edits(l, made); return; }
@@ -393,7 +407,7 @@ private:
     // other member of its group too. The journal keeps one latest value per
     // slot and no order across slots, so a replay member by member would
     // otherwise end on whichever slot comes last, not on the latest edit.
-    void journal_shared(int idx, const AxesEdit& e) {
+    void journal_shared(int idx, const AxesEdit& e, const FigureSnapshot* over) {
         const RenderSnapshot* s = drawn_axes<RenderSnapshot>(idx);
         if (!s || (!s->xshare && !s->yshare)) return;
         // Twins are members like any other.
@@ -416,7 +430,7 @@ private:
             }
             // The member's own ticks-lane stamps, as if pushed over it.
             part.style_seen = m->style_stamps;
-            journal_limits(key, part);
+            journal_limits(key, part, over);
             journal_style(journal_.styles, key, part);
         });
     }

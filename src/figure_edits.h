@@ -244,9 +244,15 @@ struct LimitEdits {
     std::optional<double> xmin, xmax, ymin, ymax, zmin, zmax;
     LimitStamps lim_seen = LimitStamps::any();
 
+    // A scale change that turned the axis' set limits to auto
+    // (scale_limit_resets()), with the limit and ticks stamps it was made over.
+    // Replayed before the fields above, unless either was set since.
+    struct ScaleReset { unsigned long long lim = ~0ull, ticks = ~0ull; };
+    std::optional<ScaleReset> xreset, yreset, zreset;
+
     bool empty() const {
         return !xlim_auto && !ylim_auto && !zlim_auto && !xmin && !xmax
-               && !ymin && !ymax && !zmin && !zmax;
+               && !ymin && !ymax && !zmin && !zmax && !xreset && !yreset && !zreset;
     }
 };
 
@@ -256,29 +262,82 @@ namespace edits_detail {
 template <typename B, typename D>
 struct LimitAxis { B& autoscale; D& lo; D& hi; };
 
+// `e`'s scale reset for axis 0, 1 or 2 (x, y, z), where its type carries them.
+template <typename E>
+const std::optional<LimitEdits::ScaleReset>* scale_reset(const E& e, int axis) {
+    if constexpr (requires { e.xreset; })
+        return axis == 0 ? &e.xreset : axis == 1 ? &e.yreset : &e.zreset;
+    else
+        return nullptr;
+}
+
 } // namespace edits_detail
 
-// Latest value wins, per field; an axis takes the stamp of its latest edit.
+// Latest value wins, per field; an axis takes the stamp of its latest edit. A
+// scale reset keeps its own stamps; it replaces an earlier explicit auto flag
+// and a later explicit auto flag replaces it (the bounds stand either way).
 template <typename E>
 void merge_limit_edits(LimitEdits& dst, const E& e) {
     using edits_detail::LimitAxis;
     using OB = std::optional<bool>;
     using OD = std::optional<double>;
-    auto one = [](LimitAxis<OB, OD> d, unsigned long long& seen,
-                  LimitAxis<const OB, const OD> v, unsigned long long v_seen) {
+    using OR = std::optional<LimitEdits::ScaleReset>;
+    auto one = [](LimitAxis<OB, OD> d, unsigned long long& seen, OR& d_reset,
+                  LimitAxis<const OB, const OD> v, unsigned long long v_seen, const OR* v_reset) {
+        if (v_reset && *v_reset) {
+            d_reset = *v_reset;
+            d.autoscale.reset();
+        }
         if (!v.autoscale && !v.lo && !v.hi) return;
-        if (v.autoscale) d.autoscale = v.autoscale;
+        if (v.autoscale) {
+            d.autoscale = v.autoscale;
+            d_reset.reset();
+        }
         if (v.lo) d.lo = v.lo;
         if (v.hi) d.hi = v.hi;
         seen = v_seen;
     };
-    one({dst.xlim_auto, dst.xmin, dst.xmax}, dst.lim_seen.x,
-        {e.xlim_auto, e.xmin, e.xmax}, e.lim_seen.x);
-    one({dst.ylim_auto, dst.ymin, dst.ymax}, dst.lim_seen.y,
-        {e.ylim_auto, e.ymin, e.ymax}, e.lim_seen.y);
+    using edits_detail::scale_reset;
+    one({dst.xlim_auto, dst.xmin, dst.xmax}, dst.lim_seen.x, dst.xreset,
+        {e.xlim_auto, e.xmin, e.xmax}, e.lim_seen.x, scale_reset(e, 0));
+    one({dst.ylim_auto, dst.ymin, dst.ymax}, dst.lim_seen.y, dst.yreset,
+        {e.ylim_auto, e.ymin, e.ymax}, e.lim_seen.y, scale_reset(e, 1));
     if constexpr (requires { e.zmin; })
-        one({dst.zlim_auto, dst.zmin, dst.zmax}, dst.lim_seen.z,
-            {e.zlim_auto, e.zmin, e.zmax}, e.lim_seen.z);
+        one({dst.zlim_auto, dst.zmin, dst.zmax}, dst.lim_seen.z, dst.zreset,
+            {e.zlim_auto, e.zmin, e.zmax}, e.lim_seen.z, scale_reset(e, 2));
+}
+
+// The set limits a scale in `e` turns to auto when `e` is applied to `over`
+// (after `e`'s own limits), as apply_style_edits() drops them. Each reset keeps
+// `over`'s limit stamp and the scale's ticks stamp, so a limit or scale setter
+// called since still wins on replay.
+template <typename E, typename S>
+LimitEdits scale_limit_resets(const E& e, const S& over) {
+    LimitEdits out;
+    auto one = [](const std::optional<AxisScale>& scale, unsigned long long have_ticks,
+                  unsigned long long seen_ticks, bool lim_auto, double lo, double hi,
+                  unsigned long long lim_stamp, const std::optional<bool>& e_auto,
+                  const std::optional<double>& e_lo, const std::optional<double>& e_hi, bool lim_applies,
+                  std::optional<LimitEdits::ScaleReset>& reset) {
+        if (!scale || have_ticks > seen_ticks) return;
+        if (lim_applies) {
+            if (e_auto) lim_auto = *e_auto;
+            if (e_lo) lo = *e_lo;
+            if (e_hi) hi = *e_hi;
+        }
+        if (lim_auto || limits_fit(*scale, lo, hi)) return;
+        reset = LimitEdits::ScaleReset{lim_stamp, seen_ticks};
+    };
+    const StyleStamps& have = over.style_stamps;
+    const LimitStamps& lim = over.limit_stamps;
+    one(e.xscale, have.xticks, e.style_seen.xticks, over.xlim_auto, over.xmin, over.xmax, lim.x,
+        e.xlim_auto, e.xmin, e.xmax, lim.x <= e.lim_seen.x, out.xreset);
+    one(e.yscale, have.yticks, e.style_seen.yticks, over.ylim_auto, over.ymin, over.ymax, lim.y,
+        e.ylim_auto, e.ymin, e.ymax, lim.y <= e.lim_seen.y, out.yreset);
+    if constexpr (requires { e.zscale; })
+        one(e.zscale, have.zticks, e.style_seen.zticks, over.zlim_auto, over.zmin, over.zmax, lim.z,
+            e.zlim_auto, e.zmin, e.zmax, lim.z <= e.lim_seen.z, out.zreset);
+    return out;
 }
 
 // Applies each axis `e` carries unless dst's was set after the snapshot it was
@@ -290,27 +349,33 @@ void apply_limit_edits(T& dst, const E& e, E* inv = nullptr) {
     using OD = const std::optional<double>;
     using RB = std::optional<bool>;
     using RD = std::optional<double>;
+    using OR = std::optional<LimitEdits::ScaleReset>;
     // The inverse takes the whole axis, so an undo puts auto and both bounds back.
-    auto one = [inv](LimitAxis<bool, double> d, unsigned long long have,
-                     LimitAxis<OB, OD> v, unsigned long long seen,
+    auto one = [inv](LimitAxis<bool, double> d, unsigned long long have, unsigned long long have_ticks,
+                     LimitAxis<OB, OD> v, unsigned long long seen, const OR* reset,
                      RB E::* old_auto, RD E::* old_lo, RD E::* old_hi) {
-        if (have > seen || (!v.autoscale && !v.lo && !v.hi)) return;
+        const bool resets = reset && *reset && have <= (*reset)->lim && have_ticks <= (*reset)->ticks;
+        const bool sets = have <= seen && (v.autoscale || v.lo || v.hi);
+        if (!resets && !sets) return;
         if (inv) {
             inv->*old_auto = d.autoscale;
             inv->*old_lo   = d.lo;
             inv->*old_hi   = d.hi;
         }
+        if (resets) d.autoscale = true;
+        if (!sets) return;
         if (v.autoscale) d.autoscale = *v.autoscale;
         if (v.lo) d.lo = *v.lo;
         if (v.hi) d.hi = *v.hi;
     };
-    one({dst.xlim_auto, dst.xmin, dst.xmax}, dst.limit_stamps.x,
-        {e.xlim_auto, e.xmin, e.xmax}, e.lim_seen.x, &E::xlim_auto, &E::xmin, &E::xmax);
-    one({dst.ylim_auto, dst.ymin, dst.ymax}, dst.limit_stamps.y,
-        {e.ylim_auto, e.ymin, e.ymax}, e.lim_seen.y, &E::ylim_auto, &E::ymin, &E::ymax);
+    using edits_detail::scale_reset;
+    one({dst.xlim_auto, dst.xmin, dst.xmax}, dst.limit_stamps.x, dst.style_stamps.xticks,
+        {e.xlim_auto, e.xmin, e.xmax}, e.lim_seen.x, scale_reset(e, 0), &E::xlim_auto, &E::xmin, &E::xmax);
+    one({dst.ylim_auto, dst.ymin, dst.ymax}, dst.limit_stamps.y, dst.style_stamps.yticks,
+        {e.ylim_auto, e.ymin, e.ymax}, e.lim_seen.y, scale_reset(e, 1), &E::ylim_auto, &E::ymin, &E::ymax);
     if constexpr (requires { dst.zmin; e.zmin; })
-        one({dst.zlim_auto, dst.zmin, dst.zmax}, dst.limit_stamps.z,
-            {e.zlim_auto, e.zmin, e.zmax}, e.lim_seen.z, &E::zlim_auto, &E::zmin, &E::zmax);
+        one({dst.zlim_auto, dst.zmin, dst.zmax}, dst.limit_stamps.z, dst.style_stamps.zticks,
+            {e.zlim_auto, e.zmin, e.zmax}, e.lim_seen.z, scale_reset(e, 2), &E::zlim_auto, &E::zmin, &E::zmax);
 }
 
 // One axes slot's pending panel edits; absent = untouched. For the tick
@@ -510,7 +575,8 @@ struct PlotDataJournal {
     // Titles as last typed, per slot (latest value only).
     std::vector<std::pair<int, TitleEdits>> titles;
 
-    // Limits as last navigated or typed, per slot (latest value only).
+    // Limits as last navigated or typed, per slot (latest value only), with
+    // the set limits a scale change turned to auto (scale_limit_resets()).
     std::vector<std::pair<int, LimitEdits>> limits;
 
     // A 3D slot's camera as last navigated, with the stamp it was navigated from.
@@ -523,6 +589,8 @@ struct PlotDataJournal {
     // Every other edit, latest value per field (merge_style_edits()): styles,
     // grid, legend, colorbar, ticks, plot appearance, and in 3D the box, aspect,
     // planes and objects. Titles, limits, camera and plot_ops stay empty here.
+    // A slot has another entry wherever merging would change the replay
+    // (merges_in_order()); entries replay in order, after the limits.
     std::vector<std::pair<int, AxesEdit>>   styles;
     std::vector<std::pair<int, AxesEdit3D>> styles3d;
     // Figure-level: suptitle, its style, margins and gaps (per_axes unused).
@@ -1968,6 +2036,28 @@ void merge_style_edits(E& dst, const E& src) {
         for (const auto& o : src.texts)       upsert(dst.texts, o, by_object);
         for (const auto& o : src.quivers3d)   upsert(dst.quivers3d, o, by_object);
     }
+}
+
+// False when merging `src` into `dst` would replay differently from applying
+// the two in turn, as each field keeps one stamp: a group `src` sets that
+// `dst` holds under a newer stamp (only after cla() resets stamps), or under a
+// finite stamp while `src`'s is any() (the merged siblings would apply past a
+// newer setter). A scale replacing another merges: the limits the earlier one
+// dropped are journaled in the limit lane (scale_limit_resets()).
+template <class E>
+bool merges_in_order(const E& dst, const E& src) {
+    bool ok = true;
+    edits_detail::visit_style_groups<E>([&](auto stamp, auto... fields) {
+        const bool src_sets = (... || (src.*fields).has_value());
+        const bool dst_holds = (... || (dst.*fields).has_value());
+        const auto s = src.style_seen.*stamp, d = dst.style_seen.*stamp;
+        if (src_sets && dst_holds && (s < d || (s == StyleStamps::any().*stamp && d != s))) ok = false;
+    });
+    if constexpr (requires { src.polar_seen; }) {
+        if (dst.polar_view && src.polar_view && src.polar_seen.view < dst.polar_seen.view) ok = false;
+        if (dst.polar_style && src.polar_style && src.polar_seen.style < dst.polar_seen.style) ok = false;
+    }
+    return ok;
 }
 
 // True if `e` carries nothing merge_style_edits() would copy.

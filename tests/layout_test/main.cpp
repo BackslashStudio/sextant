@@ -120,6 +120,7 @@ namespace {
         {"plane2d", test_plane2d_decoration_hoist},
         {"plane2d", test_axes3d_colorbar_style},
         {"scene3d", test_surface_shading_cache},
+        {"scene3d", test_box_aspect_geometry_cache},
         {"scene3d", test_scene3d_order},
         {"scene3d", test_depth_peel_order},
         {"scene3d_svg", test_scene3d_svg_order},

@@ -102,6 +102,71 @@ namespace lt {
         }
     }
 
+    // Error bars and quiver arrows are cached as box-space triangles; a box
+    // aspect change must rebuild them even when the box still fits the frame
+    // the same way (same clip matrix).
+    void test_box_aspect_geometry_cache() {
+        std::printf("\n[3D: error bars and quivers across a box aspect change]\n");
+        using namespace sextant;
+        constexpr int W = 320, H = 320;
+        GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
+        RenderDevice dev;
+
+        const auto make_scene = [](bool quiver, BoxAspect aspect) {
+            auto fig = Figure::create({.width = W, .height = H});
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_axis_visible(false).grid(false);
+            // Looking down x into a square frame: swapping the y and z sides
+            // leaves the fit, the depth range and the eye exactly as they were.
+            ax->set_camera({.azimuth = 0.0, .elevation = 0.0, .projection = Projection::Orthographic});
+            ax->set_xlim(-1.0, 1.0).set_ylim(-1.0, 1.0).set_zlim(-1.0, 1.0);
+            ax->set_box_aspect(aspect);
+            const double x[] = {0.0, 0.0, 0.0}, y[] = {-0.5, 0.0, 0.5}, z[] = {-0.5, 0.4, 0.0};
+            if (quiver) {
+                const double u[] = {0.0, 0.0, 0.0}, v[] = {0.8, 0.6, -0.8}, w[] = {0.6, -0.8, 0.6};
+                ax->quiver3d(x, y, z, u, v, w, {.amp = 1.0, .width = 12.0f, .head_width = 30.0f, .head_length = 24.0f});
+            } else {
+                const double box[] = {0.3, 0.3, 0.3}, cap[] = {0.6, 0.6, 0.6};
+                Scatter3DOptions o;
+                o.size = 2.0f;
+                o.errorbar.color = Color{0.1f, 0.4f, 0.9f, 1.0f};
+                o.errorbar.linewidth = 6.0f;
+                o.errorbar.boxwidth = 24.0f;
+                ax->scatter3d(x, y, z, {.y_cap_lo = cap, .y_cap_hi = cap, .y_box_lo = box, .y_box_hi = box}, o);
+            }
+            return std::pair{fig, ax};
+        };
+        const auto snapshot = [](Figure& fig) { return detail::FigureAccess::impl(fig).build_figure_snapshot(); };
+
+        const auto compare = [&](bool quiver, const char* edit, BoxAspect from, auto change) {
+            const std::string name = std::string(quiver ? "quiver3d: " : "errorbar3d: ") + edit;
+            auto [fig, ax] = make_scene(quiver, from);
+            DataRenderer warm_renderer;
+            const FigureSnapshot initial = snapshot(*fig);
+            const RgbaImage before = render_figure_rgba(dev, warm_renderer, initial, W, H);
+            change(*ax);
+            FigureSnapshot edited = snapshot(*fig);
+            edited.data_generation = initial.data_generation;   // a view-only edit
+            const RgbaImage warm = render_figure_rgba(dev, warm_renderer, edited, W, H);
+
+            auto [cold_fig, cold_ax] = make_scene(quiver, from);
+            change(*cold_ax);
+            DataRenderer cold_renderer;
+            const RgbaImage cold = render_figure_rgba(dev, cold_renderer, snapshot(*cold_fig), W, H);
+            check(render_differs(before, cold), name + " changes the render");
+            check(same_render(warm, cold), name + " rebuilds to match a cold render");
+        };
+
+        for (bool quiver: {false, true}) {
+            compare(quiver, "y and z sides swapped", {1.0, 1.0, 2.0},
+                    [](Axes3D& ax) { ax.set_box_aspect({1.0, 2.0, 1.0}); });
+            compare(quiver, "box aspect change", {1.0, 1.0, 1.0},
+                    [](Axes3D& ax) { ax.set_box_aspect({1.0, 1.0, 0.25}); });
+            compare(quiver, "equal aspect", {1.0, 1.0, 2.0},
+                    [](Axes3D& ax) { ax.set_aspect(Aspect3D::Equal); });
+        }
+    }
+
     // -------------------------------------------------------------------------
     // The scene is ordered across kinds
     // -------------------------------------------------------------------------

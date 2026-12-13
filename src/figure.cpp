@@ -278,7 +278,7 @@ void Figure::Impl::apply_edits_and_publish() {
 }
 
 void Figure::Impl::apply_panel_edits_to_snapshot(FigureEdits* inv) {
-    auto edits = edit_box.load_and_clear_journaled();
+    auto edits = edit_box.load_and_clear_journaled(snapshot_box.load().get());
     if (!edits) return;
     patch_snapshot(*edits, inv);
 }
@@ -369,7 +369,7 @@ FigureEdits Figure::Impl::apply_edits(FigureEdits edits) {
     FigureEdits inv;
     if (edits.empty()) return inv;
     stamp_figure_edits(edits, *snapshot_box.load());
-    edit_box.journal(edits);
+    edit_box.journal(edits, snapshot_box.load().get());
     patch_snapshot(edits, &inv);
     return inv;
 }

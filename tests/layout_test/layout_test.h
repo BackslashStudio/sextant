@@ -458,6 +458,7 @@ namespace lt {
 
     // scene3d.cpp
     void test_surface_shading_cache();
+    void test_box_aspect_geometry_cache();
 
     void test_scene3d_order();
 

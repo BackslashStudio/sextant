@@ -1041,7 +1041,7 @@ namespace lt {
         }
 
         void test_style_stamp_controls() {
-            auto replay = [](unsigned long long first, unsigned long long second) {
+            auto replay = [](unsigned long long first, unsigned long long second, std::size_t entries = 1) {
                 FigureEditBox box;
                 box.update(1, [=](AxesEdit& e) { e.style_seen.grid = first; e.grid_enabled = true; });
                 box.load_and_clear_journaled();
@@ -1051,17 +1051,212 @@ namespace lt {
                 });
                 box.load_and_clear_journaled();
                 const auto journal = box.take_journal().value();
-                const auto& merged = journal.styles.front().second;
                 RenderSnapshot s;
                 s.style_stamps.grid = 5;
-                apply_axes_edit(s, merged);
-                return merged.style_seen.grid == second && s.grid_enabled && s.grid_opts.linewidth == 3.0f;
+                for (const auto& [idx, e] : journal.styles) apply_axes_edit(s, e);
+                return journal.styles.size() == entries && s.grid_enabled && s.grid_opts.linewidth == 3.0f;
             };
             const auto any = StyleStamps::any().grid;
             check(replay(5, 5), "journal grid: equal stamps keep both siblings");
             check(replay(any, any), "journal grid: two unstamped edits keep both siblings");
-            check(replay(5, any), "journal grid: an unstamped source keeps the stamped sibling");
-            check(replay(any, 5), "journal grid: an unstamped destination keeps its sibling");
+            check(replay(5, any, 2), "journal grid: an unstamped source keeps the stamped sibling");
+
+            // Merged replay against the edits applied one by one, on `s`. Each
+            // edit is drained over a snapshot that has the ones before it, as
+            // the render thread does.
+            auto journal_vs_unmerged = [](const std::vector<AxesEdit>& edits, const RenderSnapshot& s,
+                                          std::size_t& entries) {
+                FigureEditBox box;
+                FigureSnapshot fs = make_snapshot(1, 1, 1);
+                const int idx = fs.axes[0].slot.index;
+                *fs.find2d(idx) = s;
+                for (const AxesEdit& e : edits) {
+                    box.update(idx, [&](AxesEdit& d) { d = e; });
+                    const FigureEdits drained = box.load_and_clear_journaled(&fs).value();
+                    for (const auto& [i, d] : drained.per_axes) apply_axes_edit(*fs.find2d(i), d);
+                }
+                const auto journal = box.take_journal().value();
+                entries = journal.styles.size();
+                RenderSnapshot merged = s, unmerged = s;
+                for (const auto& [i, l] : journal.limits) apply_limit_edits(merged, l);
+                for (const auto& [i, e] : journal.styles) apply_axes_edit(merged, e);
+                for (const AxesEdit& e : edits) apply_axes_edit(unmerged, e);
+                return std::pair(merged, unmerged);
+            };
+            {
+                // An unstamped edit, then the same group under a finite stamp.
+                AxesEdit a, b;
+                a.grid_enabled = true;
+                b.style_seen.grid = 5;
+                b.grid_opts = GridOptions{.linewidth = 3.0f};
+                RenderSnapshot s;
+                s.style_stamps.grid = 7;
+                std::size_t n = 0;
+                const auto [m, u] = journal_vs_unmerged({a, b}, s, n);
+                check(n == 2 && m.grid_enabled && u.grid_enabled && m.grid_opts.linewidth == u.grid_opts.linewidth,
+                      "journal grid: an unstamped destination keeps its sibling past a lower stamp");
+            }
+            {
+                // cla() resets stamps: the later edit carries the lower one.
+                AxesEdit a, b;
+                a.style_seen.grid = 7;
+                a.grid_enabled = true;
+                b.style_seen.grid = 5;
+                b.grid_opts = GridOptions{.linewidth = 3.0f};
+                RenderSnapshot s;
+                s.style_stamps.grid = 7;
+                std::size_t n = 0;
+                const auto [m, u] = journal_vs_unmerged({a, b}, s, n);
+                check(n == 2 && m.grid_enabled && u.grid_enabled && m.grid_opts.linewidth == u.grid_opts.linewidth
+                      && m.grid_opts.linewidth != 3.0f,
+                      "journal grid: a lower incoming stamp keeps the valid toggle (replays as unmerged)");
+            }
+            {
+                // Log can't place [-1, 1] and turns the limits to auto; Linear after it keeps them auto.
+                AxesEdit a, b;
+                a.style_seen.xticks = b.style_seen.xticks = 0;
+                a.xscale = AxisScale{.kind = Scale::Log};
+                b.xscale = AxisScale{};
+                RenderSnapshot s;
+                s.xlim_auto = false;
+                s.xmin = -1.0;
+                s.xmax = 1.0;
+                std::size_t n = 0;
+                const auto [m, u] = journal_vs_unmerged({a, b}, s, n);
+                check(n == 1 && m.xscale.linear() && u.xscale.linear() && m.xlim_auto && u.xlim_auto,
+                      "journal xscale: Log then Linear keeps Log's limit reset (replays as unmerged)");
+            }
+            {
+                // Edits that lose nothing still make one entry.
+                AxesEdit a, b, c;
+                a.style_seen.grid = b.style_seen.grid = 5;
+                a.grid_enabled = true;
+                b.grid_opts = GridOptions{.linewidth = 3.0f};
+                c.style_seen.yticks = 2;
+                c.yscale = AxisScale{.kind = Scale::Log};
+                RenderSnapshot s;
+                std::size_t n = 0;
+                const auto [m, u] = journal_vs_unmerged({a, b, c}, s, n);
+                check(n == 1 && m.grid_enabled && m.grid_opts.linewidth == 3.0f && !m.yscale.linear(),
+                      "journal: edits that lose nothing merge into one entry");
+            }
+            {
+                // Log, Linear, then limits Log can't place: the limit lane replays
+                // first, so the limits must replay after the log scale too.
+                AxesEdit a, b, c;
+                a.style_seen.xticks = b.style_seen.xticks = 0;
+                a.xscale = AxisScale{.kind = Scale::Log};
+                b.xscale = AxisScale{};
+                c.lim_seen.x = 0;
+                c.xlim_auto = false;
+                c.xmin = -1.0;
+                c.xmax = 1.0;
+                RenderSnapshot s;
+                s.xlim_auto = false;
+                s.xmin = 1.0;
+                s.xmax = 10.0;
+                std::size_t n = 0;
+                const auto [m, u] = journal_vs_unmerged({a, b, c}, s, n);
+                check(!u.xlim_auto && !m.xlim_auto && m.xmin == -1.0 && m.xmax == 1.0 && m.xscale.linear(),
+                      "journal xscale: limits set after Log then Linear survive the replay");
+            }
+            {
+                // The same with only one bound set: Log placed [1, 10], so nothing
+                // turned auto.
+                AxesEdit a, b, c;
+                a.style_seen.xticks = b.style_seen.xticks = 0;
+                a.xscale = AxisScale{.kind = Scale::Log};
+                b.xscale = AxisScale{};
+                c.lim_seen.x = 0;
+                c.xmin = -1.0;
+                RenderSnapshot s;
+                s.xlim_auto = false;
+                s.xmin = 1.0;
+                s.xmax = 10.0;
+                std::size_t n = 0;
+                const auto [m, u] = journal_vs_unmerged({a, b, c}, s, n);
+                check(!u.xlim_auto && !m.xlim_auto && m.xmin == -1.0 && m.xmax == 10.0,
+                      "journal xscale: one bound set after Log then Linear survives the replay");
+            }
+            {
+                // Log drops [-1, 1] and Linear follows (then `more`, if any); the
+                // program calls a setter before the journal is replayed onto `caller`.
+                auto replay_after_setter = [](const std::vector<AxesEdit>& more, RenderSnapshot caller) {
+                    AxesEdit a, b;
+                    a.style_seen.xticks = b.style_seen.xticks = 0;
+                    a.xscale = AxisScale{.kind = Scale::Log};
+                    b.xscale = AxisScale{};
+                    std::vector<AxesEdit> edits{a, b};
+                    edits.insert(edits.end(), more.begin(), more.end());
+                    FigureEditBox box;
+                    FigureSnapshot fs = make_snapshot(1, 1, 1);
+                    const int idx = fs.axes[0].slot.index;
+                    RenderSnapshot& drawn = *fs.find2d(idx);
+                    drawn.xlim_auto = false;
+                    drawn.xmin = -1.0;
+                    drawn.xmax = 1.0;
+                    for (const AxesEdit& e : edits) {
+                        box.update(idx, [&](AxesEdit& d) { d = e; });
+                        const FigureEdits drained = box.load_and_clear_journaled(&fs).value();
+                        for (const auto& [i, d] : drained.per_axes) apply_axes_edit(*fs.find2d(i), d);
+                    }
+                    const auto journal = box.take_journal().value();
+                    for (const auto& [i, l] : journal.limits) apply_limit_edits(caller, l);
+                    for (const auto& [i, e] : journal.styles) apply_axes_edit(caller, e);
+                    return caller;
+                };
+                RenderSnapshot set;   // set_xlim(-2, 2) since
+                set.xlim_auto = false;
+                set.xmin = -2.0;
+                set.xmax = 2.0;
+                set.limit_stamps.x = 9;
+                const RenderSnapshot r1 = replay_after_setter({}, set);
+                check(!r1.xlim_auto && r1.xmin == -2.0 && r1.xmax == 2.0,
+                      "journal xscale: a limit setter after Log then Linear keeps its limits");
+
+                RenderSnapshot fmt;   // set_xtick_format() since: both scales are rejected
+                fmt.xlim_auto = false;
+                fmt.xmin = -1.0;
+                fmt.xmax = 1.0;
+                fmt.style_stamps.xticks = 9;
+                const RenderSnapshot r2 = replay_after_setter({}, fmt);
+                check(!r2.xlim_auto && r2.xscale.linear(),
+                      "journal xscale: a rejected scale doesn't turn the limits auto");
+
+                AxesEdit bound;   // an unstamped bound after the reset
+                bound.xmin = -3.0;
+                const RenderSnapshot r3 = replay_after_setter({bound}, set);
+                check(!r3.xlim_auto && r3.xmin == -3.0 && r3.xmax == 2.0,
+                      "journal xscale: a later bound doesn't restamp the reset");
+            }
+            {
+                // A base drag: log after log drops nothing new, so it merges.
+                std::vector<AxesEdit> drag(40);
+                for (std::size_t i = 0; i < drag.size(); ++i) {
+                    drag[i].style_seen.xticks = 3;
+                    drag[i].xscale = AxisScale{.kind = Scale::Log, .base = 2.0 + 0.1 * static_cast<double>(i)};
+                }
+                RenderSnapshot s;
+                std::size_t n = 0;
+                const auto [m, u] = journal_vs_unmerged(drag, s, n);
+                check(n == 1 && m.xscale.base == u.xscale.base && m.xscale.kind == Scale::Log,
+                      "journal xscale: a log base drag stays one entry");
+            }
+            {
+                // A finite-stamped toggle, then the same group unstamped: merged,
+                // the toggle would apply past the newer setter with any()'s stamp.
+                AxesEdit a, b;
+                a.style_seen.grid = 5;
+                a.grid_enabled = true;
+                b.style_seen.grid = any;
+                b.grid_opts = GridOptions{.linewidth = 3.0f};
+                RenderSnapshot s;
+                s.style_stamps.grid = 7;
+                std::size_t n = 0;
+                const auto [m, u] = journal_vs_unmerged({a, b}, s, n);
+                check(n == 2 && !m.grid_enabled && !u.grid_enabled && m.grid_opts.linewidth == 3.0f,
+                      "journal grid: an unstamped edit doesn't carry a stale stamped sibling");
+            }
 
             AxesEdit a, b;
             a.style_seen.grid = 5;

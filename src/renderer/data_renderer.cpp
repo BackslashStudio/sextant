@@ -1079,7 +1079,9 @@ void main() {
 
         // A box-space cache's key part for what places its pieces: the limits and scales.
         void append_transform_key(const Transform3D& tf, std::vector<double>& key) {
-            key.insert(key.end(), {tf.xmin, tf.xmax, tf.ymin, tf.ymax, tf.zmin, tf.zmax});
+            // The aspect too: it moves box space even where the clip matrix stays.
+            key.insert(key.end(), {tf.xmin, tf.xmax, tf.ymin, tf.ymax, tf.zmin, tf.zmax,
+                                   tf.aspect.x, tf.aspect.y, tf.aspect.z});
             for (const AxisScale* sc: {&tf.xs, &tf.ys, &tf.zs})
                 key.insert(key.end(), {static_cast<double>(sc->kind), sc->base, sc->linthresh, sc->linscale});
         }
