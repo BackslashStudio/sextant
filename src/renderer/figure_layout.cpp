@@ -1695,9 +1695,9 @@ namespace sextant {
 
     namespace {
         // The edge a hidden axis lies on, off; an interior one has none.
-        void hide_axis_edges(AxesStyle& st, const CellLayout& c, bool x, bool y) {
-            if (x && !c.xaxis_on && !c.xaxis_interior) (c.xtick_dir < 0.0f ? st.spine_top : st.spine_bottom) = false;
-            if (y && !c.yaxis_on && !c.yaxis_interior) (c.ytick_dir > 0.0f ? st.spine_right : st.spine_left) = false;
+        void hide_axis_edges(Spines& spines, const CellLayout& c, bool x, bool y) {
+            if (x && !c.xaxis_on && !c.xaxis_interior) (c.xtick_dir < 0.0f ? spines.top : spines.bottom).on = false;
+            if (y && !c.yaxis_on && !c.yaxis_interior) (c.ytick_dir > 0.0f ? spines.right : spines.left).on = false;
         }
     } // namespace
 
@@ -1708,14 +1708,17 @@ namespace sextant {
         return out;
     }
 
-    AxesStyle drawn_frame_style(const AxesStyle& host, const CellLayout& c) {
-        AxesStyle out = host;
-        hide_axis_edges(out, c, true, true);
+    ResolvedFrame drawn_frame_style(const FigureAxesSnapshot& axes, const CellLayout& c) {
+        const AxesStyle* tx = nullptr;
+        const AxesStyle* ty = nullptr;
+        for (const TwinSnapshot& t : axes.twins) (t.layer == kLayerTwinX ? tx : ty) = &t.snap.axes_style;
+        ResolvedFrame frame = resolve_frame(axes.snap2d()->axes_style, tx, ty);
+        hide_axis_edges(frame.edges, c, true, true);
         // A twin's own axis only: its shared one is the host's. A twin with
         // its whole axis off keeps the edge (set_axis_visible() is the layer's).
-        for (const CellLayout& t: c.twins)
-            if (t.axis_on) hide_axis_edges(out, t, t.layer != kLayerTwinX, t.layer != kLayerTwinY);
-        return out;
+        for (const CellLayout& t : c.twins)
+            if (t.axis_on) hide_axis_edges(frame.edges, t, t.layer != kLayerTwinX, t.layer != kLayerTwinY);
+        return frame;
     }
 
     FigureLayout compute_figure_layout(const FigureSnapshot& fsnap, int fig_w, int fig_h,

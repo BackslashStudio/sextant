@@ -1,7 +1,8 @@
 // Read-back and set_*_data() on Axes, Plane2D and Axes3D, and the journals
-// and stamps that let panel edits (titles, limits, camera, data) reach them.
+// and stamps that let panel edits reach them.
 // Part of sextant_layout_test; see layout_test.h.
 #include "layout_test.h"
+#include "figure_impl.h"
 #include "read_back.h"
 #include "tick_style.h"
 #include <cmath>
@@ -917,6 +918,162 @@ namespace lt {
               "panel: an axis the program set is re-seeded; the other keeps its edit");
     }
 
+    namespace {
+        template <class A>
+        void test_mixed_style_stamps(Figure& fig, A& ax) {
+            constexpr bool is_3d = std::is_same_v<A, Axes3D>;
+            using Edit = std::conditional_t<is_3d, AxesEdit3D, AxesEdit>;
+            auto& fi = detail::FigureAccess::impl(fig);
+            auto& live = [&]() -> auto& {
+                if constexpr (is_3d) return *fi.find_slot_impl3d(1);
+                else return *fi.find_slot_impl(1);
+            }();
+            // Stamp from the current drawn state and journal a frame without
+            // replaying it to the caller. Keep its unmerged edit as a control.
+            auto stage = [&](const Edit& edit) -> Edit {
+                fi.edit_box.set_drawn(std::make_shared<FigureSnapshot>(fi.build_figure_snapshot()));
+                FigureEdits batch;
+                if constexpr (is_3d) batch.per_axes3d.emplace_back(1, edit);
+                else batch.per_axes.emplace_back(1, edit);
+                fi.edit_box.push(std::move(batch));
+                auto drained = fi.edit_box.load_and_clear_journaled().value();
+                if constexpr (is_3d) return std::move(drained.per_axes3d.front().second);
+                else return std::move(drained.per_axes.front().second);
+            };
+
+            Edit old;
+            old.grid_opts = GridOptions{.linewidth = 1.0f};
+            old.legend_opts = LegendOptions{.fontsize = 6.0f};
+            old.xticks_override = std::vector<Tick>{{2.0, "old x"}};
+            old.xscale = AxisScale{.kind = Scale::Log};
+            old.yscale = AxisScale{.kind = Scale::Log};
+            old.ytick_format = "old %.1f";
+            old.xaxis_on = false;
+            old.axes_style = AxesStyle{.tick_length = 9.0f};
+            if constexpr (is_3d) {
+                old.ztick_format = "old %.1f";
+                old.zscale = AxisScale{.kind = Scale::Log};
+                old.zaxis_on = false;
+                old.aspect = BoxAspect{1.0, 1.0, 1.0};
+            } else {
+                old.axis_on = false;
+            }
+            const auto first = stage(old);
+
+            // Real setters advance only their groups before the next frame.
+            const double x[] = {3.0};
+            ax.grid(true, {.linewidth = 2.0f}).legend({.fontsize = 14.0f});
+            ax.set_xticks(x).set_ytick_format("program %.2f").set_xaxis_visible(true);
+            if constexpr (is_3d)
+                ax.set_ztick_format("program %.3f").set_box_aspect({2.0, 3.0, 4.0});
+
+            Edit newer;
+            newer.grid_enabled = false;
+            newer.xtick_format = "panel %.1f";
+            newer.yaxis_on = false;
+            const auto second = stage(newer);
+
+            Edit last;
+            last.legend_enabled = false;
+            last.yticks_override = std::vector<Tick>{{5.0, "panel y"}};
+            if constexpr (is_3d) {
+                last.zticks_override = std::vector<Tick>{{6.0, "panel z"}};
+                last.aspect_mode = Aspect3D::Equal;
+            }
+            const auto third = stage(last);
+
+            auto unmerged = live;
+            for (const Edit* e : {&first, &second, &third}) {
+                if constexpr (is_3d) apply_axes3d_edit(unmerged, *e);
+                else apply_axes_edit(unmerged, *e);
+            }
+            fi.apply_edits_and_publish();
+
+            auto tick_at = [](const std::optional<std::vector<Tick>>& ticks, double value) {
+                return ticks && ticks->size() == 1 && ticks->front().value == value;
+            };
+            auto expect = [](bool ok, const char* two_d, const char* three_d) {
+                check(ok, is_3d ? three_d : two_d);
+            };
+            expect(!live.grid_enabled && live.grid_opts.linewidth == 2.0f,
+                   "journal 2D grid: toggle applies, setter options survive",
+                   "journal 3D grid: toggle applies, setter options survive");
+            expect(!live.legend_enabled && live.legend_opts.fontsize == 14.0f,
+                   "journal 2D legend: toggle applies, setter options survive",
+                   "journal 3D legend: toggle applies, setter options survive");
+            expect(tick_at(live.xticks_override, 3.0) && live.xscale.linear() && live.xtick_format == "panel %.1f",
+                   "journal 2D xticks: panel format applies, setter ticks survive, stale scale drops",
+                   "journal 3D xticks: panel format applies, setter ticks survive, stale scale drops");
+            expect(tick_at(live.yticks_override, 5.0) && live.yscale.linear() && live.ytick_format == "program %.2f",
+                   "journal 2D yticks: panel ticks apply, setter format survives, stale scale drops",
+                   "journal 3D yticks: panel ticks apply, setter format survives, stale scale drops");
+            if constexpr (is_3d) {
+                check(live.xaxis_on && !live.yaxis_on && live.zaxis_on,
+                      "journal 3D axis: panel y visibility applies, setter x survives, stale z edit drops");
+                check(tick_at(live.zticks_override, 6.0) && live.zscale.linear() && live.ztick_format == "program %.3f",
+                      "journal 3D zticks: panel ticks apply, set_ztick_format survives, stale scale drops");
+                check(live.aspect_mode == Aspect3D::Equal && live.aspect.x == 2.0
+                      && live.aspect.y == 3.0 && live.aspect.z == 4.0,
+                      "journal 3D aspect: panel mode applies, setter box aspect survives");
+            } else {
+                check(live.axis_on && live.xaxis_on && !live.yaxis_on,
+                      "journal 2D axis: panel y visibility applies, setter x survives, stale master toggle drops");
+            }
+
+            auto common_style = [](const auto& s) {
+                auto tick = [](const auto& ts) { return ts && !ts->empty() ? ts->front().value : -1.0; };
+                return std::tuple(s.grid_enabled, s.grid_opts.linewidth, s.legend_enabled, s.legend_opts.fontsize,
+                                  s.axes_style.tick_length, s.xaxis_on, s.yaxis_on, s.xscale.kind, s.yscale.kind,
+                                  s.xtick_format, s.ytick_format, tick(s.xticks_override), tick(s.yticks_override));
+            };
+            bool same = common_style(live) == common_style(unmerged);
+            if constexpr (is_3d) {
+                same = same && live.zaxis_on == unmerged.zaxis_on && live.zscale.kind == unmerged.zscale.kind
+                       && live.ztick_format == unmerged.ztick_format && tick_at(unmerged.zticks_override, 6.0)
+                       && tick_at(live.zticks_override, 6.0) && live.aspect_mode == unmerged.aspect_mode
+                       && live.aspect.x == unmerged.aspect.x && live.aspect.y == unmerged.aspect.y
+                       && live.aspect.z == unmerged.aspect.z;
+            } else {
+                same = same && live.axis_on == unmerged.axis_on;
+            }
+            expect(same, "journal 2D: mixed-stamp replay matches three unmerged frames",
+                   "journal 3D: mixed-stamp replay matches three unmerged frames");
+        }
+
+        void test_style_stamp_controls() {
+            auto replay = [](unsigned long long first, unsigned long long second) {
+                FigureEditBox box;
+                box.update(1, [=](AxesEdit& e) { e.style_seen.grid = first; e.grid_enabled = true; });
+                box.load_and_clear_journaled();
+                box.update(1, [=](AxesEdit& e) {
+                    e.style_seen.grid = second;
+                    e.grid_opts = GridOptions{.linewidth = 3.0f};
+                });
+                box.load_and_clear_journaled();
+                const auto journal = box.take_journal().value();
+                const auto& merged = journal.styles.front().second;
+                RenderSnapshot s;
+                s.style_stamps.grid = 5;
+                apply_axes_edit(s, merged);
+                return merged.style_seen.grid == second && s.grid_enabled && s.grid_opts.linewidth == 3.0f;
+            };
+            const auto any = StyleStamps::any().grid;
+            check(replay(5, 5), "journal grid: equal stamps keep both siblings");
+            check(replay(any, any), "journal grid: two unstamped edits keep both siblings");
+            check(replay(5, any), "journal grid: an unstamped source keeps the stamped sibling");
+            check(replay(any, 5), "journal grid: an unstamped destination keeps its sibling");
+
+            AxesEdit a, b;
+            a.style_seen.grid = 5;
+            a.grid_enabled = true;
+            b.style_seen.grid = 7;   // Seen only; the source does not edit grid.
+            b.legend_enabled = true;
+            merge_style_edits(a, b);
+            check(a.grid_enabled == true && a.style_seen.grid == 5 && a.legend_enabled == true,
+                  "journal grid: a stamp without a payload does not change another group's edit");
+        }
+    } // namespace
+
     // Every other panel edit survives refresh() too: journaled as its latest
     // value, stamped per setter group from the snapshot the panel drew, and
     // guarded against cla() reusing object and plane indices.
@@ -1122,5 +1279,11 @@ namespace lt {
         apply_figure_edits(f, have, sup, so, m, bg, cg, rg, &inv);
         check(bg.g == Color::Red.g && inv.background && inv.background->g == Color::White.g,
               "figure: otherwise the typed background applies, and its inverse holds the old one");
+
+        auto fig2 = Figure::create();
+        test_mixed_style_stamps(*fig2, *fig2->axes());
+        auto fig3 = Figure::create();
+        test_mixed_style_stamps(*fig3, *fig3->add_subplot3d(1, 1, 1));
+        test_style_stamp_controls();
     }
 } // namespace lt

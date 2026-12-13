@@ -30,8 +30,8 @@ public:
     NvgRenderer& operator=(const NvgRenderer&) = delete;
 
     void draw_axes_background(const PlotRect& r, const Color& fill);  // call before data
-    // Outline only, call after data. `edges`: a twinned cell's axis colors.
-    void draw_axes_border(const PlotRect& r, const AxesStyle& style, const EdgeColors& edges = {});
+    // Outline only, call after data; `frame` already resolves twins and hidden axes.
+    void draw_axes_border(const PlotRect& r, const ResolvedFrame& frame);
 
     // A polar cell (PolarAxes): its disc or sector filled in pass 1; rings,
     // spokes, the outline and their labels in pass 3.

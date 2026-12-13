@@ -224,8 +224,6 @@ namespace sextant {
         nvgFill(vg_);
     }
 
-    // Four segments (each edge has its own visibility flag): one stroke in
-    // spine_color, then one per edge in an axis color of its own.
     void NvgRenderer::draw_polar_background(const PolarPlan& plan, const Color& c) {
         if (c.a <= 0.0f) return;
         std::vector<float> x, y;
@@ -292,35 +290,37 @@ namespace sextant {
         if (plan.rlabels) draw(plan.rings, tick_look(style, TickAxis::Y));
     }
 
-    void NvgRenderer::draw_axes_border(const PlotRect& r, const AxesStyle& style, const EdgeColors& edges) {
-        struct Edge { bool on; const std::optional<Color>* own; float x0, y0, x1, y1; };
+    // Four segments (each edge has its own visibility flag): one stroke in
+    // the frame color, then one per edge with a color override.
+    void NvgRenderer::draw_axes_border(const PlotRect& r, const ResolvedFrame& frame) {
+        struct Edge { const Spine& spine; float x0, y0, x1, y1; };
         const Edge all[4] = {
-            {style.spine_bottom, &edges.bottom, r.x, r.y + r.h, r.x + r.w, r.y + r.h},
-            {style.spine_top, &edges.top, r.x, r.y, r.x + r.w, r.y},
-            {style.spine_left, &edges.left, r.x, r.y, r.x, r.y + r.h},
-            {style.spine_right, &edges.right, r.x + r.w, r.y, r.x + r.w, r.y + r.h},
+            {frame.edges.bottom, r.x, r.y + r.h, r.x + r.w, r.y + r.h},
+            {frame.edges.top, r.x, r.y, r.x + r.w, r.y},
+            {frame.edges.left, r.x, r.y, r.x, r.y + r.h},
+            {frame.edges.right, r.x + r.w, r.y, r.x + r.w, r.y + r.h},
         };
         const auto stroke = [&](const Color& c) {
             nvgStrokeColor(vg_, nvgRGBAf(c.r, c.g, c.b, c.a));
-            nvgStrokeWidth(vg_, style.spine_linewidth);
+            nvgStrokeWidth(vg_, frame.linewidth);
             nvgStroke(vg_);
         };
 
         bool any = false;
         nvgBeginPath(vg_);
         for (const Edge& e : all)
-            if (e.on && !e.own->has_value()) {
+            if (e.spine.on && !e.spine.color) {
                 nvgMoveTo(vg_, e.x0, e.y0);
                 nvgLineTo(vg_, e.x1, e.y1);
                 any = true;
             }
-        if (any) stroke(style.spine_color);
+        if (any) stroke(frame.color);
         for (const Edge& e : all)
-            if (e.on && e.own->has_value()) {
+            if (e.spine.on && e.spine.color) {
                 nvgBeginPath(vg_);
                 nvgMoveTo(vg_, e.x0, e.y0);
                 nvgLineTo(vg_, e.x1, e.y1);
-                stroke(**e.own);
+                stroke(*e.spine.color);
             }
     }
 

@@ -46,7 +46,10 @@ namespace lt {
             auto a = cell(1);
             a->grid(true);
             a->legend();
-            a->set_axes_style({.background = {0.95f, 0.95f, 0.8f, 1.0f}});
+            a->set_axes_style({.background = {0.95f, 0.95f, 0.8f, 1.0f},
+                               .spines = {.bottom = {.on = false, .color = Color::Red},
+                                          .left = {.color = Color::Blue},
+                                          .top = {.on = false}, .right = {.color = Color::Purple}}});
             LineOptions lo = a->line_options(0);
             lo.color = Color{0.1f, 0.4f, 0.8f, 1.0f};
             lo.linewidth = 4.0f;
@@ -65,6 +68,7 @@ namespace lt {
             c->set_rlabel_position(45.0);
             c->grid(false);
             auto d = fig.add_subplot(2, 2, 4);
+            d->twinx()->set_axes_style({.spines = {.right = {.color = Color::Green}}});
             d->set_xtick_format("%.1f");
         }
 
@@ -216,6 +220,50 @@ namespace lt {
             check(throws_invalid([&] { f->apply_style_yaml("hello: world\n"); }), "document: not a style file throws");
             check(throws_invalid([&] { f->apply_style_yaml("sextant_style: 2\n"); }), "document: a newer format throws");
             check(throws_invalid([&] { f->apply_style_yaml("sextant_style: abc\n"); }), "document: a bad version throws");
+        }
+
+        // Retired style keys are skipped like any other unknown keys.
+        {
+            auto f = Figure::create();
+            auto host = f->add_subplot(1, 1, 1);
+            auto tx = host->twinx();
+            auto ty = host->twiny();
+            const std::string before = f->render_svg().svg;
+            const auto issues = f->apply_style_yaml(
+                "sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes\n    axes_style:\n"
+                "      spine_bottom: false\n      spine_left: false\n      spine_top: false\n      spine_right: false\n"
+                "      xaxis_color: red\n      yaxis_color: blue\n");
+            const std::string msg = joined(issues);
+            bool named = issues.size() == 1 && msg.find("axes_style: unknown keys skipped:") != std::string::npos;
+            for (const char* key : {"spine_bottom", "spine_left", "spine_top", "spine_right", "xaxis_color", "yaxis_color"})
+                named = named && msg.find(key) != std::string::npos;
+            check(named, "spine YAML: the unknown-keys issue names every retired key");
+            check(f->render_svg().svg == before, "spine YAML: none of the retired keys is applied");
+
+            const AxesStyle st{.spines = {.bottom = {.on = false, .color = Color::Red},
+                                         .left = {.color = Color::Blue}, .top = {.on = false},
+                                         .right = {.color = Color::Purple}}};
+            host->set_axes_style(st);
+            tx->set_axes_style({.spines = {.right = {.on = false, .color = Color::Black}}});
+            ty->set_axes_style({.spines = {.top = {.on = false, .color = Color::White}}});
+            const auto yaml = f->style_yaml();
+            auto dst = Figure::create();
+            auto dh = dst->add_subplot(1, 1, 1);
+            dh->twinx();
+            dh->twiny();
+            const auto round_trip = dst->apply_style_yaml(yaml);
+            check(round_trip.empty() && yaml.find("spines:") != std::string::npos && dst->style_yaml() == yaml,
+                  "spine YAML: nested visibility and color round-trip");
+            const auto snap = detail::FigureAccess::impl(*dst).build_figure_snapshot();
+            const Spines& h = snap.find2d(1)->axes_style.spines;
+            const Spine& r = snap.find2d(axes_key(1, kLayerTwinX))->axes_style.spines.right;
+            const Spine& t = snap.find2d(axes_key(1, kLayerTwinY))->axes_style.spines.top;
+            check(h.right.on && h.right.color && !h.top.on && !h.top.color
+                      && !r.on && r.color && same_color(*r.color, Color::Black)
+                      && !t.on && t.color && same_color(*t.color, Color::White),
+                  "spine YAML: host, twinx and twiny keep their own spine values");
+            check(dst->render_svg().svg == f->render_svg().svg && same_render(dst->render_rgba(), f->render_rgba()),
+                  "spine YAML: the restored style draws the same frame");
         }
 
         // A file from before 1.4.1: box_style's `panes` is all three panes,

@@ -220,8 +220,8 @@ namespace lt {
         mid_st.xaxis_y = mid_st.yaxis_x = AxisPosition::Mid;
         // No box, so the only dark ink is the axis lines and the data (kept away
         // from the middle).
-        mid_st.spine_bottom = mid_st.spine_left = false;
-        mid_st.spine_top = mid_st.spine_right = false;
+        mid_st.spines.bottom.on = mid_st.spines.left.on = false;
+        mid_st.spines.top.on = mid_st.spines.right.on = false;
 
         AxesStyle box_st; // the default placement, for the spine checks
 
@@ -281,9 +281,9 @@ namespace lt {
                   "rendered: and the y axis runs down it");
             // With every spine off, the frame edges carry no ink.
             check(!dark(x25, mid.frame.y) && !dark(x25, mid.frame.y + mid.frame.h),
-                  "rendered: spine_top/bottom off leaves the horizontal edges bare");
+                  "rendered: top/bottom spines off leaves the horizontal edges bare");
             check(!dark(mid.frame.x, y75) && !dark(mid.frame.x + mid.frame.w, y75),
-                  "rendered: spine_left/right off leaves the vertical edges bare");
+                  "rendered: left/right spines off leaves the vertical edges bare");
             // Ticks hang below the interior line: 3 px down is inside the 5 px mark
             // at tick 3.0.
             check(dark(mid.tr.to_px(3.0), mid.xaxis_y + 3.0f),

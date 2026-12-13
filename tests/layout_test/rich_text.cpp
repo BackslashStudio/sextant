@@ -92,7 +92,7 @@ namespace lt {
             auto ax = fig->add_subplot(1, 1, 1);
             AxesStyle st;
             st.show_xticks = st.show_yticks = false;
-            st.spine_bottom = st.spine_left = st.spine_top = st.spine_right = false;
+            st.spines.bottom.on = st.spines.left.on = st.spines.top.on = st.spines.right.on = false;
             ax->set_axes_style(st);
             TextOptions to;
             to.fontsize = 40.0f;
@@ -321,7 +321,7 @@ namespace lt {
             auto a2 = f2->add_subplot(1, 1, 1);
             AxesStyle st;
             st.show_xticks = st.show_yticks = false;
-            st.spine_bottom = st.spine_left = st.spine_top = st.spine_right = false;
+            st.spines.bottom.on = st.spines.left.on = st.spines.top.on = st.spines.right.on = false;
             a2->set_axes_style(st);
             TextOptions to;
             to.fontsize = 40.0f;

@@ -368,7 +368,7 @@ namespace sextant {
 
     // The host's frame edges as drawn (a twin's frame is its host's): its own
     // hidden axes' edges off, and each twin's hidden own axis' edge.
-    AxesStyle drawn_frame_style(const AxesStyle& host, const CellLayout& c);
+    ResolvedFrame drawn_frame_style(const FigureAxesSnapshot& axes, const CellLayout& c);
 
     struct FigureLayout {
         std::vector<CellLayout> cells; // index-parallel with FigureSnapshot::axes

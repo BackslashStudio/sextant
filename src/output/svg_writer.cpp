@@ -1321,36 +1321,35 @@ static void emit_contours3d(std::ostringstream& o, const SvgAxesData& d) {
         emit_contour_draw(o, d, p.draw, p.color, p.linewidth, p.fontsize);
 }
 
-// The frame outline: one <path> of the visible edges in spine_color, then one
-// per edge in an axis color of its own (a twinned cell, SvgAxesData::edges).
+// The frame outline: one <path> for the shared color, then one per override.
 static void emit_spines(std::ostringstream& o, const SvgAxesData& d) {
-    const AxesStyle& st = d.axes_style;
-    const PlotRect&  r  = d.layout.frame;
-    struct Edge { bool on; const std::optional<Color>* own; char dir; float x, y, to; };
+    const ResolvedFrame& st = d.frame_style;
+    const PlotRect& r = d.layout.frame;
+    struct Edge { const Spine& spine; char dir; float x, y, to; };
     const Edge all[4] = {
-        {st.spine_bottom, &d.edges.bottom, 'H', r.x, r.y + r.h, r.x + r.w},
-        {st.spine_top, &d.edges.top, 'H', r.x, r.y, r.x + r.w},
-        {st.spine_left, &d.edges.left, 'V', r.x, r.y, r.y + r.h},
-        {st.spine_right, &d.edges.right, 'V', r.x + r.w, r.y, r.y + r.h},
+        {st.edges.bottom, 'H', r.x, r.y + r.h, r.x + r.w},
+        {st.edges.top, 'H', r.x, r.y, r.x + r.w},
+        {st.edges.left, 'V', r.x, r.y, r.y + r.h},
+        {st.edges.right, 'V', r.x + r.w, r.y, r.y + r.h},
     };
     const auto end_path = [&](const Color& c) {
         o << "\" fill=\"none\" stroke=\"" << rgb(c)
           << "\" stroke-opacity=\"" << c.a
-          << "\" stroke-width=\"" << st.spine_linewidth << "\"/>\n";
+          << "\" stroke-width=\"" << st.linewidth << "\"/>\n";
     };
 
     bool any = false;
     for (const Edge& e : all)
-        if (e.on && !e.own->has_value()) {
+        if (e.spine.on && !e.spine.color) {
             if (!any) o << "  <path d=\"";
             any = true;
             o << "M" << e.x << " " << e.y << e.dir << e.to << " ";
         }
-    if (any) end_path(st.spine_color);
+    if (any) end_path(st.color);
     for (const Edge& e : all)
-        if (e.on && e.own->has_value()) {
+        if (e.spine.on && e.spine.color) {
             o << "  <path d=\"M" << e.x << " " << e.y << e.dir << e.to << " ";
-            end_path(**e.own);
+            end_path(*e.spine.color);
         }
 }
 

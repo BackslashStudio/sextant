@@ -799,6 +799,17 @@ namespace sextant {
         double linscale = 1.0;
     };
 
+    struct Spine {
+        // Whether this edge is drawn; on by default.
+        bool on = true;
+        // Edge color; unset uses the frame color (a twin first falls back to its host's edge).
+        std::optional<Color> color;
+    };
+
+    struct Spines {
+        Spine bottom, left, top, right;
+    };
+
     // Axes-frame cosmetics: spine, ticks, tick labels and titles. Font sizes are
     // in pixels as drawn.
     struct AxesStyle {
@@ -806,19 +817,14 @@ namespace sextant {
         // Box3DStyle::pane_color. Alpha 0 shows the figure background.
         Color background = {1.0f, 1.0f, 1.0f, 1.0f};
 
+        // Frame color for edges without an override; defaults to dark gray.
         Color spine_color = {0.3f, 0.3f, 0.3f, 1.0f};
+        // Shared width in pixels; defaults to 1.
         float spine_linewidth = 1.0f;
 
-        // The four 2D frame edges. Ticks and tick labels are independent of these
-        // (as in matplotlib). Ignored in 3D; see Box3DStyle.
-        bool spine_bottom = true, spine_left = true, spine_top = true, spine_right = true;
-
-        // 2D, a twinned cell only (Axes::twinx()/twiny()): the frame edge this
-        // axes' twinned axis lies on, drawn in this color instead of the host's
-        // spine_color -- the host's y on the left and the twinx's on the right,
-        // the host's x at the bottom and the twiny's on top (so each axis can
-        // take its series' color). Unset, or with no twin, spine_color.
-        std::optional<Color> xaxis_color, yaxis_color;
+        // The four 2D frame edges; all visible without overrides by default.
+        // Independent of ticks and labels; ignored in 3D and polar.
+        Spines spines;
 
         // A 2D Axes reads xaxis_y and yaxis_x only; an Axes3D reads all six.
         AxisPosition xaxis_y = AxisPosition::Auto, xaxis_z = AxisPosition::Auto;

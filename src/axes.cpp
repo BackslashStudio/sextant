@@ -147,34 +147,34 @@ void copy_fields(AxesStyle& to, const AxesStyle& from, M... m) {
     ((to.*m = from.*m), ...);
 }
 
-// One axis' own fields: what draws its marks, labels, title and frame edge.
+// One axis' own fields: what draws its marks, labels and title.
 void copy_axis_fields(AxesStyle& to, const AxesStyle& from, bool x) {
     using S = AxesStyle;
     if (x)
         copy_fields(to, from, &S::show_xticks, &S::show_xtick_labels, &S::minor_xticks, &S::xtick_color,
                     &S::xtick_length, &S::xtick_linewidth, &S::minor_xtick_length, &S::xlabel_color,
-                    &S::xlabel_fontsize, &S::xtitle_color, &S::xtitle_fontsize, &S::xaxis_color);
+                    &S::xlabel_fontsize, &S::xtitle_color, &S::xtitle_fontsize);
     else
         copy_fields(to, from, &S::show_yticks, &S::show_ytick_labels, &S::minor_yticks, &S::ytick_color,
                     &S::ytick_length, &S::ytick_linewidth, &S::minor_ytick_length, &S::ylabel_color,
-                    &S::ylabel_fontsize, &S::ytitle_color, &S::ytitle_fontsize, &S::yaxis_color);
+                    &S::ylabel_fontsize, &S::ytitle_color, &S::ytitle_fontsize);
 }
 } // namespace
 
-// As the twin's other setters: its own axis' fields, and the shared tick and
-// label ones that axis falls back on, stay on it; its shared axis' and the
-// cell's (background, frame, axes title) go to the host; axis positions,
-// origins and the z fields, which a twin can't use, are dropped.
+// Keep the twin's own axis, its shared tick and label fallbacks, and its
+// frame edge. Forward the shared axis and cell fields, but not any Spines.
 void Axes::Impl::set_twin_style(const AxesStyle& s) {
     using S = AxesStyle;
     const bool own_x = layer == kLayerTwinY;
     copy_axis_fields(axes_style, s, own_x);
     copy_fields(axes_style, s, &S::tick_color, &S::tick_length, &S::tick_linewidth, &S::minor_tick_length,
                 &S::label_color, &S::label_fontsize, &S::font_path);
+    const auto edge = own_x ? &Spines::top : &Spines::right;
+    axes_style.spines.*edge = s.spines.*edge;
     AxesStyle& h = host->axes_style;
     copy_axis_fields(h, s, !own_x);
-    copy_fields(h, s, &S::background, &S::spine_color, &S::spine_linewidth, &S::spine_bottom, &S::spine_left,
-                &S::spine_top, &S::spine_right, &S::frame_margin, &S::title_color, &S::title_fontsize);
+    copy_fields(h, s, &S::background, &S::spine_color, &S::spine_linewidth, &S::frame_margin, &S::title_color,
+                &S::title_fontsize);
     style_stamps.style = next_snapshot_generation();
     host->style_stamps.style = next_snapshot_generation();
 }

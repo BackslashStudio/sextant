@@ -1,8 +1,107 @@
-// The raster scene: one order across kinds, and depth peeling. Part of
-// sextant_layout_test; see layout_test.h.
+// The raster scene: one order across kinds, depth peeling, and surface shading
+// across cached frames. Part of sextant_layout_test; see layout_test.h.
+#include <glad/glad.h>
 #include "layout_test.h"
+#include "figure_impl.h"
 
 namespace lt {
+    namespace {
+        PFNGLBUFFERDATAPROC previous_buffer_data = nullptr;
+        int static_array_uploads = 0;
+
+        void APIENTRY count_static_array_upload(GLenum target, GLsizeiptr size, const void* data, GLenum usage) {
+            if (target == GL_ARRAY_BUFFER && usage == GL_STATIC_DRAW) ++static_array_uploads;
+            previous_buffer_data(target, size, data, usage);
+        }
+
+        // Interpose only during the pan check, forwarding to the current hook
+        // (which may be the suite's GL poison wrapper).
+        struct CountStaticArrayUploads {
+            CountStaticArrayUploads() {
+                static_array_uploads = 0;
+                previous_buffer_data = glad_glBufferData;
+                glad_glBufferData = count_static_array_upload;
+            }
+            ~CountStaticArrayUploads() { glad_glBufferData = previous_buffer_data; }
+        };
+    }
+
+    void test_surface_shading_cache() {
+        std::printf("\n[3D: surface shading across cached frames]\n");
+        using namespace sextant;
+        constexpr int W = 380, H = 320;
+        GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
+        RenderDevice dev;
+
+        const auto make_scene = [](bool triangulated, bool log_z = false) {
+            auto fig = Figure::create({.width = W, .height = H});
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_axis_visible(false).grid(false);
+            ax->set_camera({.azimuth = -60.0, .elevation = 55.0, .projection = Projection::Orthographic});
+            ax->set_xlim(-2.0, 2.0).set_ylim(-1.0, 1.0).set_zlim(-1.0, 1.0);
+            ax->set_box_aspect({1.0, 1.0, 1.0});
+            if (log_z) ax->set_zlim(0.125, 2.125).set_zscale(Scale::Log);
+            const double z_offset = log_z ? 2.0 : 0.0;
+            const double z[] = {z_offset - 0.9, z_offset - 0.9, z_offset + 0.7, z_offset + 0.9};
+            constexpr Color color{1.0f, 1.0f, 1.0f, 1.0f};
+            if (triangulated) {
+                const double x[] = {-1.8, -1.8, 1.8, 1.8}, y[] = {-0.9, 0.9, -0.9, 0.9};
+                const std::uint32_t tri[] = {0, 2, 3, 0, 3, 1};
+                ax->surface_tri(x, y, z, tri, {.color = color, .shading = 1.0f, .edges = false});
+            } else {
+                const double x[] = {-1.8, 1.8}, y[] = {-0.9, 0.9};
+                ax->surface(PlaneOrientation::XY, x, y, z, {.color = color, .shading = 1.0f, .edges = false});
+            }
+            return std::pair{fig, ax};
+        };
+        const auto snapshot = [](Figure& fig) { return detail::FigureAccess::impl(fig).build_figure_snapshot(); };
+
+        const auto compare_edit = [&](bool triangulated, const char* edit, auto change, bool log_z = false) {
+            const std::string name = std::string(triangulated ? "surface_tri: " : "surface: ") + edit;
+            auto [fig, ax] = make_scene(triangulated, log_z);
+            DataRenderer warm_renderer;
+            const FigureSnapshot initial = snapshot(*fig);
+            const RgbaImage before = render_figure_rgba(dev, warm_renderer, initial, W, H);
+            change(*ax);
+            FigureSnapshot edited = snapshot(*fig);
+            // Model a view-only edit on the live renderer (no new plot data).
+            edited.data_generation = initial.data_generation;
+            const RgbaImage warm = render_figure_rgba(dev, warm_renderer, edited, W, H);
+
+            auto [cold_fig, cold_ax] = make_scene(triangulated, log_z);
+            change(*cold_ax);
+            DataRenderer cold_renderer;
+            const RgbaImage cold = render_figure_rgba(dev, cold_renderer, snapshot(*cold_fig), W, H);
+            check(render_differs(before, warm), name + " changes the warm render");
+            check(same_render(warm, cold), name + " refreshes shading to match a cold render");
+        };
+
+        for (bool triangulated: {false, true}) {
+            compare_edit(triangulated, "z span change", [](Axes3D& ax) { ax.set_zlim(-4.0, 4.0); });
+            compare_edit(triangulated, "box aspect change", [](Axes3D& ax) { ax.set_box_aspect({1.0, 1.0, 0.25}); });
+            compare_edit(triangulated, "equal aspect", [](Axes3D& ax) { ax.set_aspect(Aspect3D::Equal); });
+            compare_edit(triangulated, "same-span z reversal", [](Axes3D& ax) { ax.set_zlim(1.0, -1.0); });
+            // Keep the log scale and the data-space span (2) fixed so only the
+            // scale-space factor can invalidate the warm shading.
+            compare_edit(triangulated, "log z span change", [](Axes3D& ax) { ax.set_zlim(1.0, 3.0); }, true);
+
+            const std::string name = triangulated ? "surface_tri: " : "surface: ";
+            auto [fig, ax] = make_scene(triangulated);
+            ax->set_zlim(0.1, 1.1);
+            DataRenderer renderer;
+            const FigureSnapshot initial = snapshot(*fig);
+            CountStaticArrayUploads count;
+            const RgbaImage before = render_figure_rgba(dev, renderer, initial, W, H);
+            check(static_array_uploads == 1, name + " the first draw uploads a surface buffer");
+            ax->set_zlim(0.4, 1.4); // same span except for roundoff
+            FigureSnapshot panned = snapshot(*fig);
+            panned.data_generation = initial.data_generation;
+            const RgbaImage after = render_figure_rgba(dev, renderer, panned, W, H);
+            check(render_differs(before, after), name + " decimal pan moves the surface");
+            check(static_array_uploads == 1, name + " decimal pan reuses the surface buffer");
+        }
+    }
+
     // -------------------------------------------------------------------------
     // The scene is ordered across kinds
     // -------------------------------------------------------------------------

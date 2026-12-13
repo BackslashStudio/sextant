@@ -312,7 +312,7 @@ namespace lt {
         STRUCT(HeatmapOptions) STRUCT(ImageOptions) STRUCT(HeatmapRecOptions) STRUCT(HeatmapTriOptions) STRUCT(Hist2dOptions) STRUCT(ContourOptions)
         STRUCT(GridOptions)
         STRUCT(PolyOptions) STRUCT(CircleOptions) STRUCT(WedgeOptions) STRUCT(PieOptions)
-        STRUCT(AxesStyle) STRUCT(LegendOptions) STRUCT(ColorbarOptions) STRUCT(SuptitleOptions)
+        STRUCT(Spine) STRUCT(Spines) STRUCT(AxesStyle) STRUCT(LegendOptions) STRUCT(ColorbarOptions) STRUCT(SuptitleOptions)
         STRUCT(FigureMargins) STRUCT(TextOptions) STRUCT(ArrowOptions)
         STRUCT(FigureOptions) STRUCT(SvgExportOptions) STRUCT(PngExportOptions)
         STRUCT(Camera3D) STRUCT(Plane2DOptions) STRUCT(Bar3DOptions) STRUCT(SurfaceOptions)
@@ -334,6 +334,10 @@ namespace lt {
         const auto cw = write(cam);
         check(lw.contains("errorbar.capsize") && cw.contains("target.z") && !cw.contains("target"),
               "describe: nested structs flatten to dotted paths");
+        const auto sw = write(AxesStyle{});
+        check(sw.contains("spines.bottom.on") && sw.contains("spines.left.color")
+                  && sw.contains("spines.top.on") && sw.contains("spines.right.color") && !sw.contains("spines"),
+              "describe: edges and their fields flatten inside AxesStyle");
         check(lw.at("linestyle") == "solid" && write(LegendOptions{}).at("anchor") == "outside_rt",
               "describe: enums written by name");
 

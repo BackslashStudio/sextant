@@ -2,6 +2,7 @@
 // sextant_layout_test; see layout_test.h.
 #include "layout_test.h"
 #include "window_link.h"
+#include "figure_impl.h"
 #include "widgets/panel_widgets.h"
 
 namespace lt {
@@ -374,8 +375,7 @@ namespace lt {
                         s2.conflicts, s2.probes, static_cast<unsigned>(s2.first));
 
         // Every per-axis override set, so each swatch and drag
-        // submits its "Follow ..." menu, in a cell twinned both ways, so the
-        // axis color rows show too.
+        // submits its "Follow ..." menu, including the host spine rows.
         {
             const auto set_all = [](AxesStyle& s) {
                 s.xtick_color = s.ytick_color = s.ztick_color = Color::Red;
@@ -384,15 +384,15 @@ namespace lt {
                 s.xtick_linewidth = s.ytick_linewidth = s.ztick_linewidth = 2.0f;
                 s.minor_xtick_length = s.minor_ytick_length = 3.0f;
                 s.xlabel_fontsize = s.ylabel_fontsize = s.zlabel_fontsize = 12.0f;
-                s.xaxis_color = Color::Green;
-                s.yaxis_color = Color::Purple;
+                s.spines.bottom.color = s.spines.top.color = Color::Green;
+                s.spines.left.color = s.spines.right.color = Color::Purple;
             };
             auto fo = one_line_snapshot({0.0, 1.0, 2.0}, {0.0, 1.0, 4.0});
             set_all(fo.axes[0].snap2d()->axes_style);
             fo.axes[0].twins.push_back({kLayerTwinX, *fo.axes[0].snap2d()});
             fo.axes[0].twins.push_back({kLayerTwinY, *fo.axes[0].snap2d()});
             const IdConflictScan so = scan_panel_for_id_conflicts(fo, &draw_cosmetic_window, "Cosmetic", sections);
-            check(so.conflicts == 0, "2D panel: with every per-axis override and axis color set");
+            check(so.conflicts == 0, "2D panel: with every per-axis and spine override set");
             if (so.conflicts)
                 std::printf("    2D overrides: %d of %d cursor positions reported a conflict, first id %u\n",
                             so.conflicts, so.probes, static_cast<unsigned>(so.first));
@@ -1407,7 +1407,7 @@ namespace lt {
             seed.xaxis_y = AxisPosition::Mid;
             seed.yaxis_x = AxisPosition::High;
             seed.origin_y = 3.5;
-            seed.spine_top = false;
+            seed.spines.top.on = false;
 
             FigureWindowState st;
             st.cosmetic.origin_x_scratch = 99.0; // a stale value the seed must overwrite
@@ -1415,7 +1415,7 @@ namespace lt {
 
             check(st.cosmetic.axes_style_local.xaxis_y == AxisPosition::Mid &&
                   st.cosmetic.axes_style_local.yaxis_x == AxisPosition::High &&
-                  !st.cosmetic.axes_style_local.spine_top,
+                  !st.cosmetic.axes_style_local.spines.top.on,
                   "panel: the placements and spine flags reach the panel's scratch");
             check(st.cosmetic.axes_style_local.origin_y.has_value() &&
                   *st.cosmetic.axes_style_local.origin_y == 3.5,
@@ -1485,10 +1485,10 @@ namespace lt {
                     for (const auto& pa: e->per_axes) {
                         if (!pa.second.axes_style) continue;
                         const AxesStyle& s = *pa.second.axes_style;
-                        if (!s.spine_bottom) bottom_off = true;
-                        if (!s.spine_top) top_off = true;
-                        if (!s.spine_left) left_off = true;
-                        if (!s.spine_right) right_off = true;
+                        if (!s.spines.bottom.on) bottom_off = true;
+                        if (!s.spines.top.on) top_off = true;
+                        if (!s.spines.left.on) left_off = true;
+                        if (!s.spines.right.on) right_off = true;
                         if (s.origin_x) pinned_x = true;
                         if (s.origin_y) pinned_y = true;
                     }
@@ -1505,6 +1505,104 @@ namespace lt {
             check(pinned_x && pinned_y,
                   "panel: both origin pins are reachable and each engages its own component");
         }
+    }
+
+    void test_panel_spines() {
+        std::printf("\n[Cosmetic panel: spine rows and style replay]\n");
+        using namespace sextant;
+        constexpr Spine Spines::* edges[]{&Spines::bottom, &Spines::left, &Spines::top, &Spines::right};
+        const char* names[]{"Bottom", "Left", "Top", "Right"};
+        auto fig = Figure::create();
+        auto host = fig->add_subplot(1, 1, 1);
+        auto tx = host->twinx(), ty = host->twiny();
+        host->set_axes_style({.spines = {.bottom = {.color = Color::Red}, .left = {.color = Color::Red},
+                                        .top = {.color = Color::Red}, .right = {.color = Color::Red}}});
+        tx->set_axes_style({.spines = {.right = {.color = Color::Blue}}});
+        ty->set_axes_style({.spines = {.top = {.color = Color::Blue}}});
+        auto& fi = detail::FigureAccess::impl(*fig);
+        auto ctx = ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(480.0f, 3040.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.Fonts->AddFontDefault();
+        FigureWindowState st;
+        const auto frame = [&] {
+            const auto s = fi.host_frame();
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+            ImGui::SetNextWindowSize(ImVec2(430.0f, 3000.0f));
+            draw_cosmetic_window(*s, fi.edit_box, st);
+            ImGui::Render();
+        };
+        const auto click = [&](float x, float y, int button) {
+            io.AddMousePosEvent(x, y);
+            frame();
+            io.AddMouseButtonEvent(button, true);
+            frame();
+            io.AddMouseButtonEvent(button, false);
+            frame();
+            frame();
+        };
+        const auto style = [&](const FigureSnapshot& s) -> const AxesStyle& {
+            return s.find2d(st.selection.key())->axes_style;
+        };
+        const auto edit_row = [&](int edge, int row, int rows) {
+            const std::string label = std::string("panel: ") + (st.selection.layer ? "twin " : "host ") + names[edge];
+            auto* win = ImGui::FindWindowByName("Cosmetic");
+            auto* table = win ? ImGui::TableFindByID(panel_item_id(win, st.figure_id, "spines")) : nullptr;
+            check(table && table->CurrentRow + 1 == rows, label + " is in the spine table");
+            if (!table || table->CurrentRow + 1 != rows) return;
+            const float y = table->OuterRect.Min.y + table->OuterRect.GetHeight() * (float(row) + 0.5f) / float(rows);
+            const float x = table->Columns[1].WorkMinX;
+            const float square = win->FontRefSize + 2.0f * ImGui::GetStyle().FramePadding.y;
+            click(x + square * 1.5f + ImGui::GetStyle().ItemInnerSpacing.x, y, 1);
+            const auto& stack = ctx->OpenPopupStack;
+            ImGuiWindow* popup = stack.empty() ? nullptr : stack.back().Window;
+            check(popup != nullptr, label + " swatch opens its Follow menu");
+            if (popup) {
+                const ImVec2 center = popup->Rect().GetCenter();
+                click(center.x, center.y, 0);
+            }
+            check(!(style(*fi.host_frame()).spines.*edges[edge]).color, label + " swatch clears its override");
+            click(x + square * 0.5f, y, 0);
+            check(!(style(*fi.host_frame()).spines.*edges[edge]).on, label + " checkbox disables its edge");
+        };
+        frame();
+        frame();
+        for (int layer : {kLayerTwinX, kLayerTwinY}) {
+            st.selection.select_layer(layer);
+            frame();
+            frame();
+            const int edge = layer == kLayerTwinX ? 3 : 2;
+            edit_row(edge, 0, 1);
+            const auto preview = fi.host_frame();
+            const Spine& own = preview->axes[0].snap2d()->axes_style.spines.*edges[edge];
+            check(own.on && own.color && same_color(*own.color, Color::Red),
+                  "panel: editing the twin edge leaves the corresponding host edge alone");
+        }
+        st.selection.select_layer(0);
+        frame();
+        frame();
+        for (int i = 0; i < 4; ++i) edit_row(i, i, 4);
+        ImGui::DestroyContext(ctx);
+        ImGui::SetCurrentContext(nullptr);
+
+        const FigureSnapshot before = fi.build_figure_snapshot();
+        check(style(before).spines.bottom.on && before.find2d(axes_key(1, kLayerTwinY))->axes_style.spines.top.on,
+              "spine journal: panel preview has not changed the live styles");
+        fi.apply_edits_and_publish();
+        const auto replay = fi.build_figure_snapshot();
+        bool host_replayed = true;
+        for (auto edge : edges) {
+            const Spine& e = replay.axes[0].snap2d()->axes_style.spines.*edge;
+            host_replayed = host_replayed && !e.on && !e.color;
+        }
+        const auto& right = replay.find2d(axes_key(1, kLayerTwinX))->axes_style.spines.right;
+        const auto& top = replay.find2d(axes_key(1, kLayerTwinY))->axes_style.spines.top;
+        check(host_replayed && !right.on && !right.color && !top.on && !top.color,
+              "spine journal: publishing replays both merged changes on each edited layer");
     }
 
     // The 3D half: six placements and three origin components.

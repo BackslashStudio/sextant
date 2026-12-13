@@ -338,21 +338,23 @@ namespace sextant {
         // legend(), set_colorbar_style(), set_xtitle(), set_xticks() and
         // set_xtick_format() on the twin set this axes', title() and xtitle()
         // read it, and the legend lists both axes' series. set_axes_style() on
-        // the twin likewise keeps the fields of its y axis (and the shared tick
-        // and label fields that axis falls back on), gives those of the x axis
-        // and of the cell (background, frame, axes title) to this axes, and
-        // drops what a twin can't use (axis positions, origins, z). The twin
-        // takes this axes' color cycle, so its series continue the colors. Its
-        // own x axis, frame and background are never drawn, its grid draws its
-        // y lines only, and its y title sits on the right; AxesStyle::yaxis_color
-        // colors each one's frame edge. Pan and zoom move both axes. A second
-        // call returns the same twin; cla() on this axes keeps it. The twin
+        // the twin keeps its y axis style (including its tick and label
+        // fallbacks) and right spine. It gives the shared x axis and cell fields
+        // (background, base spine color and width, frame margin, axes title) to
+        // this axes. The twin's other spines, axis positions, origins and z
+        // fields are ignored. The right edge needs both spines on and uses the
+        // twin's color override before this axes'. The twin takes this axes'
+        // color cycle, so its series continue the colors. It draws no x axis
+        // or background; its grid draws its y lines only, and its y title sits
+        // on the right. Pan and zoom move both axes. A second call returns the
+        // same twin; cla() on this axes keeps it. The twin
         // lives as long as this axes. Throws std::invalid_argument on a twin.
         std::shared_ptr<Axes> twinx();
 
         // The same with the axes swapped: shares the y axis, its own x axis at
         // the top of the frame (this one's then at the bottom, whatever
-        // xaxis_y or origin_y hold), its x title above it.
+        // xaxis_y or origin_y hold), its x title above it. set_axes_style()
+        // keeps the twin's top spine instead of the right one.
         std::shared_ptr<Axes> twiny();
 
         // Draw one y unit `ratio` times as long as one x unit on screen (1 =

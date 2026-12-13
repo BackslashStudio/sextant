@@ -282,9 +282,8 @@ std::string render_figure_svg(const FigureSnapshot& fsnap,
             fill2d(td, twins[k].snap);
             sd.twins.push_back(std::move(td));
         }
-        sd.edges = twin_edge_colors(fsnap.axes[i]);
         if (!layout.cells[i].polar && fsnap.axes[i].snap2d())
-            sd.axes_style = drawn_frame_style(sd.axes_style, layout.cells[i]);
+            sd.frame_style = drawn_frame_style(fsnap.axes[i], layout.cells[i]);
 
         fd.axes.push_back(std::move(sd));
     }

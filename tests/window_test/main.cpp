@@ -125,7 +125,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
 
     sextant::AxesStyle bare;
     bare.show_xticks = bare.show_yticks = false;
-    bare.spine_bottom = bare.spine_left = bare.spine_top = bare.spine_right = false;
+    bare.spines.bottom.on = bare.spines.left.on = bare.spines.top.on = bare.spines.right.on = false;
     sextant::TextOptions source;
     source.fontsize = 10.0f;
     source.color = {0.45f, 0.45f, 0.45f, 1.0f};

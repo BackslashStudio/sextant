@@ -96,6 +96,18 @@ namespace sextant {
             return side != 0.0 ? lo + (b / side + 0.5) * (hi - lo) : lo;
         }
 
+        static double axis_box_scale(double span, double side) {
+            return span != 0.0 ? side / span : 0.0;
+        }
+
+        // Signed scale-space -> box-space factors. The translation cancels
+        // in edge vectors, so only these factors enter a box-space normal.
+        std::array<double, 3> box_scales() const {
+            return {axis_box_scale(sx(xmax) - sx(xmin), aspect.x),
+                    axis_box_scale(sy(ymax) - sy(ymin), aspect.y),
+                    axis_box_scale(sz(zmax) - sz(zmin), aspect.z)};
+        }
+
         // Data -> scale space, per axis (what the GPU buffers hold).
         double sx(double x) const { return xs.fwd(x); }
         double sy(double y) const { return ys.fwd(y); }
@@ -673,7 +685,7 @@ namespace sextant {
                 b = 0.0;
                 return;
             } // matches Transform3D
-            a = side / span;
+            a = Transform3D::axis_box_scale(span, side);
             b = -(lo * side / span + 0.5 * side);
         }
 

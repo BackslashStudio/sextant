@@ -1,8 +1,7 @@
 // Per-axis tick and label styling: AxesStyle's x/y/z fields
-// over the shared ones, in layout, both outputs and the 3D box; a twinned
-// cell's axis colors. And a twin's setters (36i): its shared axis' calls and
-// the cell's half of set_axes_style() reach its host. Part of
-// sextant_layout_test.
+// over the shared ones, in layout, both outputs and the 3D box. Also spine
+// colors and visibility, and twin setters: the shared-axis calls and the
+// cell's half of set_axes_style() reach the host. Part of sextant_layout_test.
 #include "layout_test.h"
 #include "figure_impl.h"
 #include "describe.h"
@@ -91,11 +90,9 @@ namespace lt {
             return m;
         }
 
-        // Where set_axes_style() on a twinx puts each field: its own (y) axis
-        // and the shared fields that axis falls back on stay on the twin; its
-        // shared (x) axis' and the cell's go to the host; the rest is dropped.
-        // A twiny is the same with x and y swapped. A field missing here fails,
-        // so a new one must be placed.
+        // A twinx keeps its y axis' styling, its fallbacks and its right spine;
+        // its shared (x) axis' and cell fields go to the host. For a twiny,
+        // swap the axes and use the top spine. Account for every field.
         std::string twinx_home(const std::string& f) {
             static const std::map<std::string, std::string> home = [] {
                 std::map<std::string, std::string> m;
@@ -103,18 +100,19 @@ namespace lt {
                                       "label_color", "label_fontsize", "font_path", "show_yticks",
                                       "show_ytick_labels", "minor_yticks", "ytick_color", "ytick_length",
                                       "ytick_linewidth", "minor_ytick_length", "ylabel_color", "ylabel_fontsize",
-                                      "ytitle_color", "ytitle_fontsize", "yaxis_color"})
+                                      "ytitle_color", "ytitle_fontsize", "spines.right.on", "spines.right.color"})
                     m[n] = "twin";
-                for (const char* n : {"background", "spine_color", "spine_linewidth", "spine_bottom", "spine_left",
-                                      "spine_top", "spine_right", "frame_margin", "title_color", "title_fontsize",
-                                      "show_xticks", "show_xtick_labels", "minor_xticks", "xtick_color",
+                for (const char* n : {"background", "spine_color", "spine_linewidth", "frame_margin", "title_color",
+                                      "title_fontsize", "show_xticks", "show_xtick_labels", "minor_xticks", "xtick_color",
                                       "xtick_length", "xtick_linewidth", "minor_xtick_length", "xlabel_color",
-                                      "xlabel_fontsize", "xtitle_color", "xtitle_fontsize", "xaxis_color"})
+                                      "xlabel_fontsize", "xtitle_color", "xtitle_fontsize"})
                     m[n] = "host";
                 for (const char* n : {"xaxis_y", "xaxis_z", "yaxis_x", "yaxis_z", "zaxis_x", "zaxis_y", "origin_x",
                                       "origin_y", "origin_z", "show_zticks", "ztick_color", "ztick_length",
                                       "ztick_linewidth", "zlabel_color", "zlabel_fontsize", "ztitle_color",
-                                      "ztitle_fontsize", "minor_zticks", "minor_ztick_length"})
+                                      "ztitle_fontsize", "minor_zticks", "minor_ztick_length", "spines.bottom.on",
+                                      "spines.bottom.color", "spines.left.on", "spines.left.color", "spines.top.on",
+                                      "spines.top.color"})
                     m[n] = "none";
                 return m;
             }();
@@ -131,6 +129,9 @@ namespace lt {
             for_each_leaf(all, [](std::string_view, auto& x) { change(x); });
             twin->set_axes_style(all);
             const FigureSnapshot after = snap(*fig);
+            check(after.axes[0].snap2d()->style_stamps.style > before.axes[0].snap2d()->style_stamps.style &&
+                  after.axes[0].twins[0].snap.style_stamps.style > before.axes[0].twins[0].snap.style_stamps.style,
+                  std::string("twin setters: set_axes_style() stamps the host and the ") + (x_twin ? "twinx" : "twiny"));
 
             const auto hb = leaves(before.axes[0].snap2d()->axes_style), ha = leaves(after.axes[0].snap2d()->axes_style);
             const auto tb = leaves(before.axes[0].twins[0].snap.axes_style);
@@ -141,7 +142,10 @@ namespace lt {
                 const std::string got = on_host && on_twin ? "both" : on_host ? "host" : on_twin ? "twin" : "none";
                 // The field's twinx name: x and y swapped, except in "axis".
                 std::string as_x = name;
-                if (!x_twin)
+                if (!x_twin && name.starts_with("spines.")) {
+                    if (name.starts_with("spines.top.")) as_x.replace(7, 3, "right");
+                    else if (name.starts_with("spines.right.")) as_x.replace(7, 5, "top");
+                } else if (!x_twin)
                     for (std::size_t i = 0; i < as_x.size(); ++i) {
                         if (as_x.compare(i, 4, "axis") == 0) i += 3;
                         else if (as_x[i] == 'x') as_x[i] = 'y';
@@ -155,8 +159,122 @@ namespace lt {
         }
     } // namespace
 
+    void test_spines() {
+        std::printf("\n[2D spines: per-edge color, visibility and twins]\n");
+        constexpr Spine Spines::* edges[]{&Spines::bottom, &Spines::top, &Spines::left, &Spines::right};
+        const char* names[]{"bottom", "top", "left", "right"};
+        constexpr int bottom = 0, top = 1, left = 2, right = 3;
+        auto fig = Figure::create({.width = W, .height = H, .background = Color::White});
+        auto host = fig->add_subplot(1, 1, 1);
+        const auto plain = fig->render_rgba();
+        const auto plain_svg = fig->render_svg().svg;
+        host->set_axes_style({.spines = Spines{}});
+        check(same_render(plain, fig->render_rgba()) && plain_svg == fig->render_svg().svg,
+              "spines: explicit defaults match the implicit look in both outputs");
+
+        AxesStyle base;
+        base.show_xticks = base.show_yticks = false;
+        base.spine_color = kBlue;
+        base.spine_linewidth = 4.0f;
+        const auto verify = [&](int edge, const char* state, std::optional<Color> own, bool on = true) {
+            const std::string label = std::string("spines: ") + names[edge] + " " + state;
+            const PlotRect r = cell0(*fig).frame;
+            const float fr = r.x + r.w, fb = r.y + r.h;
+            const float x[]{r.x, r.x, r.x, fr}, y[]{fb, r.y, r.y, r.y};
+            const float to[]{fr, fr, fb, fb};
+            const auto rgb = [](const Color& c) {
+                return std::array{int(std::lround(255 * c.r)), int(std::lround(255 * c.g)), int(std::lround(255 * c.b))};
+            };
+            std::string shared, override;
+            for (int i = bottom; i <= right; ++i) {
+                if (i == edge && !on) continue;
+                std::ostringstream d;
+                d << 'M' << x[i] << ' ' << y[i] << (i < left ? 'H' : 'V') << to[i] << ' ';
+                (i == edge && own ? override : shared) += d.str();
+            }
+            const auto path = [&](const std::string& d, const Color& c) {
+                const auto [red, green, blue] = rgb(c);
+                std::ostringstream out;
+                out << "<path d=\"" << d << "\" fill=\"none\" stroke=\"rgb(" << red << ',' << green << ',' << blue
+                    << ")\" stroke-opacity=\"1\" stroke-width=\"4\"/>";
+                return out.str();
+            };
+            const std::string svg = fig->render_svg().svg;
+            check(count(svg, "stroke-width=\"4\"/>") == (on && own ? 2u : 1u)
+                      && count(svg, path(shared, kBlue)) == 1
+                      && (!on || !own || count(svg, path(override, *own)) == 1), label + " (SVG paths)");
+
+            const auto png = fig->render_png();
+            int w = 0, h = 0, comp = 0;
+            std::unique_ptr<unsigned char, decltype(&stbi_image_free)> pixels(
+                stbi_load_from_memory(png.data(), static_cast<int>(png.size()), &w, &h, &comp, 4), stbi_image_free);
+            bool good = pixels && w == W && h == H;
+            std::string inks;
+            if (good) {
+                const RgbaImage im{w, h, {pixels.get(), pixels.get() + static_cast<std::size_t>(w) * h * 4}};
+                for (int i = bottom; i <= right; ++i) {
+                    const bool horizontal = i < left;
+                    const int cx = int(std::lround(horizontal ? x[i] + r.w * 0.5f : x[i]));
+                    const int cy = int(std::lround(horizontal ? y[i] : y[i] + r.h * 0.5f));
+                    const bool off = i == edge && !on;
+                    const auto [red, green, blue] = rgb(off ? Color::White : i == edge ? own.value_or(kBlue) : kBlue);
+                    const int dx = horizontal ? 10 : 1, dy = horizontal ? 1 : 10;
+                    // A 20 x 2 strip; Apple's software renderer may miss a few samples.
+                    const std::size_t ink = count_in(im, cx - dx, cy - dy, cx + dx, cy + dy, red, green, blue);
+                    inks += " " + std::to_string(ink);
+                    good = good && ink >= (renderer_repeats_exactly() ? 40u : 30u);
+                }
+            }
+            std::printf("  %s: edge ink b/t/l/r%s of 40\n", label.c_str(), inks.c_str());
+            check(good, label + " (PNG edge pixels)");
+        };
+
+        for (int i = bottom; i <= right; ++i) {
+            AxesStyle st = base;
+            (st.spines.*edges[i]).color = kRed;
+            host->set_axes_style(st);
+            verify(i, "alone takes its override", kRed);
+            (st.spines.*edges[i]).on = false;
+            host->set_axes_style(st);
+            verify(i, "alone is off", kRed, false);
+        }
+        host->set_axes_style(base).set_xaxis_visible(false);
+        verify(bottom, "auto-hides when its axis is off", {}, false);
+        host->set_xaxis_visible(true);
+
+        for (int i : {right, top}) {
+            auto twin = i == right ? host->twinx() : host->twiny();
+            AxesStyle st = base, ts = base;
+            for (auto other : edges) if (other != edges[i]) ts.spines.*other = {false, kGreen};
+            host->set_axes_style(st);
+            twin->set_axes_style(ts);
+            verify(i, "twin falls back to the frame", {});
+            (st.spines.*edges[i]).color = kRed;
+            host->set_axes_style(st);
+            verify(i, "twin falls back to the host edge", kRed);
+            (ts.spines.*edges[i]).color = kGreen;
+            twin->set_axes_style(ts);
+            verify(i, "twin override wins", kGreen);
+            (ts.spines.*edges[i]).on = false;
+            twin->set_axes_style(ts);
+            verify(i, "is off if the twin says off", kGreen, false);
+            (ts.spines.*edges[i]).on = true;
+            (st.spines.*edges[i]).on = false;
+            twin->set_axes_style(ts);
+            host->set_axes_style(st);
+            verify(i, "is off if the host says off", kGreen, false);
+            (st.spines.*edges[i]).on = true;
+            host->set_axes_style(st);
+            if (i == right) twin->set_yaxis_visible(false);
+            else twin->set_xaxis_visible(false);
+            verify(i, "auto-hides when its twin axis is off", kGreen, false);
+            // Restore the first twin's defaults before adding the other one.
+            twin->set_axes_style(base).set_axis_visible(true);
+        }
+    }
+
     void test_tick_style() {
-        std::printf("\n[tick style: per-axis tick and label looks, axis colors, twin setters]\n");
+        std::printf("\n[tick style: per-axis tick and label looks, twin setters]\n");
 
         // --- 36h: the resolver -----------------------------------------------
         {
@@ -243,50 +361,6 @@ namespace lt {
                   "tick SVG: the y marks get a group of their own");
             check(count(svg, "font-size=\"20\" fill=\"rgb(0,255,0)\"") == 1 && count(svg, "<g font-family=") == 2,
                   "tick SVG: and the x labels");
-        }
-
-        // --- 36h: a twinned cell's axis colors ---------------------------------
-        {
-            const auto twinned = [](bool twin) {
-                auto fig = Figure::create({.width = W, .height = H});
-                auto host = fig->add_subplot(1, 1, 1);
-                host->line(kX, kY);
-                if (twin) {
-                    auto t = host->twinx();
-                    t->line(kX, kY);
-                    AxesStyle ts;
-                    ts.yaxis_color = kBlue;
-                    ts.spine_linewidth = 3.0f;
-                    t->set_axes_style(ts);
-                }
-                AxesStyle hs;
-                hs.yaxis_color = kRed;
-                hs.xaxis_color = kGreen;   // no twiny: stays the frame color
-                hs.spine_linewidth = 3.0f;
-                host->set_axes_style(hs);
-                return fig;
-            };
-            auto fig = twinned(true);
-            const CellLayout c = cell0(*fig);
-            const RgbaImage im = fig->render_rgba();
-            const int fx = int(std::lround(c.frame.x)), fy = int(c.frame.y), fr = int(std::lround(c.frame.x + c.frame.w)),
-                      fb = int(c.frame.y + c.frame.h);
-            const std::size_t red = count_in(im, fx - 2, fy, fx + 2, fb, 255, 0, 0);
-            const std::size_t blue = count_in(im, fr - 2, fy, fr + 2, fb, 0, 0, 255);
-            const std::size_t green = count_in(im, 0, 0, W, H, 0, 255, 0);
-            std::printf("  twinned edges: red left %zu, blue right %zu (frame h %.0f), green %zu\n", red, blue,
-                        c.frame.h, green);
-            check(red > c.frame.h * 0.8f && blue > c.frame.h * 0.8f,
-                  "axis colors: the host's y edge and the twin's in their own colors");
-            check(green == 0, "axis colors: an axis that isn't twinned keeps the frame color");
-            const std::string svg = fig->render_svg().svg;
-            check(count(svg, "stroke=\"rgb(255,0,0)\" stroke-opacity=\"1\" stroke-width=\"3\"/>") == 1
-                      && count(svg, "stroke=\"rgb(0,0,255)\" stroke-opacity=\"1\" stroke-width=\"3\"/>") == 1,
-                  "axis colors: SVG draws each colored edge as a path of its own");
-
-            auto alone = twinned(false);
-            const RgbaImage ia = alone->render_rgba();
-            check(count_in(ia, 0, 0, W, H, 255, 0, 0) == 0, "axis colors: without a twin the frame color draws it all");
         }
 
         // --- 36h: the 3D box ---------------------------------------------------

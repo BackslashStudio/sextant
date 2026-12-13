@@ -4486,6 +4486,18 @@ void main() {
     // -------------------------------------------------------------------------
     // 3D surfaces
     // -------------------------------------------------------------------------
+    static bool same_box_scales(const std::array<double, 3>& a, const std::array<double, 3>& b) {
+        // Reuse shading when a pan only perturbs the span by roundoff.
+        // A relative comparison still distinguishes zero and reversed axes.
+        constexpr double kRelTol = 1e-9;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            if (a[i] == b[i]) continue;
+            if (!std::isfinite(a[i]) || !std::isfinite(b[i]) ||
+                std::abs(a[i] - b[i]) > kRelTol * std::max(std::abs(a[i]), std::abs(b[i]))) return false;
+        }
+        return true;
+    }
+
     // As bars, but two-sided with per-cell color on the vertices. Opaque: one
     // unordered draw.
     void DataRenderer::draw_surfaces3d(const std::vector<SurfacePlot>& surfaces,
@@ -4523,6 +4535,8 @@ void main() {
 
         std::vector<std::size_t> order;
         std::vector<std::uint32_t> indices;
+        // Baked shading depends on the signed factors, not the box-space offset.
+        const auto box_scales = tf.box_scales();
         for (const std::size_t si: plot_order) {
             const SurfacePlot& s = surfaces[si];
             if (!object_shown(s) || s.cell_count() == 0 || s.heights.size() < s.count()) continue;
@@ -4535,11 +4549,6 @@ void main() {
             const ValueColoring vc = surface_coloring(s);
             const double vmin = vc.vmin, vmax = vc.vmax;
 
-            // The key holds what's baked (including the color source); camera and
-            // limits are uniforms.
-            const int signs = (tf.xmax < tf.xmin ? 1 : 0)
-                              | (tf.ymax < tf.ymin ? 2 : 0)
-                              | (tf.zmax < tf.zmin ? 4 : 0);
             const std::array<AxisScale, 3> scales{tf.xs, tf.ys, tf.zs};
             const bool stale = c.vbo == 0 || data_generation_ == 0 ||
                                c.data_generation != data_generation_ ||
@@ -4553,7 +4562,7 @@ void main() {
                                c.cmap != s.opts.cmap ||
                                c.vmin != vmin || c.vmax != vmax ||
                                c.norm != s.opts.norm ||
-                               c.axis_signs != signs ||
+                               !same_box_scales(c.box_scales, box_scales) ||
                                c.scales != scales ||
                                c.edges != s.opts.edges;
 
@@ -4656,7 +4665,7 @@ void main() {
                 c.vmax = vmax;
                 c.edges = s.opts.edges;
                 c.norm = s.opts.norm;
-                c.axis_signs = signs;
+                c.box_scales = box_scales;
             }
             if (c.verts == 0) continue;
 
@@ -4820,6 +4829,7 @@ void main() {
 
         std::vector<std::size_t> order;
         std::vector<std::uint32_t> indices;
+        const auto box_scales = tf.box_scales();
         for (const std::size_t mi: plot_order) {
             const SurfaceTriPlot& s = meshes[mi];
             if (!object_shown(s) || s.face_count() == 0 || s.count() == 0) continue;
@@ -4831,11 +4841,6 @@ void main() {
             const ValueColoring vc = surface_tri_coloring(s);
             const double vmin = vc.vmin, vmax = vc.vmax;
 
-            // The key holds what's baked (shade and axis signs); camera, limits and
-            // the color lookup are not.
-            const int signs = (tf.xmax < tf.xmin ? 1 : 0)
-                              | (tf.ymax < tf.ymin ? 2 : 0)
-                              | (tf.zmax < tf.zmin ? 4 : 0);
             const std::array<AxisScale, 3> scales{tf.xs, tf.ys, tf.zs};
             const bool stale = c.vbo == 0 || data_generation_ == 0 ||
                                c.data_generation != data_generation_ ||
@@ -4849,7 +4854,7 @@ void main() {
                                c.cmap != s.opts.cmap ||
                                c.vmin != vmin || c.vmax != vmax ||
                                c.norm != s.opts.norm ||
-                               c.axis_signs != signs ||
+                               !same_box_scales(c.box_scales, box_scales) ||
                                c.scales != scales ||
                                c.edges != s.opts.edges;
 
@@ -4948,7 +4953,7 @@ void main() {
                 c.vmax = vmax;
                 c.norm = s.opts.norm;
                 c.edges = s.opts.edges;
-                c.axis_signs = signs;
+                c.box_scales = box_scales;
             }
             if (c.verts == 0) continue;
 

@@ -1477,8 +1477,8 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
     }
 
     // A twinned cell edits one layer at a time (the menu bar's layer_selector());
-    // the cell's title, frame, legend and colorbars are its own axes' (the
-    // host's), edited there.
+    // the cell's title, default frame style, legend and colorbars are edited on
+    // its host.
     const RenderSnapshot* cur2d = selected_layer(ctx.selection, *cur);
     const int layer = ctx.selection.layer;
     const bool host = layer == 0;
@@ -1528,7 +1528,7 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
               &sty.ytitle_color, &sty.ytitle_fontsize },
         };
         if (!host)
-            ImGui::TextDisabled("Title, frame, legend, colorbars and the %s axis: see Host.", host_axis == 0 ? "x" : "y");
+            ImGui::TextDisabled("Cell settings and the %s axis: see Host.", host_axis == 0 ? "x" : "y");
         for (const TitleUi& t : titles) {
             if (!host && t.text == &AxesEdit::title) continue;
             if ((host_axis == 0 && t.text == &AxesEdit::xtitle) || (host_axis == 1 && t.text == &AxesEdit::ytitle))
@@ -1576,43 +1576,31 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
             if (drag_float("##framemargin", &sty.frame_margin, 0.0f, 400.0f, 0.5f, "%.0f px")) push_style();
             end_field_table();
         }
-        // A twinned cell: the edges its twinned axes lie on, each in its axis'
-        // color (AxesStyle::xaxis_color) -- the host's here, a twin's on its
-        // layer, where the frame is otherwise the host's.
-        {
-            bool twinx = false, twiny = false;
-            for (const TwinSnapshot& t : cur->twins) {
-                twinx = twinx || t.layer == kLayerTwinX;
-                twiny = twiny || t.layer == kLayerTwinY;
-            }
-            const bool x_row = host ? twiny : layer == kLayerTwinY;
-            const bool y_row = host ? twinx : layer == kLayerTwinX;
-            const Color frame = cur->snap2d()->axes_style.spine_color;
-            if (!host && (x_row || y_row)) ImGui::SeparatorText("Axis frame");
-            if ((x_row || y_row) && begin_field_table("axiscol", 2)) {
-                if (x_row) {
-                    field_row("X axis");
-                    if (override_color("##xaxiscol", sty.xaxis_color, frame, "the frame")) push_style();
-                }
-                if (y_row) {
-                    if (x_row) field_next("Y axis");
-                    else field_row("Y axis");
-                    if (override_color("##yaxiscol", sty.yaxis_color, frame, "the frame")) push_style();
-                }
-                end_field_table();
-            }
-        }
         // Frame edges, independent of ticks. A polar frame is one outline.
         const bool polar = cur->snappolar() != nullptr;
-        if (host && !polar && begin_field_table("spines", 2)) {
-            field_row("Bottom");
-            if (ImGui::Checkbox("##spinebottom", &sty.spine_bottom)) push_style();
-            field_next("Top");
-            if (ImGui::Checkbox("##spinetop", &sty.spine_top)) push_style();
-            field_row("Left");
-            if (ImGui::Checkbox("##spineleft", &sty.spine_left)) push_style();
-            field_next("Right");
-            if (ImGui::Checkbox("##spineright", &sty.spine_right)) push_style();
+        const auto spine_row = [&](const char* label, Spine& spine, Color fallback, const char* follows) {
+            field_row(label);
+            ImGui::PushID(label);
+            if (ImGui::Checkbox("##on", &spine.on)) push_style();
+            ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+            if (override_color("##color", spine.color, fallback, follows)) push_style();
+            ImGui::PopID();
+        };
+        if (!host) ImGui::SeparatorText("Axis frame");
+        if (!polar && begin_field_table("spines")) {
+            if (host) {
+                spine_row("Bottom", sty.spines.bottom, sty.spine_color, "the frame");
+                spine_row("Left", sty.spines.left, sty.spine_color, "the frame");
+                spine_row("Top", sty.spines.top, sty.spine_color, "the frame");
+                spine_row("Right", sty.spines.right, sty.spine_color, "the frame");
+            } else {
+                const bool right = layer == kLayerTwinX;
+                const auto edge = right ? &Spines::right : &Spines::top;
+                const AxesStyle& h = cur->snap2d()->axes_style;
+                const Spine& host_edge = h.spines.*edge;
+                spine_row(right ? "Right" : "Top", sty.spines.*edge,
+                          host_edge.color.value_or(h.spine_color), host_edge.color ? "the host edge" : "the frame");
+            }
             end_field_table();
         }
 

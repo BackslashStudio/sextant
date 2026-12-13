@@ -343,7 +343,7 @@ struct AxesEdit {
     std::optional<PolarView>  polar_view;
     std::optional<PolarStyle> polar_style;
     PolarStamps polar_seen = PolarStamps::any();
-    std::optional<AxesStyle> axes_style;
+    std::optional<AxesStyle> axes_style; // Whole style, including spines, for this layer.
 
     // Whole options structs; the panel republishes its local copy on change.
     std::optional<GridOptions>     grid_opts;
@@ -1873,6 +1873,27 @@ void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr) {
 
 namespace edits_detail {
 
+// Each row binds a setter stamp to all the pending fields it guards.
+// Polar view/style each have one field and a separate stamp of their own.
+template <class E, class F>
+void visit_style_groups(F&& group) {
+    group(&StyleStamps::style, &E::axes_style);
+    group(&StyleStamps::grid, &E::grid_enabled, &E::grid_opts);
+    group(&StyleStamps::legend, &E::legend_enabled, &E::legend_opts);
+    group(&StyleStamps::colorbar, &E::colorbar_opts);
+    group(&StyleStamps::xticks, &E::xticks_override, &E::xscale, &E::xtick_format);
+    group(&StyleStamps::yticks, &E::yticks_override, &E::yscale, &E::ytick_format);
+    if constexpr (std::is_same_v<E, AxesEdit3D>) {
+        group(&StyleStamps::zticks, &E::zticks_override, &E::zscale, &E::ztick_format);
+        group(&StyleStamps::axis, &E::xaxis_on, &E::yaxis_on, &E::zaxis_on);
+        group(&StyleStamps::aspect, &E::aspect, &E::aspect_mode);
+        group(&StyleStamps::box, &E::box_style);
+    } else {
+        group(&StyleStamps::axis, &E::axis_on, &E::xaxis_on, &E::yaxis_on);
+        group(&StyleStamps::aspect, &E::aspect);
+    }
+}
+
 template <class V>
 void take_latest(std::optional<V>& d, const std::optional<V>& s,
                  unsigned long long& d_seen, unsigned long long s_seen) {
@@ -1903,51 +1924,28 @@ template <class E>
 void merge_style_edits(E& dst, const E& src) {
     using edits_detail::take_latest;
     using edits_detail::upsert;
-    StyleStamps& ds = dst.style_seen;
-    const StyleStamps& ss = src.style_seen;
-    take_latest(dst.grid_enabled, src.grid_enabled, ds.grid, ss.grid);
-    take_latest(dst.grid_opts, src.grid_opts, ds.grid, ss.grid);
-    take_latest(dst.axes_style, src.axes_style, ds.style, ss.style);
-    take_latest(dst.legend_enabled, src.legend_enabled, ds.legend, ss.legend);
-    take_latest(dst.legend_opts, src.legend_opts, ds.legend, ss.legend);
-    take_latest(dst.colorbar_opts, src.colorbar_opts, ds.colorbar, ss.colorbar);
-    take_latest(dst.xticks_override, src.xticks_override, ds.xticks, ss.xticks);
-    take_latest(dst.yticks_override, src.yticks_override, ds.yticks, ss.yticks);
-    if constexpr (requires { src.xscale; }) {
-        take_latest(dst.xscale, src.xscale, ds.xticks, ss.xticks);
-        take_latest(dst.yscale, src.yscale, ds.yticks, ss.yticks);
-    }
-    if constexpr (requires { src.zscale; })
-        take_latest(dst.zscale, src.zscale, ds.zticks, ss.zticks);
-    if constexpr (requires { src.xtick_format; }) {
-        take_latest(dst.xtick_format, src.xtick_format, ds.xticks, ss.xticks);
-        take_latest(dst.ytick_format, src.ytick_format, ds.yticks, ss.yticks);
-    }
-    if constexpr (requires { src.ztick_format; })
-        take_latest(dst.ztick_format, src.ztick_format, ds.zticks, ss.zticks);
-    if constexpr (requires { src.axis_on; }) {
-        take_latest(dst.axis_on, src.axis_on, ds.axis, ss.axis);
+    edits_detail::visit_style_groups<E>([&](auto stamp, auto... fields) {
+        if (!(... || (src.*fields).has_value())) return;
+        auto& d_seen = dst.style_seen.*stamp;
+        const auto s_seen = src.style_seen.*stamp;
+        // A newer setter would reject every old sibling on replay. Don't let
+        // those fields inherit the new stamp. any() isn't a setter event.
+        if (s_seen > d_seen && s_seen != StyleStamps::any().*stamp)
+            ((dst.*fields).reset(), ...);
+        auto copy = [&](auto field) { if (src.*field) dst.*field = src.*field; };
+        (copy(fields), ...);
+        d_seen = s_seen;
+    });
+    if constexpr (requires { src.polar_seen; }) {
         take_latest(dst.polar_view, src.polar_view, dst.polar_seen.view, src.polar_seen.view);
         take_latest(dst.polar_style, src.polar_style, dst.polar_seen.style, src.polar_seen.style);
     }
-    if constexpr (requires { src.xaxis_on; }) {
-        take_latest(dst.xaxis_on, src.xaxis_on, ds.axis, ss.axis);
-        take_latest(dst.yaxis_on, src.yaxis_on, ds.axis, ss.axis);
-    }
-    if constexpr (requires { src.zaxis_on; })
-        take_latest(dst.zaxis_on, src.zaxis_on, ds.axis, ss.axis);
-    if constexpr (requires { src.aspect_mode; })
-        take_latest(dst.aspect_mode, src.aspect_mode, ds.aspect, ss.aspect);
-    // The 2D aspect, or the 3D box aspect.
-    take_latest(dst.aspect, src.aspect, ds.aspect, ss.aspect);
     for (const PlotStyleEdit& s : src.plot_styles)
         upsert(dst.plot_styles, s, [](const PlotStyleEdit& p) {
             return std::tuple(edits_detail::object_key(p.plane_index, p.plot_index, p.id),
                               p.opts.index());
         });
     if constexpr (requires { src.box_style; }) {
-        take_latest(dst.zticks_override, src.zticks_override, ds.zticks, ss.zticks);
-        take_latest(dst.box_style, src.box_style, ds.box, ss.box);
         for (const auto& pe : src.planes) {
             auto it = std::find_if(dst.planes.begin(), dst.planes.end(),
                                    [&](const auto& d) {
@@ -1975,26 +1973,14 @@ void merge_style_edits(E& dst, const E& src) {
 // True if `e` carries nothing merge_style_edits() would copy.
 template <class E>
 bool style_edits_empty(const E& e) {
-    bool empty = !e.grid_enabled && !e.grid_opts && !e.axes_style && !e.legend_enabled
-                 && !e.legend_opts && !e.colorbar_opts && !e.xticks_override
-                 && !e.yticks_override && !e.aspect && e.plot_styles.empty();
-    if constexpr (requires { e.xscale; })
-        empty = empty && !e.xscale && !e.yscale;
-    if constexpr (requires { e.zscale; })
-        empty = empty && !e.zscale;
-    if constexpr (requires { e.xtick_format; })
-        empty = empty && !e.xtick_format && !e.ytick_format;
-    if constexpr (requires { e.ztick_format; })
-        empty = empty && !e.ztick_format;
-    if constexpr (requires { e.axis_on; })
-        empty = empty && !e.axis_on
-                && !e.polar_view && !e.polar_style;
-    if constexpr (requires { e.xaxis_on; })
-        empty = empty && !e.xaxis_on && !e.yaxis_on;
-    if constexpr (requires { e.zaxis_on; })
-        empty = empty && !e.zaxis_on && !e.aspect_mode;
+    bool empty = e.plot_styles.empty();
+    edits_detail::visit_style_groups<E>([&](auto, auto... fields) {
+        empty = empty && (... && !(e.*fields));
+    });
+    if constexpr (requires { e.polar_seen; })
+        empty = empty && !e.polar_view && !e.polar_style;
     if constexpr (requires { e.box_style; })
-        empty = empty && !e.zticks_override && !e.box_style && e.planes.empty()
+        empty = empty && e.planes.empty()
                 && e.bars3d.empty() && e.surfaces.empty() && e.scatter3d.empty()
                 && e.lines3d.empty() && e.surface_tri.empty() && e.texts.empty()
                 && e.quivers3d.empty();

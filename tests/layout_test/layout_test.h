@@ -457,6 +457,8 @@ namespace lt {
     void test_plane2d_visibility();
 
     // scene3d.cpp
+    void test_surface_shading_cache();
+
     void test_scene3d_order();
 
     void test_depth_peel_order();
@@ -499,6 +501,7 @@ namespace lt {
     void test_plot_style_lane();
 
     void test_panel_axis_position();
+    void test_panel_spines();
 
     void test_panel_axis_position_3d();
 
@@ -649,6 +652,7 @@ namespace lt {
 
     // tick_style.cpp
     void test_tick_style();
+    void test_spines();
 
     // yaml_io.cpp
     void test_yaml_io();

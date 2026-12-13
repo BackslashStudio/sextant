@@ -35,24 +35,21 @@ inline bool same_color(const Color& a, const Color& b) {
     return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
 }
 
-// A twinned cell's frame edges in an axis color (AxesStyle::xaxis_color /
-// yaxis_color); unset edges keep the host's spine_color.
-struct EdgeColors {
-    std::optional<Color> bottom, top, left, right;
+struct ResolvedFrame {
+    Spines edges;
+    Color color;  // Also the stroke shared by edges with no override.
+    float linewidth = 1.0f;
 };
 
-// The host's style and its twins' (null for none).
-inline EdgeColors twin_edge_colors(const AxesStyle& host, const AxesStyle* twinx, const AxesStyle* twiny) {
-    EdgeColors e;
-    if (twinx) {
-        e.left = host.yaxis_color;
-        e.right = twinx->yaxis_color;
-    }
-    if (twiny) {
-        e.bottom = host.xaxis_color;
-        e.top = twiny->xaxis_color;
-    }
-    return e;
+inline ResolvedFrame resolve_frame(const AxesStyle& host, const AxesStyle* twinx, const AxesStyle* twiny) {
+    ResolvedFrame frame{host.spines, host.spine_color, host.spine_linewidth};
+    const auto overlay = [](Spine& edge, const Spine& twin) {
+        edge.on = edge.on && twin.on;
+        if (twin.color) edge.color = twin.color;
+    };
+    if (twinx) overlay(frame.edges.right, twinx->spines.right);
+    if (twiny) overlay(frame.edges.top, twiny->spines.top);
+    return frame;
 }
 
 // Whether two axes' marks stroke alike (one group in an output).

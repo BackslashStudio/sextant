@@ -451,7 +451,7 @@ private:
         Colormap           cmap = Colormap::Viridis;
         double             vmin = 0.0, vmax = 0.0;
         ColorNorm          norm; // the norm the colours were made under
-        int                axis_signs = 0;
+        std::array<double, 3> box_scales{}; // signed factors used for baked normals
         // What the buffer was built for (see Bar3DCache::edges).
         bool               edges     = false;
         unsigned int       edge_vbo  = 0;
@@ -481,7 +481,7 @@ private:
         Colormap           cmap = Colormap::Viridis;
         double             vmin = 0.0, vmax = 0.0;
         ColorNorm          norm; // the norm the colours were made under
-        int                axis_signs = 0;
+        std::array<double, 3> box_scales{}; // signed factors used for baked normals
         // What the buffer was built for (see Bar3DCache::edges).
         bool               edges     = false;
         unsigned int       edge_vbo  = 0;
