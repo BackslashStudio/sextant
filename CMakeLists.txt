@@ -861,6 +861,7 @@ if(SEXTANT_BUILD_TESTS)
             tests/layout_test/plane2d_render.cpp
             tests/layout_test/plane2d_panel.cpp
             tests/layout_test/scene3d.cpp
+            tests/layout_test/peel_grazing.cpp
             tests/layout_test/scene3d_svg.cpp
             tests/layout_test/panel.cpp
             tests/layout_test/dialogs.cpp

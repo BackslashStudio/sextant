@@ -284,8 +284,7 @@ void main() {
     float d = marker_sd(uMarker, vUV, marker_line_hw(uEdgeW, vHalf));
     if (d > 0.0) discard;
     vec4 c = marker_color(d);
-    if (c.a <= 0.0) discard;
-    peel_or_discard(gl_FragCoord.z);
+    peel_or_discard(gl_FragCoord.z, c.a);
     FragColor = vec4(c.rgb * c.a, c.a);
 }
 )";
@@ -764,7 +763,7 @@ uniform vec3 uShade;
 layout(location = 0) out vec4 FragColor;
 PEEL
 void main() {
-    peel_or_discard(gl_FragCoord.z);
+    peel_or_discard(gl_FragCoord.z, vColor.a);
     vec4 c = vColor;
     if (uColormapped != 0)
         c = vec4(value_rgb(vValue), c.a);
@@ -810,7 +809,7 @@ uniform vec3 uShade;
 layout(location = 0) out vec4 FragColor;
 PEEL
 void main() {
-    peel_or_discard(gl_FragCoord.z);
+    peel_or_discard(gl_FragCoord.z, vColor.a);
     vec3 rgb = vColor.rgb * (1.0 - uShade.x * vShadeT);
     FragColor = vec4(rgb * vColor.a, vColor.a);
 }
@@ -820,6 +819,8 @@ void main() {
     // Depth peeling
     // ---------------------------------------------------------------------------
     // The peel test, pasted into the in-scene fragment shaders by the PEEL token:
+    //   - `a <= 0` drops a fragment that adds nothing (an object at alpha 0):
+    //     it would take a layer and push what is behind it past the last one.
     //   - `z <= prev` drops what earlier passes peeled (`<=`: the winner wrote
     //     exactly this z). Exactly coplanar primitives share a layer and the
     //     farther is lost.
@@ -834,7 +835,8 @@ void main() {
 layout(location = 1) out float PeelZ;
 uniform sampler2D uPrevDepth;
 uniform sampler2D uOpaqueDepth;
-void peel_or_discard(float z) {
+void peel_or_discard(float z, float a) {
+    if (a <= 0.0) discard;
     ivec2 pc = ivec2(gl_FragCoord.xy);
     if (z <= texelFetch(uPrevDepth,   pc, 0).r) discard;
     if (z >= texelFetch(uOpaqueDepth, pc, 0).r) discard;
@@ -851,7 +853,7 @@ uniform vec4 uColor;
 layout(location = 0) out vec4 FragColor;
 PEEL
 void main() {
-    peel_or_discard(gl_FragCoord.z);
+    peel_or_discard(gl_FragCoord.z, uColor.a);
     FragColor = vec4(uColor.rgb * vShade * uColor.a, uColor.a);
 }
 )";
@@ -862,7 +864,7 @@ in vec4 vColor;
 layout(location = 0) out vec4 FragColor;
 PEEL
 void main() {
-    peel_or_discard(gl_FragCoord.z);
+    peel_or_discard(gl_FragCoord.z, vColor.a);
     FragColor = vec4(vColor.rgb * vColor.a, vColor.a);
 }
 )";
@@ -877,7 +879,7 @@ VALUE_RGB
 layout(location = 0) out vec4 FragColor;
 PEEL
 void main() {
-    peel_or_discard(gl_FragCoord.z);
+    peel_or_discard(gl_FragCoord.z, vColor.a);
     vec3 rgb = uColormapped != 0 ? value_rgb(vValue) : vColor.rgb;
     rgb *= vShade;
     FragColor = vec4(rgb * vColor.a, vColor.a);
@@ -894,8 +896,7 @@ layout(location = 0) out vec4 FragColor;
 PEEL
 void main() {
     vec4 c = texture(uTex, vTC);
-    if (c.a <= 0.0) discard;
-    peel_or_discard(gl_FragCoord.z);
+    peel_or_discard(gl_FragCoord.z, c.a * uAlpha);
     FragColor = c * uAlpha;
 }
 )";
@@ -907,7 +908,7 @@ uniform vec4 uColor;
 layout(location = 0) out vec4 FragColor;
 PEEL
 void main() {
-    peel_or_discard(gl_FragCoord.z);
+    peel_or_discard(gl_FragCoord.z, uColor.a);
     FragColor = vec4(uColor.rgb * uColor.a, uColor.a);
 }
 )";

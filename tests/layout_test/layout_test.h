@@ -466,6 +466,9 @@ namespace lt {
 
     void test_png_peel_option();
 
+    // peel_grazing.cpp
+    void test_peel_transparent_layers();
+
     // scene3d_svg.cpp
     void test_scene3d_svg_order();
 

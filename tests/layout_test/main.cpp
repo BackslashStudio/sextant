@@ -127,6 +127,7 @@ namespace {
         {"scene3d_svg", test_scene3d_svg_wireframe},
         {"scene3d_svg", test_export_budget},
         {"scene3d", test_png_peel_option},
+        {"peel_grazing", test_peel_transparent_layers},
         {"scene3d_svg", test_painter3d},
         {"surface3d", test_surface_render},
         {"plane2d_render", test_plane2d_render},

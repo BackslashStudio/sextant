@@ -4033,6 +4033,44 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
 
 [[maybe_unused]] static void test_norm3d() { part_norm3d(); }
 
+// A transparent surface takes no peel layer. Two rippled sheets stacked in z,
+// seen at a grazing angle so a ray crosses each many times. Judge: the middle
+// panel (front sheet at alpha 0) must look exactly like the left one (the back
+// sheet alone), also while orbiting near the grazing angle. Before the fix the
+// invisible sheet used up the 8 peel layers: the middle panel lost the back
+// sheet's crests and showed holes where its layers overlap most. The right
+// panel (front at alpha 0.25) is for comparison.
+[[maybe_unused]] static void test_peel_transparent() {
+    constexpr int N = 121;
+    std::vector<double> u(N), v(N), back(N * N), front(N * N);
+    for (int i = 0; i < N; ++i) u[i] = v[i] = -3.0 + 6.0 * i / (N - 1);
+    for (int i = 0; i < N; ++i)
+        for (int j = 0; j < N; ++j) {
+            back[i * N + j] = 0.35 * std::sin(4.0 * u[i]) * std::cos(4.0 * v[j]);
+            front[i * N + j] = back[i * N + j] + 0.3;
+        }
+
+    auto fig = sextant::Figure::create({.width = 1500, .height = 560, .title = "peel: transparent surface"});
+    fig->suptitle("a transparent surface takes no peel layer: middle must match left");
+    const sextant::SurfaceOptions back_opts{.color = sextant::Color::from_hex(0xff5533), .alpha = 0.3f,
+                                            .shading = 0.0f};
+    auto panel = [&](int index, const char* title, std::optional<float> front_alpha) {
+        auto ax = fig->add_subplot3d(1, 3, index);
+        ax->surface(sextant::PlaneOrientation::XY, u, v, back, back_opts);
+        if (front_alpha)
+            ax->surface(sextant::PlaneOrientation::XY, u, v, front,
+                        {.color = sextant::Color::from_hex(0x3388ff), .alpha = *front_alpha, .shading = 0.0f});
+        ax->set_zlim(-1.5, 1.5).set_view(-60.0, 4.0).set_title(title)
+                .set_xtitle("x").set_ytitle("y").set_ztitle("z");
+    };
+    panel(1, "back sheet alone", std::nullopt);
+    panel(2, "+ front sheet at alpha 0", 0.0f);
+    panel(3, "+ front sheet at alpha 0.25", 0.25f);
+
+    savefig_and_check_memory(fig, "test_peel_transparent");
+    fig->show(true);
+}
+
 [[maybe_unused]] static void test_axis_visibility() { part_axis_visibility(); }
 
 // ============================ the tests ============================
@@ -4325,6 +4363,7 @@ int main(int argc, char** argv) {
         {"line3d", test_line3d},
         {"scatter3d", test_scatter3d},
         {"norm3d", test_norm3d},
+        {"peel_transparent", test_peel_transparent},
         {"axis_visibility", test_axis_visibility},
         {"show_nonblocking", test_show_nonblocking},
         {"animation", test_animation},
