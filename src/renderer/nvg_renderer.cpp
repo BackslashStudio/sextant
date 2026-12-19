@@ -469,13 +469,17 @@ namespace sextant {
                                       const std::string& font_path) {
         if (d.runs.empty()) return;
 
-        // All runs as subpaths of one path: one stroke.
+        // All runs as subpaths of one path: one stroke. MoveTo and LineTo
+        // each append three floats, even for points later merged by NanoVG.
+        std::size_t points = 0;
         nvgBeginPath(vg_);
         for (const auto& run: d.runs) {
+            points += run.px.size();
             nvgMoveTo(vg_, run.px[0], run.py[0]);
             for (std::size_t k = 1; k < run.px.size(); ++k)
                 nvgLineTo(vg_, run.px[k], run.py[k]);
         }
+        contour_command_bytes_ = std::max(contour_command_bytes_, points * 3 * sizeof(float));
         nvgStrokeColor(vg_, nvgRGBAf(cc.r, cc.g, cc.b, cc.a));
         nvgStrokeWidth(vg_, linewidth);
         nvgStroke(vg_);

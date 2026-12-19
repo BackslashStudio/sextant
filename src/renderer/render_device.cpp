@@ -5,6 +5,7 @@
 #include "nanovg_gl.h"
 #include <mutex>
 #include <stdexcept>
+#include <utility>
 
 namespace sextant {
     bool load_gl(GLLoadProc loader) {
@@ -31,7 +32,42 @@ namespace sextant {
         if (vg_) nvgDeleteGL3(vg_);
     }
 
+    bool RenderDevice::release_export_data() {
+        if (!used_) return false; // e.g. a batch of SVG groups uses only DataRenderer
+        used_ = false;
+        // The GL backend retains tessellation storage. The core can also
+        // submit a large contour that flattens to very little geometry.
+        const auto* gl = static_cast<const GLNVGcontext*>(nvgInternalParams(vg_)->userPtr);
+        const std::size_t bytes = gl->cverts * sizeof(NVGvertex) + gl->cpaths * sizeof(GLNVGpath)
+                                + gl->ccalls * sizeof(GLNVGcall)
+                                + static_cast<std::size_t>(gl->cuniforms) * gl->fragSize
+                                + renderer_->contour_command_bytes();
+        if (bytes > 8 * 1024 * 1024) {
+            RenderDevice fresh;
+            std::swap(vg_, fresh.vg_);
+            renderer_.swap(fresh.renderer_);
+            return true;
+        }
+
+        // Glyph packing depends on earlier text. Different atlas coordinates
+        // can round differently when filtering a rotated label on llvmpipe.
+        // Give each export a fresh core (including FontStash), reusing the GL
+        // backend. Transfer ownership only once both replacements exist.
+        auto params = *nvgInternalParams(vg_);
+        params.renderCreate = [](void*) { return 1; };
+        params.renderDelete = nullptr;
+        std::unique_ptr<NVGcontext, decltype(&nvgDeleteInternal)> core(nvgCreateInternal(&params), nvgDeleteInternal);
+        if (!core) throw std::runtime_error("could not reset NanoVG after export");
+        auto renderer = std::make_unique<NvgRenderer>(core.get());
+        nvgInternalParams(core.get())->renderDelete = std::exchange(nvgInternalParams(vg_)->renderDelete, nullptr);
+        renderer_ = std::move(renderer);
+        nvgDeleteInternal(vg_);
+        vg_ = core.release();
+        return false;
+    }
+
     void RenderDevice::begin_nvg_frame(int w, int h, float pixel_ratio) const {
+        used_ = true;
         nvgBeginFrame(vg_, static_cast<float>(w), static_cast<float>(h),
                       pixel_ratio > 0.0f ? pixel_ratio : 1.0f);
     }

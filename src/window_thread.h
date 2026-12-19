@@ -127,4 +127,9 @@ private:
     std::atomic<bool>      exports_pending_{false};
 };
 
+// Synchronous, like a serviced window export, but on the shared headless
+// thread. An SVG group may return an empty image instead of waiting for a
+// brokered window or failing for lack of GL. Draw errors still propagate.
+RgbaImage render_headless(WindowThread::ExportDraw draw, bool vector_fallback = false);
+
 } // namespace sextant

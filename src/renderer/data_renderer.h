@@ -25,6 +25,9 @@ public:
     DataRenderer(const DataRenderer&) = delete;
     DataRenderer& operator=(const DataRenderer&) = delete;
 
+    // Between unrelated headless jobs: keep programs, not the figure's data.
+    void release_export_data();
+
     // Framebuffer pixels per logical pixel (the supersample factor), set per
     // frame. A separately rasterized cell fills its target exactly, even
     // when rounding the two dimensions gives slightly different scales.
@@ -705,6 +708,7 @@ private:
         bool active = false;
     };
     PeelTargets peel_{};
+    void release_plot_caches(bool keep_vaos);
     void release_peel_targets();
     bool ensure_peel_targets(int w, int h);
 

@@ -17,6 +17,21 @@ namespace sextant::platform {
             false;
 #endif
 
+#if defined(_WIN32)
+    // DLL teardown holds the loader lock, too late to join a worker.
+    bool in_dll();
+#elif defined(__APPLE__)
+    // GLFW preserves only contexts it knows about during window creation.
+    struct PreserveCurrentGL {
+        PreserveCurrentGL();
+        ~PreserveCurrentGL();
+        PreserveCurrentGL(const PreserveCurrentGL&) = delete;
+        PreserveCurrentGL& operator=(const PreserveCurrentGL&) = delete;
+    private:
+        void* previous_;
+    };
+#endif
+
     // Whether the calling thread is one that may own and pump windows. On macOS
     // that is the main thread alone; everywhere else every thread may, so this
     // is always true.
@@ -70,17 +85,20 @@ namespace sextant::platform {
             false;
 #endif
 
-    // Test hook, not API: off makes headless exports take the hidden-window
-    // path even where has_offscreen_gl, so a test can compare the two. On by
-    // default; process-wide.
-    inline std::atomic<bool>& offscreen_gl_switch() {
-        static std::atomic<bool> on{true};
-        return on;
+    // Process-wide test hook: Off forces the hidden window, Fail also
+    // exercises the diagnostic for a failed offscreen context.
+    enum class OffscreenMode { On, Off, Fail };
+
+    inline std::atomic<OffscreenMode>& offscreen_gl_switch() {
+        static std::atomic<OffscreenMode> mode{OffscreenMode::On};
+        return mode;
     }
 
-    inline void set_offscreen_gl_enabled(bool on) { offscreen_gl_switch().store(on); }
+    inline void set_offscreen_gl_enabled(bool on) {
+        offscreen_gl_switch().store(on ? OffscreenMode::On : OffscreenMode::Off);
+    }
 
-    inline bool offscreen_gl_enabled() { return offscreen_gl_switch().load(); }
+    inline bool offscreen_gl_enabled() { return offscreen_gl_switch().load() == OffscreenMode::On; }
 
     // One offscreen GL context. Opaque: what is inside it is the platform's.
     struct OffscreenGL;

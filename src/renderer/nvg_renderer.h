@@ -48,6 +48,9 @@ public:
 
     // Positions come from compute_figure_layout() via CellLayout.
 
+    // Largest single NanoVG path before subpixel points are merged.
+    std::size_t contour_command_bytes() const { return contour_command_bytes_; }
+
     // Heatmap contours with labels; call first in pass 3 (above data, below
     // furniture). `cache` is the view's (DataRenderer::contour_cache()),
     // keyed by data_generation/axes_index.
@@ -119,6 +122,7 @@ private:
                const std::string& font_path, float size);
 
     NVGcontext* vg_;
+    std::size_t contour_command_bytes_ = 0;
     int         font_ = -1;
     std::unordered_map<std::string, int> font_cache_;
     std::unordered_map<std::string, int> italic_cache_;   // font_path -> handle or -1

@@ -1,12 +1,22 @@
 #pragma once
 #include "../platform/platform.h"
 #include "../window_link.h"
+#include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 
 struct GLFWwindow;
 
 namespace sextant {
+    // Owned by the submitting thread. A missing pump needs attention while
+    // waiting; a context fallback can be reported once the job has finished.
+    struct ExportDiagnostics {
+        std::atomic<bool> no_pump{false};
+        std::string context_warning;
+        ~ExportDiagnostics();
+    };
+
     struct GLContextOptions {
         int width = 800;
         int height = 600;
@@ -32,6 +42,11 @@ namespace sextant {
         // An export with a CPU fallback need not wait for another thread to
         // make a hidden window if native offscreen creation is unavailable.
         bool require_local = false;
+
+        // Before waiting for a hidden window on another thread, let a shared
+        // export queue release calls that have a CPU fallback.
+        std::function<void()> before_window_wait{};
+        ExportDiagnostics* export_diagnostics = nullptr;
     };
 
     // One GL context to draw on, made current on the thread that will draw:
@@ -87,6 +102,7 @@ namespace sextant {
         // destructor does, and what a failed construction undoes.
         void release_target();
 
+        bool brokered_export_ = false;
         GLFWwindow* window_ = nullptr;
         platform::OffscreenGL* offscreen_ = nullptr;
         int width_ = 0;  // headless only; a window's size comes from its link

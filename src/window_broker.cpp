@@ -87,6 +87,7 @@ namespace sextant {
             const WindowSpec* spec = nullptr; // Create: borrowed; the asker waits
             BrokeredWindow subject;           // Create: the answer; Destroy: what to unmake
             std::exception_ptr error;
+            bool export_job = false;
             bool done = false;
         };
 
@@ -102,17 +103,6 @@ namespace sextant {
         Broker& brk() {
             static Broker* b = new Broker();
             return *b;
-        }
-
-        // Once per process, with brk().m NOT held: the handler may block on
-        // something (Python's GIL) held by the very thread whose pump needs it.
-        void warn_no_pump() {
-            static std::atomic<bool> said{false};
-            if (said.exchange(true)) return;
-            emit_message("still waiting for a window. On this platform windows are "
-                         "made and pumped on the main thread -- one shown from another thread "
-                         "appears once the main thread calls Figure::run(), "
-                         "Figure::poll_events() or Figure::wait_closed().");
         }
 
         // --- the owning thread -------------------------------------------------
@@ -201,16 +191,29 @@ namespace sextant {
             return link;
         }
 
-        void serve_queue() {
+        void serve_queue(bool exports_only = false) {
             std::vector<std::shared_ptr<Command> > todo;
             {
                 std::lock_guard<std::mutex> lock(brk().m);
-                todo.swap(brk().queue);
+                auto& queue = brk().queue;
+                if (exports_only) {
+                    // A posted destroy can precede the next creation.
+                    auto it = std::find_if(queue.begin(), queue.end(),
+                                           [](const auto& c) { return c->export_job; });
+                    if (it == queue.end()) return;
+                    todo.push_back(std::move(*it));
+                    queue.erase(it);
+                } else {
+                    todo.swap(queue);
+                }
             }
             if (todo.empty()) return;
 
             for (const auto& c: todo) {
                 try {
+#if defined(__APPLE__)
+                    const platform::PreserveCurrentGL preserve;
+#endif
                     if (c->kind == Command::Kind::Create)
                         c->subject = make_window_here(*c->spec);
                     else
@@ -235,12 +238,24 @@ namespace sextant {
         }
     } // namespace
 
-    BrokeredWindow create_window(const WindowSpec& spec) {
+    // Claim the once-only warning on the delivering thread, never while
+    // holding the broker lock: a handler may need the pumping thread's GIL.
+    void warn_no_pump() {
+        static std::atomic<bool> said{false};
+        if (said.exchange(true)) return;
+        emit_message("still waiting for a window. On this platform windows are "
+                     "made and pumped on the main thread -- one shown from another thread "
+                     "appears once the main thread calls Figure::run(), "
+                     "Figure::poll_events() or Figure::wait_closed().");
+    }
+
+    BrokeredWindow create_window(const WindowSpec& spec, std::atomic<bool>* notify_caller) {
         if (platform::this_thread_owns_windows())
             return make_window_here(spec);
 
         auto c = std::make_shared<Command>();
         c->kind = Command::Kind::Create;
+        c->export_job = notify_caller != nullptr;
         c->spec = &spec; // borrowed: this thread waits for the answer
         post(c);
 
@@ -250,10 +265,17 @@ namespace sextant {
             // Not an error, just slow: the main thread may not have reached its
             // pump yet. Say so once, then keep waiting.
             if (!brk().cv.wait_for(lock, std::chrono::seconds(2), ready)) {
-                lock.unlock();
-                warn_no_pump();
-                lock.lock();
-                brk().cv.wait(lock, ready);
+                if (notify_caller) {
+                    // Limit the signal to this wait, not the following draw.
+                    notify_caller->store(true);
+                    brk().cv.wait(lock, ready);
+                    notify_caller->store(false);
+                } else {
+                    lock.unlock();
+                    warn_no_pump();
+                    lock.lock();
+                    brk().cv.wait(lock, ready);
+                }
             }
         }
 
@@ -261,7 +283,7 @@ namespace sextant {
         return std::move(c->subject);
     }
 
-    void destroy_window(GLFWwindow* w) {
+    void destroy_window(GLFWwindow* w, bool export_job) {
         if (!w) return;
         std::shared_ptr<WindowLink> link = take_live(w);
         if (!link) return; // handed back already
@@ -272,9 +294,10 @@ namespace sextant {
         }
         auto c = std::make_shared<Command>();
         c->kind = Command::Kind::Destroy;
+        c->export_job = export_job;
         c->subject.window = w;
         c->subject.link = std::move(link);
-        post(c); // and no waiting: the asker is on its way out
+        post(c); // the worker never waits for another turn of the main loop
     }
 
     void pump_windows(double timeout_s) {
@@ -332,6 +355,10 @@ namespace sextant {
 
     void serve_broker_requests() {
         if (platform::this_thread_owns_windows()) serve_queue();
+    }
+
+    void serve_export_requests() {
+        if (pump_runs_here()) serve_queue(true);
     }
 
     int live_window_count() {

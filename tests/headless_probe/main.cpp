@@ -13,10 +13,16 @@
 // Exit 0 when every check passed, 1 otherwise.
 #include <sextant/sextant.h>
 #include "platform/platform.h"
-#include "renderer/gl_context.h"
+#include "window_thread.h"
 #include "window_broker.h"
 #include <glad/glad.h>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -32,11 +38,27 @@
 
 namespace {
     int g_failures = 0;
+    std::atomic<bool> g_worker_exited{false};
+    struct RecordExit {
+        ~RecordExit() { g_worker_exited.store(true); }
+    };
 
     void check(bool ok, const std::string& what) {
         std::printf("  %s: %s\n", ok ? "ok  " : "FAIL", what.c_str());
         if (!ok) ++g_failures;
     }
+
+#if defined(_WIN32)
+    HWND glfw_helper() {
+        HWND window = nullptr;
+        while ((window = FindWindowExW(nullptr, window, nullptr, L"GLFW message window"))) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(window, &pid);
+            if (pid == GetCurrentProcessId()) return window;
+        }
+        return nullptr;
+    }
+#endif
 
     std::string slurp(const std::filesystem::path& p) {
         std::ifstream f(p, std::ios::binary);
@@ -135,20 +157,75 @@ int main(int argc, char** argv) {
     std::printf("DISPLAY=%s WAYLAND_DISPLAY=%s\n", env("DISPLAY"), env("WAYLAND_DISPLAY"));
 
     try {
-        // Which context a headless export gets, and what it runs on.
+        // Registered before the first export: runs after the export worker's
+        // shutdown, without any special action by a host sharing GLFW.
+        std::atexit([] {
+            if (!g_worker_exited.load() || sextant::live_window_count() != 0) {
+                std::fprintf(stderr, "FAIL: export worker or window still live at exit\n");
+                std::_Exit(1);
+            }
+            std::printf("  ok  : no export worker or window left at exit\n");
+        });
+        // Time the first public call before any GL diagnostics.
         {
-            sextant::GLContext ctx({.width = 16, .height = 16, .title = "probe", .visible = false,
-                                    .headless = true});
+            auto fig = sextant::Figure::create({.width = 800, .height = 600});
+            std::vector<double> x(1000), y(1000);
+            for (std::size_t i = 0; i < x.size(); ++i) {
+                x[i] = static_cast<double>(i) * 0.01;
+                y[i] = std::sin(x[i]);
+            }
+            fig->axes()->line(x, y);
+            const auto save = [&] {
+                const auto t = std::chrono::steady_clock::now();
+                fig->savefig((out / "timing.png").string());
+                return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+            };
+            const double first = save();
+            double warm = 0;
+            for (int i = 0; i < 5; ++i) warm += save();
+            std::printf("  savefig 800x600, 1000 points: first %.2f ms, warm mean %.2f ms\n", first, warm / 5);
+        }
+
+#if defined(_WIN32)
+        const HWND helper = glfw_helper();
+        check(helper && GetWindowThreadProcessId(helper, nullptr) == GetCurrentThreadId(),
+              "export-first GLFW clipboard helper belongs to the host thread");
+        // Don't overwrite the user's clipboard. A non-text clipboard is fine.
+        (void)glfwGetClipboardString(nullptr);
+        const int error = glfwGetError(nullptr);
+        check(error == GLFW_NO_ERROR || error == GLFW_FORMAT_UNAVAILABLE,
+              "GLFW can access the clipboard after an export");
+#endif
+        {
+            auto fig = sextant::Figure::create({.width = 640, .height = 360, .supersample = 1});
+            const std::vector<double> x{0, 1, 2};
+            for (int i = 1; i <= 2; ++i) {
+                auto axes = fig->add_subplot3d(1, 2, i);
+                for (int z = 0; z < 6; ++z) axes->scatter3d(x, x, x, {.zorder = z});
+            }
+            const auto start = std::chrono::steady_clock::now();
+            for (int i = 0; i < 5; ++i) {
+                const auto result = fig->render_svg();
+                if (result.report.raster_fallback) throw std::runtime_error("SVG timing used vector fallback");
+            }
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            std::printf("  SVG 640x360, 12 raster groups: mean %.2f ms\n",
+                        std::chrono::duration<double, std::milli>(elapsed).count() / 5);
+        }
+
+        // Inspect the actual export context, not a second one on the caller.
+        sextant::render_headless([&](sextant::RenderDevice&, sextant::DataRenderer&) {
+            static thread_local const RecordExit record;
+            (void)record;
+            const bool windowless = sextant::live_window_count() == 0;
             const auto* r = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
             const auto* v = reinterpret_cast<const char*>(glGetString(GL_VERSION));
             std::printf("context: %s, GL_RENDERER %s, GL_VERSION %s\n",
-                        ctx.is_headless() ? "windowless" : "hidden window", r ? r : "?", v ? v : "?");
-            if (!window)
-                check(ctx.is_headless() == sextant::platform::has_offscreen_gl,
-                      "the export context is windowless where the platform has one");
-            else
-                check(!ctx.is_headless(), "--window: the export context is a hidden window");
-        }
+                        windowless ? "windowless" : "hidden window", r ? r : "?", v ? v : "?");
+            check(r && v && windowless == (!window && sextant::platform::has_offscreen_gl),
+                  "the export context is current and uses the requested backend");
+            return sextant::RgbaImage{};
+        });
 
         // The main thread.
         auto f2 = figure_2d();
@@ -237,8 +314,12 @@ int main(int argc, char** argv) {
         }
 #endif
 
-        if (!window)
-            check(sextant::live_window_count() == 0, "no window is left behind");
+        check(sextant::live_window_count() == 0, "no hidden window survives an export");
+        if ((window || !sextant::platform::has_offscreen_gl) && sextant::live_window_count() == 0)
+            glfwTerminate();
+#if defined(_WIN32)
+        check(!glfw_helper(), "host termination destroys the GLFW helper");
+#endif
     } catch (const std::exception& e) {
         std::printf("  FAIL: exception: %s\n", e.what());
         ++g_failures;

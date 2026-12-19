@@ -1731,51 +1731,23 @@ void main() {
         if (plane3d_vao_) glDeleteVertexArrays(1, &plane3d_vao_);
         if (plane3d_program_) glDeleteProgram(plane3d_program_);
 
-        for (auto& [k, e]: plane_raster_cache_) {
-            if (e.fbo) glDeleteFramebuffers(1, &e.fbo);
-            if (e.tex) glDeleteTextures(1, &e.tex);
-        }
-
         if (surface_vao_) glDeleteVertexArrays(1, &surface_vao_);
         if (surface_program_) glDeleteProgram(surface_program_);
         if (surface_tri_vao_) glDeleteVertexArrays(1, &surface_tri_vao_);
         if (surface_tri_program_) glDeleteProgram(surface_tri_program_);
         if (peel_surface_tri_program_) glDeleteProgram(peel_surface_tri_program_);
         if (surface_tri_cmap_tex_) glDeleteTextures(1, &surface_tri_cmap_tex_);
-        for (auto& [k, e]: surface_tri_cache_) {
-            if (e.vbo) glDeleteBuffers(1, &e.vbo);
-            if (e.edge_vbo) glDeleteBuffers(1, &e.edge_vbo);
-            if (e.index_ebo) glDeleteBuffers(1, &e.index_ebo);
-        }
-        for (auto& [k, e]: surface_cache_) {
-            if (e.vbo) glDeleteBuffers(1, &e.vbo);
-            if (e.edge_vbo) glDeleteBuffers(1, &e.edge_vbo);
-            if (e.index_ebo) glDeleteBuffers(1, &e.index_ebo);
-        }
 
-        for (auto& [k, e]: scatter3d_cache_) {
-            if (e.vbo) glDeleteBuffers(1, &e.vbo);
-            if (e.order_vbo) glDeleteBuffers(1, &e.order_vbo);
-        }
         if (scatter3d_vao_) glDeleteVertexArrays(1, &scatter3d_vao_);
         if (scatter3d_corner_vbo_) glDeleteBuffers(1, &scatter3d_corner_vbo_);
         if (scatter3d_program_) glDeleteProgram(scatter3d_program_);
 
-        for (auto& [k, e]: line3d_cache_) {
-            if (e.vbo) glDeleteBuffers(1, &e.vbo);
-            if (e.order_vbo) glDeleteBuffers(1, &e.order_vbo);
-        }
         if (line3d_vao_) glDeleteVertexArrays(1, &line3d_vao_);
         if (line3d_corner_vbo_) glDeleteBuffers(1, &line3d_corner_vbo_);
         if (line3d_cmap_tex_) glDeleteTextures(1, &line3d_cmap_tex_);
         if (line3d_program_) glDeleteProgram(line3d_program_);
         if (peel_line3d_program_) glDeleteProgram(peel_line3d_program_);
-        for (auto& [k, e]: quiver3d_cache_)
-            if (e.vbo) glDeleteBuffers(1, &e.vbo);
-        for (auto& [k, e]: errbar3d_cache_) {
-            if (e.opaque_vbo) glDeleteBuffers(1, &e.opaque_vbo);
-            if (e.trans_vbo) glDeleteBuffers(1, &e.trans_vbo);
-        }
+
         if (errbar3d_vao_) glDeleteVertexArrays(1, &errbar3d_vao_);
         if (errbar3d_program_) glDeleteProgram(errbar3d_program_);
         if (peel_errbar3d_program_) glDeleteProgram(peel_errbar3d_program_);
@@ -1796,34 +1768,57 @@ void main() {
         if (bar3d_edge_corner_vbo_) glDeleteBuffers(1, &bar3d_edge_corner_vbo_);
         if (bar3d_edge_vao_) glDeleteVertexArrays(1, &bar3d_edge_vao_);
         if (bar3d_edge_program_) glDeleteProgram(bar3d_edge_program_);
-        for (auto& [k, e]: bar3d_cache_) {
-            if (e.vbo) glDeleteBuffers(1, &e.vbo);
-            if (e.edge_vbo) glDeleteBuffers(1, &e.edge_vbo);
-            if (e.index_ebo) glDeleteBuffers(1, &e.index_ebo);
-        }
+        release_plot_caches(false);
+    }
 
-        for (auto& [k, e]: line_cache_) {
-            if (e.vbo) glDeleteBuffers(1, &e.vbo);
-            if (e.dist_vbo) glDeleteBuffers(1, &e.dist_vbo);
+    void DataRenderer::release_plot_caches(bool keep_vaos) {
+        for (auto& [k, e]: plane_raster_cache_) {
+            if (e.fbo) glDeleteFramebuffers(1, &e.fbo);
+            if (e.tex) glDeleteTextures(1, &e.tex);
         }
+        plane_raster_cache_.clear();
         for (auto& [k, e]: heat_cache_) if (e.tex) glDeleteTextures(1, &e.tex);
-        for (auto& [k, e]: scatter_cache_) if (e.vbo) glDeleteBuffers(1, &e.vbo);
-        for (auto& [k, e]: line_marker_cache_) if (e.vbo) glDeleteBuffers(1, &e.vbo);
-        for (auto& [k, e]: scatterz_cache_) if (e.vbo) glDeleteBuffers(1, &e.vbo);
-        for (auto& [k, e]: bar_cache_) {
-            if (e.fill_vbo) glDeleteBuffers(1, &e.fill_vbo);
-            if (e.edge_vbo) glDeleteBuffers(1, &e.edge_vbo);
-        }
-        for (auto& [k, e]: fill_cache_) if (e.vbo) glDeleteBuffers(1, &e.vbo);
-        for (auto& [k, e]: quiver_cache_) if (e.vbo) glDeleteBuffers(1, &e.vbo);
-        for (auto* m: {
-                 &line_err_cache_, &bar_err_cache_,
-                 &scatter_err_cache_, &scatterz_err_cache_
-             })
-            for (auto& [k, e]: *m) {
-                if (e.fill_vbo) glDeleteBuffers(1, &e.fill_vbo);
-                if (e.stroke_vbo) glDeleteBuffers(1, &e.stroke_vbo);
+        heat_cache_.clear();
+
+        const auto drop = [keep_vaos](auto& cache, auto... fields) {
+            for (auto& [key, entry]: cache) {
+                for (unsigned int buffer: {entry.*fields...}) {
+                    if (!buffer) continue;
+                    if (keep_vaos) data_gl::discard_storage(buffer);
+                    glDeleteBuffers(1, &buffer);
+                }
             }
+            cache.clear();
+        };
+        drop(line_cache_, &LineCache::vbo, &LineCache::dist_vbo);
+        for (auto* m: {&scatter_cache_, &line_marker_cache_, &scatterz_cache_})
+            drop(*m, &InstanceCache::vbo);
+        drop(bar_cache_, &BarCache::fill_vbo, &BarCache::edge_vbo);
+        drop(fill_cache_, &FillCache::vbo);
+        drop(quiver_cache_, &QuiverCache::vbo);
+        for (auto* m: {&line_err_cache_, &bar_err_cache_, &scatter_err_cache_, &scatterz_err_cache_})
+            drop(*m, &ErrCache::fill_vbo, &ErrCache::stroke_vbo);
+        drop(bar3d_cache_, &Bar3DCache::vbo, &Bar3DCache::edge_vbo, &Bar3DCache::index_ebo);
+        drop(surface_cache_, &SurfaceCache::vbo, &SurfaceCache::edge_vbo, &SurfaceCache::index_ebo);
+        drop(surface_tri_cache_, &SurfaceTriCache::vbo, &SurfaceTriCache::edge_vbo, &SurfaceTriCache::index_ebo);
+        drop(scatter3d_cache_, &Scatter3DCache::vbo, &Scatter3DCache::order_vbo);
+        drop(line3d_cache_, &Line3DCache::vbo, &Line3DCache::order_vbo);
+        drop(quiver3d_cache_, &Quiver3DCache::vbo);
+        drop(errbar3d_cache_, &ErrorBar3DCache::opaque_vbo, &ErrorBar3DCache::trans_vbo);
+    }
+
+    void DataRenderer::release_export_data() {
+        release_peel_targets();
+        release_plot_caches(true);
+        polar_->release_export_data();
+        contour_cache_ = {};
+        for (unsigned int buffer: {line_vbo_, fill_edge_vbo_, fill_dist_vbo_, heatmap_vbo_,
+                                   heatmap_ebo_, heattri_vbo_})
+            data_gl::discard_storage(buffer);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        heatmap_ebo_rows_ = heatmap_ebo_cols_ = 0;
+        std::vector<float>().swap(heatmap_grid_);
+        std::vector<float>().swap(heattri_verts_);
     }
 
     // -------------------------------------------------------------------------

@@ -3,11 +3,273 @@
 #include "widgets/figure_window_shell.h"
 #include "window_broker.h"
 #include "platform/platform.h"
+#include "font_discovery.h"
+#include "text_metrics.h"
 #include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <optional>
+#include <stdexcept>
 #include <utility>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 namespace sextant {
+    namespace {
+#if !defined(_WIN32)
+        // GL drivers can retain process-wide locks and threads even after a
+        // context is destroyed. Reject a forked child before touching the
+        // inherited queue, including during static teardown.
+        constinit std::atomic<pid_t> export_pid{0};
+        static_assert(decltype(export_pid)::is_always_lock_free);
+#endif
+
+        // Acquire the context separately: an unavailable context permits SVG
+        // fallback; a broken renderer (e.g. a shader error) does not.
+        struct ExportSession {
+            std::unique_ptr<GLContext> ctx;
+            RenderDevice dev;
+            DataRenderer data;
+
+            explicit ExportSession(std::unique_ptr<GLContext> context) : ctx(std::move(context)) {}
+        };
+
+        // Don't initialize GLFW just to wait for a windowless CGL draw. If a
+        // hidden window *is* needed, its create/destroy commands need the main
+        // thread, even when they belong to an earlier request in the queue.
+        void serve_while_waiting(std::future<RgbaImage>& result, ExportDiagnostics& diagnostics) {
+            if constexpr (platform::windows_on_main_thread) {
+                if (pump_runs_here()) {
+                    while (result.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready)
+                        serve_export_requests();
+                    serve_export_requests(); // collect the posted destroy if this caller owns windows
+                } else {
+                    // The broker times the actual window request, not queue
+                    // or rendering time. Never run a handler on the worker.
+                    while (result.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+                        if (diagnostics.no_pump.load()) {
+                            warn_no_pump();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        class HeadlessExports {
+            struct StopAtExit {
+                HeadlessExports& queue;
+                ~StopAtExit() {
+#if !defined(_WIN32)
+                    if (export_pid.load() != getpid()) return;
+#endif
+                    queue.stop();
+                }
+            };
+
+            struct Job {
+                WindowThread::ExportDraw draw;
+                ExportDiagnostics* diagnostics;
+                bool vector_fallback;
+                bool require_local;
+                std::promise<RgbaImage> result;
+            };
+
+            std::mutex mutex_;
+            std::condition_variable ready_;
+            std::deque<Job> jobs_;
+            bool stopping_ = false;
+            bool waiting_for_window_ = false;
+            std::atomic<bool> exited_{false};
+            std::thread thread_;
+
+            // Without CGL a PNG can block on the macOS main thread. An SVG
+            // caller that thread is joining must still get its vector fallback.
+            void before_window_wait() {
+                std::lock_guard lock(mutex_);
+                waiting_for_window_ = true;
+                std::erase_if(jobs_, [](Job& pending) {
+                    if (!pending.require_local) return false;
+                    pending.result.set_value(RgbaImage{});
+                    return true;
+                });
+            }
+
+            RgbaImage render(Job& job, std::optional<ExportSession>& session) {
+                // Honor the platform test switch even after an earlier export.
+                if (!platform::offscreen_gl_enabled()) session.reset();
+                if (!session) {
+                    std::unique_ptr<GLContext> ctx;
+                    try {
+                        ctx = std::make_unique<GLContext>(GLContextOptions{
+                            .width = 16, .height = 16, .title = "", .visible = false,
+                            .resizable = false, .headless = true, .require_local = job.require_local,
+                            .before_window_wait = [this] { before_window_wait(); },
+                            .export_diagnostics = job.diagnostics});
+                    } catch (const std::runtime_error&) {
+                        if (job.vector_fallback) return {}; // whole document retries as vector
+                        throw;
+                    }
+#if defined(__linux__)
+                    // EGL's dispatch table is itself a lazy static. Join before
+                    // its destructor, even if the first job took the GLFW path.
+                    if (ctx->is_headless()) {
+                        static const StopAtExit before_gl_teardown{*this};
+                    }
+#endif
+                    session.emplace(std::move(ctx));
+                }
+                auto image = job.draw(session->dev, session->data);
+                if (session->ctx->is_headless()) {
+                    session->data.release_export_data();
+                    session->dev.release_export_data();
+                } else session.reset(); // release GL objects before handing back the hidden window
+                return image;
+            }
+
+            void execute(Job& job, std::optional<ExportSession>& session) {
+                RgbaImage image;
+                std::exception_ptr error;
+                try {
+                    image = render(job, session);
+                } catch (...) {
+                    // A failed draw can leave a frame or a GL query open.
+                    session.reset();
+                    error = std::current_exception();
+                }
+                if constexpr (platform::windows_on_main_thread) {
+                    std::lock_guard guard(mutex_);
+                    waiting_for_window_ = false;
+                }
+                if (error) job.result.set_exception(error);
+                else job.result.set_value(std::move(image));
+            }
+
+            void run() {
+                std::optional<ExportSession> session;
+                for (;;) {
+                    std::unique_lock lock(mutex_);
+                    ready_.wait(lock, [&] { return stopping_ || !jobs_.empty(); });
+                    if (jobs_.empty()) break; // drain accepted jobs first
+                    auto job = std::move(jobs_.front());
+                    jobs_.pop_front();
+                    lock.unlock();
+                    execute(job, session);
+                }
+                session.reset();
+                exited_.store(true);
+            }
+
+#if defined(_WIN32)
+            // A DLL cannot join at detach (loader lock). Serialize its exports
+            // just like the queue, but join each worker inside the call. This
+            // works with either CRT and leaves the module free to unload.
+            const bool scoped_ = platform::in_dll();
+            std::thread::id active_;
+
+            RgbaImage submit_scoped(Job& job) {
+                std::unique_lock lock(mutex_);
+                if (active_ == std::this_thread::get_id())
+                    throw std::logic_error("recursive headless export");
+                ready_.wait(lock, [&] { return active_ == std::thread::id{}; });
+                auto result = job.result.get_future();
+                std::thread worker([&] {
+                    std::optional<ExportSession> session;
+                    execute(job, session);
+                });
+                active_ = worker.get_id();
+                lock.unlock();
+                worker.join();
+                lock.lock();
+                active_ = {};
+                lock.unlock();
+                ready_.notify_one();
+                return result.get();
+            }
+#endif
+
+        public:
+            HeadlessExports() {
+#if defined(_WIN32)
+                if (scoped_) return;
+#endif
+                // These lazy registries must outlive any final draw.
+                (void)fallback_fonts();
+                (void)font_vmetrics({}, 12);
+                (void)Colormap::names();
+                static const StopAtExit stop_at_exit{*this};
+            }
+
+            RgbaImage submit(WindowThread::ExportDraw draw, bool vector_fallback) {
+                // Deliver on this thread after get() (including a rethrow),
+                // outside the queue lock and after any scoped worker has joined.
+                ExportDiagnostics diagnostics;
+                Job job{std::move(draw), &diagnostics, vector_fallback, vector_fallback && !pump_runs_here(), {}};
+#if defined(_WIN32)
+                if (scoped_) return submit_scoped(job);
+#endif
+                auto result = job.result.get_future();
+                {
+                    std::lock_guard lock(mutex_);
+                    if (stopping_) throw std::runtime_error("headless exports have stopped");
+                    if (job.require_local && waiting_for_window_) return {};
+                    if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
+                    if (thread_.get_id() == std::this_thread::get_id())
+                        throw std::logic_error("recursive headless export");
+                    jobs_.push_back(std::move(job));
+                }
+                ready_.notify_one();
+                serve_while_waiting(result, diagnostics);
+                return result.get();
+            }
+
+            void stop() {
+                {
+                    std::lock_guard lock(mutex_);
+                    if (stopping_) return;
+                    stopping_ = true;
+                    if (!thread_.joinable()) return;
+                }
+                ready_.notify_one();
+                if (pump_runs_here()) {
+                    while (!exited_.load()) {
+                        serve_export_requests();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                }
+                thread_.join();
+            }
+        };
+
+        HeadlessExports& exports() {
+            // Like the broker, the stopped queue remains addressable by late
+            // static destructors. No GL objects or joinable thread remain in it.
+            static auto* queue = new HeadlessExports;
+            return *queue;
+        }
+    } // namespace
+
+    RgbaImage render_headless(WindowThread::ExportDraw draw, bool vector_fallback) {
+#if defined(_WIN32)
+        // GLFW's process-wide helper HWND must belong to the host, not
+        // to the worker (which may exit as soon as this call returns).
+        try {
+            ensure_glfw_init();
+        } catch (const std::runtime_error&) {
+            if (vector_fallback) return {};
+            throw;
+        }
+#else
+        const pid_t pid = getpid();
+        pid_t owner = 0;
+        if (!export_pid.compare_exchange_strong(owner, pid) && owner != pid)
+            throw std::runtime_error("GL exports are not available in a fork()ed child after the parent exported; "
+                                     "use the 'spawn' or 'forkserver' multiprocessing start method or exec");
+#endif
+        return exports().submit(std::move(draw), vector_fallback);
+    }
+
     WindowThread::WindowThread(FigureOptions opts, RenderFn render_fn, CloseFn on_close,
                                FrameCounters& counters)
         : opts_(std::move(opts))

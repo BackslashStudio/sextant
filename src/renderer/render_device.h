@@ -41,7 +41,12 @@ namespace sextant {
         void begin_nvg_frame(int w, int h, float pixel_ratio = 1.0f) const;
         void end_nvg_frame() const;
 
+        // Between headless jobs only. Reset the NanoVG core and glyph atlas;
+        // true if an oversized frame also required a fresh GL backend.
+        bool release_export_data();
+
     private:
+        mutable bool used_ = false;
         NVGcontext* vg_ = nullptr;
         std::unique_ptr<NvgRenderer> renderer_;  // destroyed before vg_
     };

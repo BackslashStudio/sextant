@@ -39,7 +39,12 @@ class Projector3D;
 struct SvgRasterContext {
     float dpi = 96.0f;
     std::vector<const Axes3D*> axes{};
-    std::function<RgbaImage(const RenderSnapshot3D&, const Projector3D&, float)> draw{};
+    using Draw = std::function<RgbaImage(const RenderSnapshot3D&, const Projector3D&, float)>;
+    Draw draw{}; // window or already-current context
+    // Synchronous: supply one draw provider for all groups, or none if GL
+    // is unavailable. Never called for an all-vector document.
+    using Batch = std::function<void(const Draw&)>;
+    std::function<void(const Batch&)> batch{};
 };
 
 // Render only a group's data on the current context, with straight alpha for SVG.

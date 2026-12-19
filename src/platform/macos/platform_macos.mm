@@ -15,6 +15,13 @@
 namespace sextant::platform {
     bool this_thread_owns_windows() { return pthread_main_np() != 0; }
 
+    PreserveCurrentGL::PreserveCurrentGL() : previous_(CGLGetCurrentContext()) {}
+
+    PreserveCurrentGL::~PreserveCurrentGL() {
+        if (CGLGetCurrentContext() != previous_)
+            CGLSetCurrentContext(static_cast<CGLContextObj>(previous_));
+    }
+
     // CGLGetCurrentContext() is null on a thread with no context current, which
     // is every thread but a render thread between make-current and teardown --
     // so the lock is simply skipped there rather than guessing at a context.

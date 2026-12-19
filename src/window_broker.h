@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -52,14 +53,16 @@ namespace sextant {
     // called with no lock held) after about
     // two seconds: a caller that has simply not started pumping yet is a correct
     // program, so refusing it outright would reject more than it saved.
-    BrokeredWindow create_window(const WindowSpec& spec);
+    // An export worker signals its caller instead of running the handler.
+    BrokeredWindow create_window(const WindowSpec& spec, std::atomic<bool>* notify_caller = nullptr);
+    void warn_no_pump();
 
     // Hands a window back. Inline where this thread may destroy it, otherwise
     // queued without waiting -- so a render thread on its way out never blocks
     // on the pump, and a close() on the pumping thread never waits on itself.
     // The link stops being pumped at once either way, and a window handed back
     // twice is dropped the second time.
-    void destroy_window(GLFWwindow* w);
+    void destroy_window(GLFWwindow* w, bool export_job = false);
 
     // One round of the pump, for the thread that owns windows: queued broker
     // work, GLFW's events, then every live window's state mirror and whatever
@@ -83,6 +86,9 @@ namespace sextant {
     // joining its render thread, so the window goes now rather than at whatever
     // poll happens next. Does nothing off the owning thread.
     void serve_broker_requests();
+
+    // Only the export worker's requests, never unrelated window operations.
+    void serve_export_requests();
 
     // How many windows the broker is holding -- exactly the ones its pump walks.
     int live_window_count();

@@ -42,6 +42,7 @@ public:
     // Drops the cache entries no draw() used since the last call (objects
     // removed, cells gone). Once per frame, after the data pass.
     void end_frame();
+    void release_export_data();
 
 private:
     struct Run {
@@ -81,7 +82,7 @@ private:
     struct View;   // the uniforms of one draw()
 
     Entry& entry(ObjectId id, std::vector<double> key, bool& fresh);
-    static void release(Entry& e);
+    static void release(Entry& e, bool discard = false);
 
     void draw_line(const LinePlot& p, const View& v);
     void draw_scatter(const ScatterPlot& p, const View& v);

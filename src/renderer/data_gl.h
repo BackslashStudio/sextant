@@ -289,6 +289,14 @@ void main() {
     // -------------------------------------------------------------------------
     // Programs
     // -------------------------------------------------------------------------
+    // An unbound VAO can keep even a deleted buffer alive. Empty its store
+    // before dropping an export's geometry while retaining the VAO.
+    inline void discard_storage(unsigned int buffer) {
+        if (!buffer) return;
+        glBindBuffer(GL_ARRAY_BUFFER, buffer);
+        glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_STATIC_DRAW);
+    }
+
     inline unsigned int compile_shader(GLenum type, const char* src) {
         unsigned int s = glCreateShader(type);
         glShaderSource(s, 1, &src, nullptr);

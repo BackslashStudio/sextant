@@ -4,6 +4,7 @@
 // Part of sextant_layout_test; see layout_test.h.
 #include "layout_test.h"
 #include "messages.h"
+#include "platform/platform.h"
 #include "window_broker.h"
 
 #include <mutex>
@@ -154,9 +155,11 @@ namespace lt {
 
         std::timed_mutex gil;
         gil.lock();
-        std::atomic<bool> inside{false}, got_gil{false}, done{false};
+        std::atomic<bool> inside{false}, got_gil{false}, done{false}, on_submitter{false};
+        std::thread::id submitter;
         Figure::set_message_handler([&](std::string_view m) {
             if (m.find("still waiting for a window") == std::string_view::npos) return;
+            on_submitter.store(std::this_thread::get_id() == submitter);
             inside.store(true);
             if (gil.try_lock_for(std::chrono::seconds(15))) {
                 got_gil.store(true);
@@ -164,10 +167,10 @@ namespace lt {
             }
         });
 
+        platform::set_offscreen_gl_enabled(false);
         std::thread worker([&] {
-            {
-                GLContext ctx({.width = 64, .height = 48, .title = "messages", .visible = false});
-            }
+            submitter = std::this_thread::get_id();
+            (void)Figure::create({.width = 64, .height = 48})->render_png();
             done.store(true);
         });
 
@@ -175,7 +178,8 @@ namespace lt {
         const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (!inside.load() && std::chrono::steady_clock::now() < end)
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        check(inside.load(), "messages broker: a worker waiting for the pump raises the message");
+        check(inside.load() && on_submitter.load() && !done.load(),
+              "messages broker: the export caller raises the warning before pumping begins");
 
         // The handler is now blocked on `gil`. Pump while holding it.
         const auto t0 = std::chrono::steady_clock::now();
@@ -187,6 +191,7 @@ namespace lt {
 
         pump_until([&done] { return done.load(); }, 30.0);
         worker.join();
+        platform::set_offscreen_gl_enabled(true);
         check(got_gil.load() && done.load(),
               "messages broker: and the worker gets its window once the handler returns");
         Figure::set_message_handler(nullptr);

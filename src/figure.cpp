@@ -470,42 +470,35 @@ RgbaImage Figure::Impl::render_rgba(int peel_layers, float scale, int w, int h) 
     };
     if (auto img = render_via_window(draw)) return std::move(*img);
 
-    GLContext    ctx({ .width=w, .height=h, .title="", .visible=false, .resizable=false,
-                       .headless=true });
-    RenderDevice dev;   // on ctx, current since its construction
-    DataRenderer data;
-    return draw(dev, data);
+    return render_headless(draw);
 }
 
 SvgRender Figure::Impl::render_svg(const SvgExportOptions& o, int w, int h) {
     ensure_any_axes();
     const FigureSnapshot fsnap = build_figure_snapshot();
     const auto on_screen = on_screen_measure();
-    // Acquire GL lazily: a 2D or all-vector document never touches it. Reuse
-    // one headless context across all groups if there is no window to service us.
-    std::optional<GLContext> ctx;
-    std::optional<DataRenderer> data;
+    // Acquire GL lazily: a 2D or all-vector document never touches it.
     SvgRasterContext raster;
     raster.dpi = opts.dpi;
     for (const auto& slot : slots) raster.axes.push_back(slot.as3d());
-    raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) -> RgbaImage {
-        const auto draw = [&group, &proj, dpi, ss = opts.supersample](DataRenderer& renderer) {
-            return render_svg_group(renderer, group, proj, dpi, ss);
+    if (open.load() && window_thread) {
+        raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
+            const auto draw = [&group, &proj, dpi, ss = opts.supersample](RenderDevice&, DataRenderer& data) {
+                return render_svg_group(data, group, proj, dpi, ss);
+            };
+            if (auto img = render_via_window(draw)) return std::move(*img);
+            return render_headless(draw, true); // window closed during the export
         };
-        if (!ctx) {
-            if (auto img = render_via_window([draw](RenderDevice&, DataRenderer& renderer) {
-                    return draw(renderer);
-                })) return std::move(*img);
-            try {
-                ctx.emplace(GLContextOptions{.width = w, .height = h, .title = "", .visible = false,
-                                             .resizable = false, .headless = true, .require_local = true});
-            } catch (const std::runtime_error&) {
-                return {}; // no context: retry the entire document in vector mode
-            }
-            data.emplace();
-        }
-        return draw(*data);
-    };
+    } else {
+        raster.batch = [ss = opts.supersample](const SvgRasterContext::Batch& batch) {
+            render_headless([&](RenderDevice&, DataRenderer& data) {
+                batch([&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
+                    return render_svg_group(data, group, proj, dpi, ss);
+                });
+                return RgbaImage{};
+            }, true);
+        };
+    }
     SvgRender r;
     r.svg = render_figure_svg(fsnap, w, h, o, &r.report, on_screen.get(), raster);
     return r;

@@ -264,12 +264,18 @@ void place() {
         glBindVertexArray(0);
     }
 
-    void PolarRenderer::release(Entry& e) {
+    void PolarRenderer::release(Entry& e, bool discard) {
         for (unsigned int* b: {&e.strokes.vbo, &e.strokes.dist_vbo, &e.area.vbo, &e.markers.vbo})
             if (*b) {
+                if (discard) data_gl::discard_storage(*b);
                 glDeleteBuffers(1, b);
                 *b = 0;
             }
+    }
+
+    void PolarRenderer::release_export_data() {
+        for (auto& [id, e]: cache_) release(e, true);
+        cache_.clear();
     }
 
     PolarRenderer::~PolarRenderer() {

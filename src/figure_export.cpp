@@ -121,10 +121,9 @@ struct SvgGroup {
 // Leave the original vector path (including its plot indices) untouched when
 // all groups are vector or GL is unavailable. A mixed scene needs only its
 // vector plots in the painter, never a polygon per cell of a raster mesh.
-std::optional<RenderSnapshot3D> rasterize_groups(const RenderSnapshot3D& scene, std::size_t i,
-                                               const SvgModes& modes, const SvgRasterContext& raster,
-                                               SvgAxesData& sd, bool& unavailable) {
-    std::map<int, SvgGroup> groups;
+using SvgGroups = std::map<int, SvgGroup>;
+std::optional<RenderSnapshot3D> partition_groups(const RenderSnapshot3D& scene, std::size_t i,
+                                               const SvgModes& modes, SvgGroups& groups) {
     const auto visit = [&](auto f) {
         f(&RenderSnapshot3D::bars3d);
         f(&RenderSnapshot3D::surfaces);
@@ -150,17 +149,6 @@ std::optional<RenderSnapshot3D> rasterize_groups(const RenderSnapshot3D& scene, 
     });
     if (groups.empty()) return std::nullopt;
 
-    const auto& frame = sd.layout.frame;
-    const PlotRect local{0, 0, frame.w, frame.h};
-    const Projector3D proj(sd.layout.box3d->proj.transform(), scene.camera, local, scene.box_style.margin);
-    for (const auto& [z, group] : groups) {
-        const auto img = raster.draw ? raster.draw(group.data, proj, group.dpi) : RgbaImage{};
-        if (img.pixels.empty()) {
-            unavailable = true;
-            return std::nullopt;
-        }
-        sd.raster3d.emplace_back(z, write_png_to_memory(img.width, img.height, img.pixels));
-    }
     RenderSnapshot3D vectors;
     visit([&](auto member) {
         for (const auto& plot : scene.*member)
@@ -292,8 +280,7 @@ SaveResult perform_save(RenderDevice& dev, DataRenderer& data,
 }
 
 namespace {
-// A failed raster invalidates all earlier cells, including their painter stats.
-// A null modes pointer requests the original all-vector path.
+// A failed raster invalidates all cells, including their painter stats.
 std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const FigureLayout& layout,
                                        int width, int height, const SvgExportOptions& opts,
                                        SvgSaveReport* report, const SvgRasterContext& raster,
@@ -305,6 +292,7 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
     fd.suptitle      = fsnap.suptitle;
     fd.suptitle_opts = fsnap.suptitle_opts;
     fd.axes.reserve(fsnap.axes.size());
+    std::map<std::size_t, SvgGroups> pending;
 
     for (std::size_t i = 0; i < fsnap.axes.size(); ++i) {
         SvgAxesData sd;
@@ -316,9 +304,9 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
             // Same plan_box3d() call as render_frame(), so both outputs agree.
             const Box3DLayout& b = *sd.layout.box3d;
             sd.box3d           = plan_box3d(b.proj, *s3, b.xticks, b.yticks, b.zticks, b.minors);
-            bool unavailable = false;
-            const auto vectors = force_vector ? std::nullopt : rasterize_groups(*s3, i, modes, raster, sd, unavailable);
-            if (unavailable) return std::nullopt;
+            SvgGroups groups;
+            const auto vectors = force_vector ? std::nullopt : partition_groups(*s3, i, modes, groups);
+            if (!groups.empty()) pending.emplace(i, std::move(groups));
             const auto& v = vectors ? *vectors : *s3;
             sd.bars3d          = plan_bars3d(b.proj, v.bars3d);
             sd.surfaces3d      = plan_surfaces3d(b.proj, v.surfaces);
@@ -471,6 +459,29 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
         fd.axes.push_back(std::move(sd));
     }
 
+    if (!pending.empty()) {
+        // Keep only encoded images, not a document's worth of RGBA buffers.
+        // The provider may decline the entire batch if it cannot acquire GL.
+        bool complete = false;
+        const auto draw_all = [&](const SvgRasterContext::Draw& draw) {
+            for (const auto& [i, groups] : pending) {
+                auto& sd = fd.axes[i];
+                const auto& scene = *fsnap.axes[i].snap3d();
+                const auto& frame = sd.layout.frame;
+                const PlotRect local{0, 0, frame.w, frame.h};
+                const Projector3D proj(sd.layout.box3d->proj.transform(), scene.camera, local, scene.box_style.margin);
+                for (const auto& [z, group] : groups) {
+                    const auto img = draw(group.data, proj, group.dpi);
+                    if (img.pixels.empty()) return;
+                    sd.raster3d.emplace_back(z, write_png_to_memory(img.width, img.height, img.pixels));
+                }
+            }
+            complete = true;
+        };
+        if (raster.batch) raster.batch(draw_all);
+        else if (raster.draw) draw_all(raster.draw);
+        if (!complete) return std::nullopt;
+    }
     return svg_document(fd);
 }
 } // namespace

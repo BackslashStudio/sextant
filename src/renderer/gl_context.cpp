@@ -10,25 +10,34 @@
 #include <cstdio>
 #include <string>
 #include <stdexcept>
+#include <utility>
 
 namespace sextant {
     namespace {
         // Once per process. Not std::call_once: that would hold every other
         // thread wanting this message until the handler returns.
-        void warn_no_offscreen(const std::string& why) {
+        void warn_no_offscreen(const std::string& why, ExportDiagnostics* diagnostics) {
             static std::atomic<bool> said{false};
             if (said.exchange(true)) return;
-            emit_message("no windowless GL context (" + why
-                         + "). Exports fall back to a hidden window"
-                         + (platform::windows_on_main_thread
-                                ? ", which on this platform is the main thread's to make."
-                                : ", which needs a display."));
+            auto message = "no windowless GL context (" + why
+                           + "). Exports fall back to a hidden window"
+                           + (platform::windows_on_main_thread
+                                  ? ", which on this platform is the main thread's to make."
+                                  : ", which needs a display.");
+            if (diagnostics) diagnostics->context_warning = std::move(message);
+            else emit_message(message);
         }
     } // namespace
 
+    ExportDiagnostics::~ExportDiagnostics() {
+        if (!context_warning.empty()) emit_message(context_warning);
+    }
+
     GLContext::GLContext(const GLContextOptions& opts) {
         std::string offscreen_failure;
-        if (opts.headless && platform::has_offscreen_gl && platform::offscreen_gl_enabled()) {
+        if (opts.headless && platform::offscreen_gl_switch().load() == platform::OffscreenMode::Fail) {
+            offscreen_failure = "simulated failure";
+        } else if (opts.headless && platform::has_offscreen_gl && platform::offscreen_gl_enabled()) {
             // No window, no window system, no main thread: a context of the
             // platform's own, current on this thread, whose only target is the
             // export's FBO. What lets savefig() be called from anywhere, and on
@@ -43,14 +52,16 @@ namespace sextant {
                 // -- so a machine that cannot give one is told about it and
                 // served anyway, rather than losing an export it would have got.
                 offscreen_failure = e.what();
-                if (!opts.require_local || platform::this_thread_owns_windows())
-                    warn_no_offscreen(offscreen_failure);
             }
         }
 
         if (!offscreen_) {
-            if (opts.require_local && !platform::this_thread_owns_windows())
-                throw std::runtime_error("no local GL context for the export");
+            if (opts.headless && !platform::this_thread_owns_windows()) {
+                if (opts.require_local) throw std::runtime_error("no local GL context for the export");
+                brokered_export_ = opts.export_diagnostics != nullptr;
+                if (opts.before_window_wait) opts.before_window_wait();
+            }
+            if (!offscreen_failure.empty()) warn_no_offscreen(offscreen_failure, opts.export_diagnostics);
             // The window, its callbacks and its link: the broker's, on whichever
             // thread this platform lets own one.
             BrokeredWindow bw;
@@ -59,7 +70,7 @@ namespace sextant {
                     .width = opts.width, .height = opts.height, .title = opts.title,
                     .visible = opts.visible, .resizable = opts.resizable,
                     .scale_to_monitor = opts.scale_to_monitor
-                });
+                }, brokered_export_ ? &opts.export_diagnostics->no_pump : nullptr);
             } catch (const std::exception& e) {
                 if (offscreen_failure.empty()) throw;
                 // Both ways failed: say both, and what would fix the first.
@@ -109,7 +120,9 @@ namespace sextant {
             // to the broker rather than being destroyed here -- elsewhere that
             // is the same thing, on macOS it is a request to the main thread.
             glfwMakeContextCurrent(nullptr);
-            destroy_window(window_);
+            // Let the broker free the last link (and cursors) on its thread.
+            if (brokered_export_) link_.reset();
+            destroy_window(window_, brokered_export_);
             window_ = nullptr;
         }
     }
