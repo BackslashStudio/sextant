@@ -220,7 +220,7 @@ inline std::optional<TriHit> heatmap_tri_at(const HeatmapTriPlot& p, const AxisS
 // (each cell the value interpolated at its centre, NaN (transparent) where no
 // triangle covers it), with the same colormap and range (under a non-linear
 // norm, the colormap positions over a linear 0..1). What a plane's SVG writes,
-// as a heatmap's image or cells. Even in scale space through `xs`/`ys` (a
+// as a heatmap image. Even in scale space through `xs`/`ys` (a
 // plane's in-plane scales), as the raster lays the triangles out; on a
 // non-linear axis the cells' data edges are given (x_edges/y_edges), since
 // they are not even in data, and the grid spans only the drawn triangles inside

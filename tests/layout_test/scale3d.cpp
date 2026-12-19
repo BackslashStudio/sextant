@@ -546,14 +546,7 @@ namespace lt {
         check(dark_at(img, r0.x, r0.y) && bright_at(img, r1.x, r1.y) && dark_at(img, r2.x, r2.y),
               "plane log PNG: each decade row is drawn on its own third of the box");
 
-        const std::vector<PlanePlanItem> plan = plan_planes3d(proj, s->axes[0].snap3d()->planes);
-        bool on_decade = false;
-        const Px3 e10 = proj.project(0.5, 0.2, 10.0);
-        for (const PlanePlanItem& it: plan)
-            for (const auto& poly: it.polys)
-                for (std::size_t i = 0; i + 1 < poly.xy.size(); i += 2)
-                    on_decade = on_decade || (std::fabs(poly.xy[i] - e10.x) < 0.5f && std::fabs(poly.xy[i + 1] - e10.y) < 0.5f);
-        check(on_decade, "plane log SVG: a cell corner sits on the z = 10 tick");
+        check(plane_image_matches(*s, RW, RH), "plane log SVG: the mesh image has one row per decade");
 
         // ---- An even heatmap on the log axis: cells even in data, so uneven on the box.
         std::shared_ptr<Axes3D> ax2;
@@ -569,15 +562,17 @@ namespace lt {
                   q2 = proj2.project(0.5, 0.5, 800.0);
         check(dark_at(img2, q0.x, q0.y) && bright_at(img2, q1.x, q1.y) && dark_at(img2, q2.x, q2.y),
               "plane log PNG: an even heatmap's rows follow the scale");
-        const std::vector<PlanePlanItem> plan2 = plan_planes3d(proj2, s2->axes[0].snap3d()->planes);
-        check(plan2.size() == 1 && plan2[0].form == PlanePlanItem::Form::Polys && plan2[0].polys.size() == 3,
-              "plane log SVG: an even heatmap on a log axis is cell polygons, not an affine <image>");
+        check(plane_image_matches(*s2, RW, RH), "plane log SVG: even data rows occupy unequal image heights");
+        auto tilted = *s2;
+        tilted.axes[0].snap3d()->camera.projection = Projection::Perspective;
+        tilted.axes[0].snap3d()->camera.elevation = 25;
+        check(plane_image_matches(tilted, RW, RH), "plane log SVG: log rows survive the perspective warp");
 
-        // Over the cell cap: an even resampling in scale space, with a warning.
+        // A large image straddling the log domain.
         std::shared_ptr<Axes3D> ax3;
         auto fig3 = log_z_fig(ax3);
         auto pl3 = ax3->plane(PlaneOrientation::YZ, 0.5);
-        const int n = 150; // 22500 cells, over kPlane3DCellCap
+        const int n = 150;
         std::vector<double> big(static_cast<std::size_t>(n) * n);
         for (int r = 0; r < n; ++r)
             for (int c = 0; c < n; ++c) big[static_cast<std::size_t>(r) * n + c] = r < n / 3 ? 0.0 : 1.0;
@@ -587,8 +582,8 @@ namespace lt {
         const FigureLayout lay3 = compute_figure_layout(*s3, RW, RH);
         const std::vector<PlanePlanItem> plan3 = plan_planes3d(lay3.cells[0].box3d->proj, s3->axes[0].snap3d()->planes);
         check(plan3.size() == 1 && plan3[0].form == PlanePlanItem::Form::Image &&
-              plan3[0].warning.find("non-linear axis") != std::string::npos,
-              "plane log SVG: over the cell cap, an image resampled in scale space, with a warning");
+              plan3[0].warning.empty() && plane_image_matches(*s3, RW, RH),
+              "plane log SVG: a large image samples only the visible range without a warning");
         if (plan3.size() == 1) {
             const Projector3D& p3 = lay3.cells[0].box3d->proj;
             const float span = p3.project(0.5, 0.2, 1.0).y - p3.project(0.5, 0.2, 1000.0).y;

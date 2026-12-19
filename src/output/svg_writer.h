@@ -74,8 +74,7 @@ namespace sextant {
         std::vector<Surface3DPolygon> surfaces3d;
         // meshes (plan_surface_tri3d(); colormapped faces use a <linearGradient>),
         std::vector<SurfaceTriPolygon> meshes3d;
-        // planes (an affine <image> under orthographic, per-cell polygons under
-        // perspective),
+        // planes (affine or pre-warped images, plus vector geometry),
         std::vector<PlanePlanItem> planes3d;
         // scatter3d markers (plan_scatter3d()),
         std::vector<Scatter3DMarker> markers3d;

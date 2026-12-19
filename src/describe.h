@@ -157,7 +157,7 @@ namespace sextant {
                      F(subplot_row_gap) F(margins) F(background) F(pick_radius) F(mathtext) F(math_fontset) F(math_font_path)
                      F(panel_width) F(supersample) F(vsync)
                      F(theme))
-    SEXTANT_DESCRIBE(SvgExportOptions, F(max_splits) F(max_tests) F(rules))
+    SEXTANT_DESCRIBE(SvgExportOptions, F(max_splits) F(max_tests) F(plane_image) F(rules))
     SEXTANT_DESCRIBE(PngExportOptions, F(peel_layers) F(dpi))
 
     // axes3d.h
@@ -320,6 +320,9 @@ namespace sextant {
     SEXTANT_ENUM_NAMES(Projection,
                        {"orthographic", Projection::Orthographic},
                        {"perspective", Projection::Perspective})
+    SEXTANT_ENUM_NAMES(SvgExportOptions::PlaneImage,
+                       {"warped", SvgExportOptions::PlaneImage::Warped},
+                       {"affine", SvgExportOptions::PlaneImage::Affine})
     SEXTANT_ENUM_NAMES(PlaneOrientation,
                        {"xy", PlaneOrientation::XY}, {"yz", PlaneOrientation::YZ},
                        {"zx", PlaneOrientation::ZX})

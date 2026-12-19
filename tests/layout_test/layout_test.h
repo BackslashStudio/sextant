@@ -439,6 +439,8 @@ namespace lt {
     void test_axes3d_colorbar_style();
 
     // plane2d_render.cpp
+    sextant::RgbaImage svg_image(const std::string& svg, std::size_t from = 0);
+    bool plane_image_matches(sextant::FigureSnapshot fs, int w, int h);
     void test_plane2d_render();
 
     void test_plane2d_composite();

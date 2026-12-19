@@ -426,10 +426,9 @@ namespace lt {
             PlaneSnapshot p = make_plane(PlaneOrientation::XY, 0.5, {0.0f, 0.5f, 0.5f, 1.0f}, 2, 2, {0, 1}, {0, 1});
             p.sheet.heatmaps[0] = with_edges(p.sheet.heatmaps[0], {0, 0.2, 1}, {0, 0.7, 1});
             s->planes.push_back(p);
-            const FigureLayout lay = compute_figure_layout(fs, 400, 400);
-            const std::vector<PlanePlanItem> plan = plan_planes3d(lay.cells[0].box3d->proj, s->planes);
-            check(plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Polys && plan[0].polys.size() == 4,
-                  "plane SVG: a mesh is cell polygons, even under orthographic");
+            check(plane_image_matches(fs, 400, 400), "plane SVG: the affine image preserves a mesh's uneven edges");
+            s->camera.projection = Projection::Perspective;
+            check(plane_image_matches(fs, 400, 400), "plane SVG: the warped image preserves a mesh's uneven edges");
         }
     }
 } // namespace lt

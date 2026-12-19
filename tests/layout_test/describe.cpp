@@ -334,7 +334,7 @@ namespace lt {
         ENUM(LineStyle) ENUM(MarkerStyle) ENUM(CapStyle) ENUM(AxisPosition)
         ENUM(LegendAnchor) ENUM(ColorbarAnchor) ENUM(HAlign) ENUM(PanelTheme) ENUM(MathFontset) ENUM(Projection)
         ENUM(PlaneOrientation) ENUM(VAlign) ENUM(Coords) ENUM(ArrowHead) ENUM(DrawStyle) ENUM(Orientation)
-        ENUM(ColorNorm::Kind)
+        ENUM(ColorNorm::Kind) ENUM(SvgExportOptions::PlaneImage)
 #undef ENUM
 
         // Nesting flattens to dotted paths; a const struct walks too.

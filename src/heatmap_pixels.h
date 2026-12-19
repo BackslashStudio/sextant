@@ -1,6 +1,6 @@
 #pragma once
 // A heatmap's cell colours as RGBA8, shared by the GL texture, the SVG <image>
-// and a perspective plane's cell polygons, so every output colours a cell the
+// and a plane's raster, so every output colours a cell the
 // same way: a value through the colormap, or an imshow_rgb() image's own colour
 // (each channel clamped to [0, 1]). A NaN value, a value the norm leaves
 // without a colour (<= 0 under log), or an image pixel with a NaN channel, is a

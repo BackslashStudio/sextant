@@ -1818,10 +1818,8 @@ static void emit_box3d_labels(std::ostringstream& o,
     }
 }
 
-// One layer of one plane, from plan_planes3d(), already in pixels. The affine
-// <image> (orthographic heatmap) is exact: its unit square is mapped by
-// matrix(...) alone.
-static void emit_plane3d(std::ostringstream& o, const PlanePlanItem& p) {
+// One layer of one plane, from plan_planes3d(), already in pixels.
+static void emit_plane3d(std::ostringstream& o, const PlanePlanItem& p, const std::string& image_id = {}) {
     if (!p.warning.empty())
         o << "  <!-- sextant: " << xml_escape(p.warning) << " -->\n";
 
@@ -1829,6 +1827,13 @@ static void emit_plane3d(std::ostringstream& o, const PlanePlanItem& p) {
         if (p.rows <= 0 || p.cols <= 0 || p.rgba.empty()) return;
         const auto png_bytes = write_png_to_memory(p.cols, p.rows, p.rgba);
         const std::string b64 = base64_encode(png_bytes);
+        if (!p.outline.empty()) {
+            o << "  <image id=\"" << image_id << "\" x=\"" << p.rect.x << "\" y=\"" << p.rect.y
+              << "\" width=\"" << p.rect.w << "\" height=\"" << p.rect.h << "\" preserveAspectRatio=\"none\"";
+            if (p.alpha < 1.0f) o << " opacity=\"" << p.alpha << "\"";
+            o << " xlink:href=\"data:image/png;base64," << b64 << "\"/>\n";
+            return;
+        }
         o << "  <image x=\"0\" y=\"0\" width=\"1\" height=\"1\""
           << " preserveAspectRatio=\"none\""
           << " transform=\"matrix(" << p.matrix[0] << ' ' << p.matrix[1] << ' '
@@ -1853,7 +1858,7 @@ static void emit_plane3d(std::ostringstream& o, const PlanePlanItem& p) {
     if (p.alpha < 1.0f) o << " opacity=\"" << p.alpha << "\"";
     o << ">\n";
 
-    // Polygons (perspective heatmap cells, filled areas), each stroked in its
+    // Filled areas, each stroked in its
     // own fill to hide antialiasing seams.
     for (const auto& poly : p.polys) {
         if (poly.xy.size() < 6) continue;
@@ -1936,6 +1941,29 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
 
     std::vector<char> plane_done(d.planes3d.size(), 0);
     std::size_t clip_seq = 0;
+    const auto begin_plane_clip = [&](const std::vector<float>& xy) {
+        const auto clip = "sceneClip" + std::to_string(idx) + "_" + std::to_string(clip_seq++);
+        o << "  <clipPath id=\"" << clip << "\"><polygon points=\"";
+        for (std::size_t i = 0; i + 1 < xy.size(); i += 2) {
+            if (i) o << ' ';
+            o << xy[i] << ',' << xy[i + 1];
+        }
+        o << "\"/></clipPath>\n";
+        o << "  <g clip-path=\"url(#" << clip << ")\">\n";
+    };
+    const auto plane_layer = [&](std::size_t i, bool split) {
+        const auto& p = d.planes3d[i];
+        if (p.outline.empty()) {
+            emit_plane3d(o, p);
+        } else {
+            if (!split) begin_plane_clip(p.outline);
+            const auto id = "planeImage" + std::to_string(idx) + "_" + std::to_string(i);
+            if (plane_done[i]) o << "  <use xlink:href=\"#" << id << "\"/>\n";
+            else emit_plane3d(o, p, id);
+            if (!split) o << "  </g>\n";
+        }
+        plane_done[i] = 1;
+    };
     auto image = d.raster3d.begin();
     const auto emit_image = [&] {
         const auto& frame = d.layout.frame;
@@ -2162,24 +2190,11 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
             case ScenePaint::Kind::Plane: {
                  // All layers of one plane in 2D painter order. Split pieces
                  // are clipped rather than cut (an <image> can't be cut).
-                std::string clip;
-                if (!s.xy.empty() && s.xy.size() >= 6) {
-                    clip = "sceneClip" + std::to_string(idx) + "_"
-                         + std::to_string(clip_seq++);
-                    o << "  <clipPath id=\"" << clip << "\"><polygon points=\"";
-                    for (std::size_t i = 0; i + 1 < s.xy.size(); i += 2) {
-                        if (i) o << ' ';
-                        o << s.xy[i] << ',' << s.xy[i + 1];
-                    }
-                    o << "\"/></clipPath>\n";
-                    o << "  <g clip-path=\"url(#" << clip << ")\">\n";
-                }
+                const bool split = s.xy.size() >= 6;
+                if (split) begin_plane_clip(s.xy);
                 for (std::size_t i = 0; i < d.planes3d.size(); ++i)
-                    if (d.planes3d[i].plane == s.index) {
-                        emit_plane3d(o, d.planes3d[i]);
-                        plane_done[i] = 1;
-                    }
-                if (!clip.empty()) o << "  </g>\n";
+                    if (d.planes3d[i].plane == s.index) plane_layer(i, split);
+                if (split) o << "  </g>\n";
                 break;
             }
         }
@@ -2188,7 +2203,7 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
     // A plane whose quad degenerated (edge-on or near-clipped) is not in the
     // order, but its contents are still emitted.
     for (std::size_t i = 0; i < d.planes3d.size(); ++i)
-        if (!plane_done[i]) emit_plane3d(o, d.planes3d[i]);
+        if (!plane_done[i]) plane_layer(i, false);
     o << "  </g>\n";
 
     // Plane contours: over the scene, under the box furniture.

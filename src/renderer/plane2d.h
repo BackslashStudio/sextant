@@ -3,6 +3,7 @@
 #include "../coord_transform3d.h"
 #include "../plot_objects.h"
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -138,11 +139,12 @@ namespace sextant {
     // ---------------------------------------------------------------------------
     // SVG: the warp problem
     // ---------------------------------------------------------------------------
-    // SVG transforms are affine, so:
-    //   Orthographic: <image> with matrix(...) is exact.
-    //   Perspective:  one <polygon> per cell (exact), up to kPlane3DCellCap; above
-    //                 that, an affine <image> from three corners, with `warning`.
-    // Fills, strokes and markers project to ordinary pixel elements either way.
+    // Perspective images are pre-warped unless an affine approximation is
+    // requested. Fills, strokes and markers stay vector either way.
+    struct PlaneImageOptions {
+        bool affine = false;
+        std::function<float(int zorder)> dpi{};
+    };
     struct PlanePlanItem {
         // Which form this item took; exactly one payload is populated. One ordered
         // list because the order runs across forms (layers of one picture).
@@ -156,8 +158,12 @@ namespace sextant {
         int rows = 0, cols = 0;
         float matrix[6] = {1, 0, 0, 1, 0, 0};
 
-        // Form::Polys -- filled pixel rings, near-plane clipped (perspective
-        // heatmap cells and the plane's filled areas).
+        // A pre-warped image uses this pixel rect instead of the matrix, with
+        // the near-clipped plane outline as its clip when Newell hasn't split it.
+        PlotRect rect{};
+        std::vector<float> outline;
+
+        // Form::Polys -- the plane's filled areas, near-plane clipped.
         struct Poly {
             std::vector<float> xy;
             Color fill;
@@ -200,17 +206,13 @@ namespace sextant {
         // plane by; split pieces are drawn through the piece's outline.
         Vec3 quad[4]{};
 
-        // Set when the cell cap forced the affine fallback; written as an XML
-        // comment.
+        // Approximation, near-plane fallback or reduced image resolution, for the report and SVG.
         std::string warning;
     };
-
-    // Perspective planes with more cells than this fall back to an affine <image>
-    // (128x128 stays exact, 512x512 doesn't).
-    inline constexpr std::size_t kPlane3DCellCap = 20000;
 
     // Every plane's items, ordered back to front by plane distance, 2D painter
     // order within a plane. Empty planes produce nothing.
     std::vector<PlanePlanItem> plan_planes3d(const Projector3D& proj,
-                                             const std::vector<PlaneSnapshot>& planes);
+                                             const std::vector<PlaneSnapshot>& planes,
+                                             const PlaneImageOptions& images = {});
 } // namespace sextant

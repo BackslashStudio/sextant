@@ -14,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace sextant {
     namespace {
@@ -663,18 +664,12 @@ namespace sextant {
 
     namespace {
         // The affine <image> form from three projected corners: exact under
-        // orthographic, a best-effort fallback under perspective.
-        void fill_image_form(PlanePlanItem& item, const HeatmapPlot& hp,
-                             const PlaneQuad& q, const Projector3D& proj) {
-            item.form = PlanePlanItem::Form::Image;
-            item.rgba = plane_heatmap_rgba(hp);
-            item.rows = hp.rows;
-            item.cols = hp.cols;
-
+        // orthographic, an editable approximation under perspective.
+        void place_affine(PlanePlanItem& item, const Vec3 (&corners)[4], const Projector3D& proj) {
             // Image (0,0) = top-left texel = corner 3; (1,0) = corner 2; (0,1) = corner 0.
-            const Px3 origin = proj.project(q.p[3].x, q.p[3].y, q.p[3].z);
-            const Px3 along_u = proj.project(q.p[2].x, q.p[2].y, q.p[2].z);
-            const Px3 along_v = proj.project(q.p[0].x, q.p[0].y, q.p[0].z);
+            const Px3 origin = proj.project(corners[3].x, corners[3].y, corners[3].z);
+            const Px3 along_u = proj.project(corners[2].x, corners[2].y, corners[2].z);
+            const Px3 along_v = proj.project(corners[0].x, corners[0].y, corners[0].z);
 
             item.matrix[0] = along_u.x - origin.x; // a
             item.matrix[1] = along_u.y - origin.y; // b
@@ -684,105 +679,168 @@ namespace sextant {
             item.matrix[5] = origin.y; // f
         }
 
-        // The exact perspective form: each cell projected and near-clipped, in storage
-        // order (a flat plane can't occlude itself).
-        void fill_cell_form(PlanePlanItem& item, const HeatmapPlot& hp,
-                            PlaneOrientation orient, double offset,
-                            const Projector3D& proj) {
-            item.form = PlanePlanItem::Form::Polys;
+        // At most 64 MiB per RGBA buffer. stb also counts filtered bytes
+        // ((4 * width + 1) * height) and sums a row's filter costs in int.
+        // Fit in double before narrowing, even for a very large finite dpi.
+        bool size_image(PlanePlanItem& item, double w, double h) {
+            constexpr int pixels = 4096 * 4096, side = 32768;
+            static_assert(4LL * pixels + side <= std::numeric_limits<int>::max());
+            static_assert(4LL * side * 128 <= std::numeric_limits<int>::max());
+            w = std::max(1.0, std::round(w));
+            h = std::max(1.0, std::round(h));
+            const double factor = std::min({1.0, side / std::max(w, h), std::sqrt(pixels / (w * h))});
+            item.cols = std::max(1, static_cast<int>(w * factor));
+            item.rows = std::clamp(static_cast<int>(h * factor), 1, pixels / item.cols);
+            return factor < 1;
+        }
+
+        bool size_raster(PlanePlanItem& item, const PlaneRaster& raster, double scale) {
+            const double ratio = std::max(1.0, std::ceil(scale - 1e-3));
+            return size_image(item, raster.w * ratio, raster.h * ratio);
+        }
+
+        // Match draw_heatmap(): interpolate between projected endpoints for
+        // an even grid, or place each edge for a mesh or non-linear scale.
+        // Never add a sub-cell offset back to a potentially huge data origin.
+        std::vector<int> raster_cells(int extent, int count, bool grid, const auto& edge) {
+            std::vector<int> result(static_cast<std::size_t>(extent), -1);
+            const double first = edge(0);
+            if (!grid) {
+                const double span = edge(count) - first;
+                if (span == 0) return result;
+                for (int i = 0; i < extent; ++i) {
+                    const double cell = (i + 0.5 - first) / span * count;
+                    if (cell >= 0 && cell < count) result[i] = static_cast<int>(cell);
+                }
+            } else {
+                // GL_NEAREST gives a centre exactly on an edge to the higher
+                // texture index, on the lower pixel side for decreasing edges.
+                const bool decreasing = edge(count) < first;
+                const auto boundary = [extent, decreasing](double p) {
+                    if (!(p > 0)) return 0;
+                    if (p >= extent) return extent;
+                    return static_cast<int>(decreasing ? std::floor(p + 0.5) : std::ceil(p - 0.5));
+                };
+                int a = boundary(first);
+                for (int k = 0; k < count; ++k) {
+                    const int b = boundary(edge(k + 1));
+                    std::fill(result.begin() + std::min(a, b), result.begin() + std::max(a, b), k);
+                    a = b;
+                }
+            }
+            return result;
+        }
+
+        // The same two sampling steps as GL: nearest cell at each plane texel,
+        // then linear filtering of the plane. Resolve each row and column once.
+        void raster_image(PlanePlanItem& item, const HeatmapPlot& hp, const PlaneRaster& raster) {
+            auto tr = raster.tr;
+            tr.pw = static_cast<float>(item.cols);
+            tr.ph = static_cast<float>(item.rows);
             const HeatmapPixels px(hp);
-            const bool flip = (hp.opts.origin == "lower");
-
-            std::vector<Vec3> ring(4);
-            std::vector<Px3> out;
-            item.polys.reserve(static_cast<std::size_t>(hp.rows) * hp.cols);
-
-            for (int r = 0; r < hp.rows; ++r) {
-                // Row r's position in yrange depends on `origin` (as plane_heatmap_rgba()).
-                const int band = flip ? r : (hp.rows - 1 - r);
-                const double v0 = hp.y_at(band), v1 = hp.y_at(band + 1);
-                for (int c = 0; c < hp.cols; ++c) {
-                    const double u0 = hp.x_at(c), u1 = hp.x_at(c + 1);
-                    const Vec3 pts[4] = {
-                        plane_point(orient, u0, v0, offset),
-                        plane_point(orient, u1, v0, offset),
-                        plane_point(orient, u1, v1, offset),
-                        plane_point(orient, u0, v1, offset)
-                    };
-                    for (int i = 0; i < 4; ++i)
-                        ring[static_cast<std::size_t>(i)] =
-                                proj.transform().to_box(pts[i].x, pts[i].y, pts[i].z);
-
-                    // A transparent (NaN) cell draws nothing.
-                    const Color fill = px.color(static_cast<std::size_t>(r) * hp.cols + c);
-                    if (fill.a <= 0.0f) continue;
-                    proj.project_polygon(ring, out);
-                    if (out.size() < 3) continue;
-
-                    PlanePlanItem::Poly poly;
-                    poly.xy.reserve(out.size() * 2);
-                    for (const Px3& q: out) {
-                        poly.xy.push_back(q.x);
-                        poly.xy.push_back(q.y);
-                    }
-                    poly.fill = fill;
-                    item.polys.push_back(std::move(poly));
+            item.rgba.resize(static_cast<std::size_t>(item.rows) * item.cols * 4);
+            const bool grid = hp.mesh() || !tr.xs.linear() || !tr.ys.linear();
+            // Traverse both axes in texture order: V=0 is the last Y edge.
+            // The origin flip affects storage only, not boundary ownership.
+            const auto columns = raster_cells(item.cols, hp.cols, grid, [&](int i) { return tr.to_px(hp.x_edge(i)); });
+            const auto rows = raster_cells(item.rows, hp.rows, grid,
+                                           [&](int i) { return tr.to_py(hp.y_edge(hp.rows - i)); });
+            for (int y = 0; y < item.rows; ++y) {
+                if (rows[y] < 0) continue;
+                const int r = hp.opts.origin == "lower" ? hp.rows - 1 - rows[y] : rows[y];
+                for (int x = 0; x < item.cols; ++x) {
+                    if (columns[x] < 0) continue;
+                    px.rgba(static_cast<std::size_t>(r) * hp.cols + columns[x],
+                            &item.rgba[(static_cast<std::size_t>(y) * item.cols + x) * 4]);
                 }
             }
         }
 
-        // A mesh, or a heatmap on a non-linear axis, over the cell cap as an even
-        // grid for the affine <image>: up to four samples per cell along each axis
-        // (2048 at most), each the cell under its centre. Even in scale space
-        // (`us`, `vs`: the plane's in-plane scales), as the box lays it out, over
-        // `xr` x `yr`.
-        HeatmapPlot resampled_mesh(const HeatmapPlot& hp, const AxisScale& us, const AxisScale& vs,
-                                   Range xr, Range yr) {
-            HeatmapPlot even = hp;
-            even.x_edges = std::vector<double>{};
-            even.y_edges = std::vector<double>{};
-            even.xrange = xr;
-            even.yrange = yr;
-            even.cols = std::min(2048, 4 * hp.cols);
-            even.rows = std::min(2048, 4 * hp.rows);
-            const std::size_t n = static_cast<std::size_t>(hp.channels);
-            std::vector<float> data(static_cast<std::size_t>(even.rows) * even.cols * n);
-            // Sample k's centre in data units: linear as before, else even in scale space.
-            auto centre = [](const AxisScale& sc, Range r, double at, int count) {
-                const double t = at / count;
-                const double a = sc.fwd(r.lo), b = sc.fwd(r.hi);
-                return sc.inv(a + (b - a) * t);
+        // Clamp to edge and interpolate premultiplied colours, not straight
+        // RGB: a transparent texel must not darken the neighbouring colour.
+        void sample_plane(const PlanePlanItem& src, double u, double v, std::uint8_t* dst) {
+            const double x = std::clamp(u * src.cols - 0.5, 0.0, src.cols - 1.0);
+            const double y = std::clamp(v * src.rows - 0.5, 0.0, src.rows - 1.0);
+            const int i = static_cast<int>(x), j = static_cast<int>(y);
+            const double dx = x - i, dy = y - j;
+            double a = 0, rgb[3]{};
+            const auto add = [&](int col, int row, double weight) {
+                const auto* p = &src.rgba[(static_cast<std::size_t>(row) * src.cols + col) * 4];
+                a += weight * p[3];
+                for (int k = 0; k < 3; ++k) rgb[k] += weight * p[3] * p[k];
             };
-            std::vector<std::size_t> col_of(static_cast<std::size_t>(even.cols));
-            for (int i = 0; i < even.cols; ++i) {
-                const double x = us.linear() ? even.x_at(i + 0.5) : centre(us, even.xrange, i + 0.5, even.cols);
-                col_of[static_cast<std::size_t>(i)] = static_cast<std::size_t>(std::clamp(
-                    static_cast<int>(hp.col_at(x)), 0, hp.cols - 1));
-            }
-            for (int j = 0; j < even.rows; ++j) {
-                const double y = vs.linear() ? even.y_at(j + 0.5) : centre(vs, even.yrange, j + 0.5, even.rows);
-                const auto r = static_cast<std::size_t>(std::clamp(
-                    static_cast<int>(hp.row_at(y)), 0, hp.rows - 1));
-                for (int i = 0; i < even.cols; ++i) {
-                    const std::size_t src = (r * static_cast<std::size_t>(hp.cols) + col_of[static_cast<std::size_t>(i)]) * n;
-                    const std::size_t dst = (static_cast<std::size_t>(j) * even.cols + static_cast<std::size_t>(i)) * n;
-                    for (std::size_t k = 0; k < n; ++k) data[dst + k] = hp.data[src + k];
-                }
-            }
-            even.data = std::move(data);
-            return even;
+            const int right = std::min(i + 1, src.cols - 1), down = std::min(j + 1, src.rows - 1);
+            add(i, j, (1 - dx) * (1 - dy));
+            add(right, j, dx * (1 - dy));
+            add(i, down, (1 - dx) * dy);
+            add(right, down, dx * dy);
+            dst[3] = static_cast<std::uint8_t>(std::lround(a));
+            if (dst[3])
+                for (int k = 0; k < 3; ++k) dst[k] = static_cast<std::uint8_t>(std::lround(rgb[k] / a));
         }
 
-        // One heatmap as an item: an affine <image> under orthographic, cell
-        // polygons under perspective (up to kPlane3DCellCap). A mesh, or a heatmap
-        // on a non-linear in-plane axis, is cell polygons in both projections; over
-        // the cap, an even resampling (in scale space) as an <image>.
+        // Inverse homography by intersecting each pixel ray with the box-space
+        // plane. This also works when a corner is behind the perspective eye.
+        bool warp_image(PlanePlanItem& item, const HeatmapPlot& hp, const PlaneRaster& raster,
+                        const Projector3D& proj, Axis3Map axes, double scale, bool& reduced) {
+            std::vector<Vec3> ring;
+            for (const auto& p: raster.p) ring.push_back(proj.transform().to_box(p.x, p.y, p.z));
+            std::vector<Px3> outline;
+            proj.project_polygon(ring, outline);
+            if (outline.size() < 3) return false;
+            const auto& frame = proj.frame();
+            float x0 = frame.x + frame.w, y0 = frame.y + frame.h, x1 = frame.x, y1 = frame.y;
+            for (const auto& p: outline) {
+                item.outline.push_back(p.x);
+                item.outline.push_back(p.y);
+                x0 = std::min(x0, p.x);
+                y0 = std::min(y0, p.y);
+                x1 = std::max(x1, p.x);
+                y1 = std::max(y1, p.y);
+            }
+            // Bound the allocation by the frame, not the near plane's projection.
+            x0 = std::floor(std::max(x0, frame.x));
+            y0 = std::floor(std::max(y0, frame.y));
+            x1 = std::ceil(std::min(x1, frame.x + frame.w));
+            y1 = std::ceil(std::min(y1, frame.y + frame.h));
+            if (x1 <= x0 || y1 <= y0) return false;
+            item.rect = {x0, y0, x1 - x0, y1 - y0};
+            const double h = vec3_axis(ring[0], axes.h);
+            const double width = vec3_axis(ring[2] - ring[0], axes.u);
+            const double height = vec3_axis(ring[2] - ring[0], axes.v);
+            if (width == 0 || height == 0) return false;
+            PlanePlanItem src;
+            const bool source_reduced = size_raster(src, raster, scale);
+            const bool output_reduced = size_image(item, item.rect.w * scale, item.rect.h * scale);
+            reduced = source_reduced || output_reduced;
+            item.rgba.resize(static_cast<std::size_t>(item.cols) * item.rows * 4);
+            raster_image(src, hp, raster);
+            for (int j = 0; j < item.rows; ++j) {
+                const float y = y0 + static_cast<float>((j + 0.5) * item.rect.h / item.rows);
+                for (int i = 0; i < item.cols; ++i) {
+                    const float x = x0 + static_cast<float>((i + 0.5) * item.rect.w / item.cols);
+                    const auto ray = proj.ray_from_pixel(x, y);
+                    const double dh = vec3_axis(ray.dir, axes.h);
+                    if (std::abs(dh) < 1e-12) continue;
+                    const Vec3 hit = ray.origin + ray.dir * ((h - vec3_axis(ray.origin, axes.h)) / dh);
+                    if (!proj.in_front(hit)) continue;
+                    const double u = vec3_axis(hit - ring[0], axes.u) / width;
+                    const double v = vec3_axis(ring[2] - hit, axes.v) / height;
+                    if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) continue;
+                    sample_plane(src, u, v, &item.rgba[(static_cast<std::size_t>(j) * item.cols + i) * 4]);
+                }
+            }
+            return true;
+        }
+
+        // Keep the original image when its grid is already affine in box space.
         // `hi` is the object's index in its kind, for the item's provenance.
         // `scale_even`: `hp` is already even in the plane's scale space
         // (heatmap_tri_grid()), so under orthographic its affine <image> is exact.
         void append_heatmap_item(std::vector<PlanePlanItem>& out, const PlaneSnapshot& pl,
                                  std::size_t pi, const HeatmapPlot& hp, std::size_t hi, float depth,
-                                 const Projector3D& proj, bool scale_even = false) {
+                                 const Projector3D& proj, const PlaneRaster& raster,
+                                 const PlaneImageOptions& images, bool scale_even = false) {
             if (hp.rows <= 0 || hp.cols <= 0) return;
 
             PlanePlanItem item;
@@ -791,59 +849,51 @@ namespace sextant {
             item.plane = pi;
             item.plot = hi;
 
-            const std::size_t cells = static_cast<std::size_t>(hp.rows) * hp.cols;
-            const double offset = plane_offset(proj.transform(), pl.orient, pl.offset);
-            const PlaneQuad q = plane_heatmap_quad(hp, pl.orient, offset);
-
-            const Axis3Map m = axis_map(pl.orient);
-            const AxisScale& us = proj.transform().scale(m.u);
-            const AxisScale& vs = proj.transform().scale(m.v);
-            const bool scaled = !us.linear() || !vs.linear();
-            if (scale_even && scaled && !proj.is_perspective()) {
-                fill_image_form(item, hp, q, proj);
-            } else if (hp.mesh() || scaled) {
-                if (cells <= kPlane3DCellCap) {
-                    fill_cell_form(item, hp, pl.orient, offset, proj);
-                } else {
-                    // On a non-linear axis only the visible part is sampled: an edge
-                    // <= 0 on log would otherwise spread the samples over hundreds
-                    // of decades off the box.
-                    const Transform3D& tf = proj.transform();
-                    auto visible = [&](Range r, const AxisScale& sc, int a) {
-                        if (sc.linear()) return r;
-                        const double r0 = std::min(r.lo, r.hi), r1 = std::max(r.lo, r.hi);
-                        const Range v{std::max(r0, tf.low(a)), std::min(r1, tf.high(a))};
-                        if (!(v.lo < v.hi)) return r;
-                        return r.lo <= r.hi ? v : Range{v.hi, v.lo};
-                    };
-                    HeatmapPlot even = resampled_mesh(hp, us, vs, visible(hp.xrange, us, m.u),
-                                                      visible(hp.yrange, vs, m.v));
-                    const PlaneQuad eq = plane_heatmap_quad(even, pl.orient, offset);
-                    fill_image_form(item, even, eq, proj);
-                    item.warning = "plane " + std::to_string(pi) + ": " + std::to_string(cells) +
-                                   (hp.mesh() ? " cells of a heatmap_rec() exceed the "
-                                              : " cells of a heatmap on a non-linear axis exceed the ") +
-                                   std::to_string(kPlane3DCellCap) +
-                                   "-cell cap for cell polygons; resampled to an even <image>";
-                }
-            } else if (!proj.is_perspective()) {
-                fill_image_form(item, hp, q, proj);
-            } else if (cells <= kPlane3DCellCap) {
-                fill_cell_form(item, hp, pl.orient, offset, proj);
+            const float dpi = images.dpi ? images.dpi(pl.opts.zorder) : 192.0f;
+            const double scale = std::min(dpi, std::numeric_limits<float>::max()) / 96.0;
+            const bool original = scale_even || (!hp.mesh() && raster.tr.xs.linear() && raster.tr.ys.linear());
+            const auto quad = plane_heatmap_quad(hp, pl.orient, raster.offset);
+            bool warp = proj.is_perspective() && !images.affine;
+            if (proj.is_perspective() && images.affine) {
+                // Both the plane and the original image (which can extend
+                // outside it) must be projectable before forming a matrix.
+                const auto visible = [&](const Vec3 (&corners)[4]) {
+                    int n = 0;
+                    for (const auto& p : corners)
+                        if (proj.in_front(proj.transform().to_box(p.x, p.y, p.z))) ++n;
+                    return n;
+                };
+                const int plane = visible(raster.p), image = original ? visible(quad.p) : plane;
+                if (!plane || !image) return;
+                warp = plane < 4 || image < 4;
+                item.warning = warp ? "affine plane image crosses the near plane; used warped image"
+                                    : "affine plane images approximate perspective projection";
+            }
+            bool reduced = false;
+            if (warp) {
+                if (!warp_image(item, hp, raster, proj, axis_map(pl.orient), scale, reduced)) return;
+            } else if (original && !size_image(item, hp.cols, hp.rows)) {
+                item.rgba = plane_heatmap_rgba(hp);
+                place_affine(item, quad.p, proj);
             } else {
-                fill_image_form(item, hp, q, proj);
-                item.warning = "plane " + std::to_string(pi) + ": " +
-                               std::to_string(cells) + " cells exceeds the " +
-                               std::to_string(kPlane3DCellCap) +
-                               "-cell cap for an exact perspective plane; "
-                               "placed as an affine <image>, which a projective warp is not";
+                // An oversized native image also goes through the bounded
+                // plane raster rather than copying every input cell.
+                const bool raster_reduced = size_raster(item, raster, scale);
+                reduced = original || raster_reduced;
+                raster_image(item, hp, raster);
+                place_affine(item, raster.p, proj);
+            }
+            if (reduced) {
+                if (!item.warning.empty()) item.warning += "; ";
+                item.warning += "plane image resolution reduced to fit the image size limit";
             }
             out.push_back(std::move(item));
         }
 
         // The plane's contents, projected, one item per batch.
         void append_geometry_items(std::vector<PlanePlanItem>& out, const PlaneSnapshot& pl,
-                                   std::size_t pi, float depth, const Projector3D& proj) {
+                                   std::size_t pi, float depth, const Projector3D& proj,
+                                   const PlaneImageOptions& images) {
             const PlaneRaster raster = plane_raster(proj, pl.orient, pl.offset);
             const PlaneGeometry g = plane_geometry(pl, &raster);
             if (g.empty()) return;
@@ -880,29 +930,26 @@ namespace sextant {
             for (const auto& batch: g.batches) {
                 if (batch.kind == PlaneGeometry::Batch::Kind::Heatmap) {
                     if (batch.begin < pl.sheet.heatmaps.size())
-                        append_heatmap_item(out, pl, pi, pl.sheet.heatmaps[batch.begin], batch.begin, depth, proj);
+                        append_heatmap_item(out, pl, pi, pl.sheet.heatmaps[batch.begin], batch.begin, depth,
+                                            proj, raster, images);
                     continue;
                 }
                 if (batch.kind == PlaneGeometry::Batch::Kind::Contour) {
                     // As heatmap_tri below: the contourf's triangles resampled.
                     if (batch.begin < pl.sheet.contours.size() && pl.sheet.contours[batch.begin].geom)
                         append_heatmap_item(out, pl, pi,
-                                            heatmap_tri_grid(pl.sheet.contours[batch.begin].geom->fill,
-                                                             proj.is_perspective() ? 128 : 512,
+                                            heatmap_tri_grid(pl.sheet.contours[batch.begin].geom->fill, 512,
                                                              raster.tr.xs, raster.tr.ys, &raster.tr),
-                                            batch.begin, depth, proj, true);
+                                            batch.begin, depth, proj, raster, images, true);
                     continue;
                 }
                 if (batch.kind == PlaneGeometry::Batch::Kind::HeatmapTri) {
-                    // Resampled to a grid even in the plane's scale space: cell polygons
-                    // under perspective (128 x 128 stays under kPlane3DCellCap), the
-                    // affine image under orthographic.
+                    // Resampled to a grid even in the plane's scale space.
                     if (batch.begin < pl.sheet.heatmap_tris.size())
                         append_heatmap_item(out, pl, pi,
-                                            heatmap_tri_grid(pl.sheet.heatmap_tris[batch.begin],
-                                                             proj.is_perspective() ? 128 : 512,
+                                            heatmap_tri_grid(pl.sheet.heatmap_tris[batch.begin], 512,
                                                              raster.tr.xs, raster.tr.ys, &raster.tr),
-                                            batch.begin, depth, proj, true);
+                                            batch.begin, depth, proj, raster, images, true);
                     continue;
                 }
                 PlanePlanItem item;
@@ -984,7 +1031,8 @@ namespace sextant {
     } // namespace
 
     std::vector<PlanePlanItem> plan_planes3d(const Projector3D& proj,
-                                             const std::vector<PlaneSnapshot>& planes) {
+                                             const std::vector<PlaneSnapshot>& planes,
+                                             const PlaneImageOptions& images) {
         std::vector<PlanePlanItem> out;
 
         for (std::size_t pi = 0; pi < planes.size(); ++pi) {
@@ -992,7 +1040,7 @@ namespace sextant {
             if (!plane_drawn(pl)) continue;
             const float depth = static_cast<float>(plane_distance(pl, proj));
 
-            append_geometry_items(out, pl, pi, depth, proj);
+            append_geometry_items(out, pl, pi, depth, proj, images);
         }
 
         // Back to front, stable (deterministic output; a plane's layers keep build

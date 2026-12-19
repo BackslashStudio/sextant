@@ -130,6 +130,13 @@ namespace sextant {
         // Maximum pairwise comparisons. 0 = 20,000,000. The wall-clock bound.
         std::size_t max_tests = 0;
 
+        // Plane images in vector groups. Warped samples the perspective view at
+        // the group's raster dpi. Affine keeps an editable approximation unless
+        // the near plane cuts it, in which case it uses Warped. Both use affine
+        // placement under orthographic projection. See SvgSaveReport::warning.
+        enum class PlaneImage { Warped, Affine };
+        PlaneImage plane_image = PlaneImage::Warped;
+
         // Use Newell ordering with polygon splits instead of an image.
         SvgExportOptions& vectorize() { return add({}, {}, 0); }
         SvgExportOptions& vectorize(const std::shared_ptr<Axes3D>& ax) { return add(ax, {}, 0); }
@@ -166,7 +173,8 @@ namespace sextant {
     };
 
     // Result of an SVG export. `scene_order_exact == false` means part of the file
-    // is misordered. `warning` also reports ignored axes and raster fallback.
+    // is misordered. `warning` also reports ignored axes, raster fallback and
+    // plane image approximations, near-plane fallback or resolution reductions.
     struct SvgSaveReport {
         bool scene_order_exact = true;
         std::size_t splits = 0;

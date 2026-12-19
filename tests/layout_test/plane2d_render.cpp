@@ -177,44 +177,162 @@ namespace lt {
                   "plane SVG: with nothing to warn about");
         }
 
-        // Perspective: one polygon per cell (panes off, so every <polygon> is a
-        // cell).
+        // One projected image, independent of the number of cells.
         {
-            const FigureSnapshot fs = scene(PlaneOrientation::XY, 0.5, "lower",
-                                            Projection::Perspective);
-            const FigureLayout lay = compute_figure_layout(fs, W, H);
-            const std::vector<PlanePlanItem> plan =
-                    plan_planes3d(lay.cells[0].box3d->proj, fs.axes[0].snap3d()->planes);
-            check(plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Polys &&
-                  plan[0].polys.size() == static_cast<std::size_t>(R * C),
-                  "plane SVG: a perspective plane is one polygon per cell instead");
-            const std::string svg = read_file("plane_persp.svg");
-            check(count_of(svg, "<polygon") == R * C,
-                  "plane SVG: and every one of them reaches the file");
-            check(count_of(svg, "<image") == 0,
-                  "plane SVG: with no <image>, which an affine transform could not have placed");
+            auto fs = scene(PlaneOrientation::XY, 0.5, "lower", Projection::Perspective);
+            const auto svg = read_file("plane_persp.svg");
+            check(count_of(svg, "<image ") == 1 && count_of(svg, "<polygon") == 1 &&
+                  svg.find("<clipPath id=\"sceneClip") != std::string::npos && svg.find("matrix(") == std::string::npos,
+                  "plane SVG: one untransformed image clipped to the projected outline");
+            check(plane_image_matches(fs, W + 8, H), "plane SVG: the warp matches PNG including cell boundaries");
+            auto near_eye = scene(PlaneOrientation::XY, 0.4, "upper", Projection::Perspective);
+            auto& camera = near_eye.axes[0].snap3d()->camera;
+            camera.azimuth = camera.elevation = 0;
+            camera.fov = 90;
+            camera.target = {-1.2, 0, 0};
+            check(plane_image_matches(near_eye, W, H), "plane SVG: warp clips a plane that crosses the eye");
+            auto owner = Figure::create();
+            auto ax = owner->add_subplot3d(1, 1, 1);
+            SvgRasterContext context{.dpi = 144, .axes = {ax.get()}};
+            auto width = [&](const SvgExportOptions& opts) {
+                return svg_image(render_figure_svg(fs, W, H, opts, nullptr, nullptr, context)).width;
+            };
+            const int base = width(SvgExportOptions{}.raster_res(96).vectorize());
+            auto opts = SvgExportOptions{}.raster_res(ax, 0, 192).vectorize(ax, 0).raster_res(ax, 120).raster_res(72);
+            check(base > 0 && std::abs(width(opts) - 2 * base) <= 2 &&
+                  std::abs(width(SvgExportOptions{}.vectorize()) - 3 * base) <= 3,
+                  "plane SVG: vector selection preserves group dpi and defaults to twice the figure dpi");
+            check(base > 0 && std::abs(width(SvgExportOptions{}.raster_res(ax, 192).vectorize(ax, 0).raster_res(96))
+                                       - 2 * base) <= 2,
+                  "plane SVG: a vector group inherits axes dpi ahead of figure dpi");
+            SvgSaveReport fallback;
+            const auto retry = render_figure_svg(fs, W, H, SvgExportOptions{}.raster_res(144).raster_res(96),
+                                                 &fallback, nullptr, context);
+            check(fallback.raster_fallback && svg_image(retry).width == base && base > 0,
+                  "plane SVG: no-GL fallback keeps the last requested resolution");
+
+            auto affine = SvgExportOptions{}.vectorize();
+            affine.plane_image = SvgExportOptions::PlaneImage::Affine;
+            SvgSaveReport approx;
+            const auto edit = render_figure_svg(fs, W, H, affine, &approx);
+            check(svg_image(edit).width == C && edit.find("transform=\"matrix(") != std::string::npos &&
+                  approx.warning.find("affine") != std::string::npos && approx.warning.find("approx") != std::string::npos,
+                  "plane SVG: Affine keeps the original picture and reports the perspective approximation");
+            const auto clipped = render_figure_svg(near_eye, W, H, affine, &approx);
+            const auto warped = render_figure_svg(near_eye, W, H, SvgExportOptions{}.vectorize());
+            const auto clipped_image = svg_image(clipped);
+            check(approx.warning.find("warped") != std::string::npos && clipped.find("matrix(") == std::string::npos &&
+                  clipped_image.width > 0 && same_render(clipped_image, svg_image(warped)),
+                  "plane SVG: Affine falls back to the clipped warp and reports it when the eye crosses the plane");
+            auto behind = scene(PlaneOrientation::YZ, 0.5, "lower", Projection::Perspective);
+            auto& rear_camera = behind.axes[0].snap3d()->camera;
+            rear_camera = camera;
+            rear_camera.target = {-2, 0, 0};
+            const auto hidden = render_figure_svg(behind, W, H, affine, &approx);
+            const auto hidden_warp = render_figure_svg(behind, W, H, SvgExportOptions{}.vectorize());
+            check(count_of(hidden, "<image ") == 0 && approx.warning.empty() && count_of(hidden_warp, "<image ") == 0,
+                  "plane SVG: neither Affine nor Warped emits an image behind the eye");
+            near_eye.axes[0].snap3d()->planes.push_back(make_plane(PlaneOrientation::YZ, 0, data, R, C, {0, 1}, {0, 1}));
+            const auto mixed = render_figure_svg(near_eye, W, H, affine, &approx);
+            check(count_of(mixed, "<image ") == 2 && count_of(mixed, "transform=\"matrix(") == 1 &&
+                  approx.warning.find("warped") != std::string::npos && approx.warning.find("approx") != std::string::npos,
+                  "plane SVG: fallback affects only the clipped plane and preserves both diagnostics");
+            const auto flat = scene(PlaneOrientation::XY, 0.5, "lower", Projection::Orthographic);
+            check(render_figure_svg(flat, W, H, affine, &approx) == read_file("plane_xy_lower.svg") && approx.warning.empty(),
+                  "plane SVG: under ortho both choices write the same exact image");
+
+            auto& planes = fs.axes[0].snap3d()->planes;
+            planes.push_back(make_plane(PlaneOrientation::YZ, 0.5, data, R, C, {0, 1}, {0, 1}));
+            SvgSaveReport report;
+            const auto cut = render_figure_svg(fs, W, H, SvgExportOptions{}.vectorize(), &report);
+            const auto* newell = std::getenv("SEXTANT_NEWELL");
+            if (!newell || std::atoi(newell) != 0)
+                check(report.splits > 0 && count_of(cut, "<image ") == 2 && count_of(cut, "<use ") >= 1 &&
+                      count_of(cut, "<clipPath id=\"sceneClip") == count_of(cut, "<use ") + 2 &&
+                      count_of(cut, "clip-path=\"url(#sceneClip") == count_of(cut, "<use ") + 2,
+                      "plane SVG: each Newell piece has its own clip but reuses the warped image");
         }
 
-        // Above the cell cap: the affine fallback, with a warning in the file.
+        // Keep the dense perspective gallery fixture: cell count changes
+        // neither the output mode nor the image's sampling density.
         {
-            const int N = 160; // 25,600 cells, past kPlane3DCellCap
-            check(static_cast<std::size_t>(N) * N > kPlane3DCellCap,
-                  "plane SVG: (the fallback case is actually over the cap)");
-            FigureSnapshot fs = scene(PlaneOrientation::XY, 0.5, "lower",
-                                      Projection::Perspective);
-            fs.axes[0].snap3d()->planes[0] =
-                    make_plane(PlaneOrientation::XY, 0.5,
-                               std::vector<float>(static_cast<std::size_t>(N) * N, 0.5f), N, N,
-                               {0.05, 0.95}, {0.05, 0.95});
-            const FigureLayout lay = compute_figure_layout(fs, W, H);
-            const std::vector<PlanePlanItem> plan =
-                    plan_planes3d(lay.cells[0].box3d->proj, fs.axes[0].snap3d()->planes);
-            check(plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Image && !plan[0].warning.empty(),
-                  "plane SVG: past the cap a perspective plane falls back to the affine image");
+            constexpr int N = 160;
+            auto fs = scene(PlaneOrientation::XY, 0.5, "lower", Projection::Perspective);
+            fs.axes[0].snap3d()->planes[0] = make_plane(PlaneOrientation::XY, 0.5, std::vector<float>(N * N, 0.5f),
+                                                        N, N, {0.05, 0.95}, {0.05, 0.95});
             export_figure_svg(fs, "plane_cap.svg", W, H, SvgExportOptions{}.vectorize());
-            const std::string svg = read_file("plane_cap.svg");
-            check(count_of(svg, "<!-- sextant:") == 1 && count_of(svg, "<image") == 1,
-                  "plane SVG: with the reason recorded in the file itself");
+            const auto dense = read_file("plane_cap.svg");
+            const auto image = svg_image(dense);
+            const auto sparse = svg_image(read_file("plane_persp.svg"));
+            check(count_of(dense, "<image ") == 1 && dense.find("matrix(") == std::string::npos &&
+                  dense.find("<!-- sextant:") == std::string::npos && image.width > 0 &&
+                  image.width == sparse.width && image.height == sparse.height,
+                  "plane SVG: dense and sparse planes warp at the same resolution without a warning");
+        }
+
+        // Only three doubles are representable across this heatmap. A texel
+        // centre cannot round-trip through an absolute data coordinate.
+        {
+            auto fs = scene(PlaneOrientation::XY, 0.5, "lower", Projection::Perspective);
+            auto& s = *fs.axes[0].snap3d();
+            constexpr double start = 0x1p52;
+            s.xmin = start;
+            s.xmax = start + 2;
+            s.planes[0] = make_plane(PlaneOrientation::XY, 0.5, {0, 1, 1, 0}, 2, 2, {start, start + 2}, {0, 1});
+            check(plane_image_matches(fs, W, H), "plane SVG: both columns survive a large linear offset");
+            auto& hp = s.planes[0].sheet.heatmaps[0];
+            hp.x_edges = std::vector<double>{start, start + 1, start + 2};
+            hp.y_edges = std::vector<double>{0, 0.25, 1};
+            check(plane_image_matches(fs, W, H), "plane SVG: projected mesh edges survive a large offset");
+        }
+
+        // Every texel centre lies on a cell boundary. GL_NEAREST takes
+        // the higher texture index: odd columns, but even bands since V
+        // runs from 1 to 0. The other cells are all transparent.
+        {
+            constexpr int side = 256, n = 2 * side;
+            auto fs = scene(PlaneOrientation::XY, 0.5, "lower", Projection::Perspective);
+            auto& s = *fs.axes[0].snap3d();
+            s.xmax = s.ymax = n;
+            const auto size = figure_size_for_frame(fs, 1, side, side);
+            const int w = static_cast<int>(std::lround(size.width)), h = static_cast<int>(std::lround(size.height));
+            const auto layout = compute_figure_layout(fs, w, h);
+            const auto raster = plane_raster(layout.cells[0].box3d->proj, PlaneOrientation::XY, 0.5);
+            check(raster.w == side && raster.h == side, "plane SVG: two cells per plane texel in both directions");
+            for (bool rows : {false, true}) {
+                std::vector<float> stripes(n, std::numeric_limits<float>::quiet_NaN());
+                for (int i = rows ? 0 : 1; i < n; i += 2) stripes[i] = 0.5f;
+                for (bool descending : {false, true}) {
+                    std::vector<double> edges(n + 1);
+                    for (int i = 0; i <= n; ++i) edges[i] = descending ? n - i : i;
+                    const Range span{edges.front(), edges.back()}, full{0, n};
+                    s.planes[0] = make_plane(PlaneOrientation::XY, 0.5, stripes, rows ? n : 1, rows ? 1 : n,
+                                             rows ? full : span, rows ? span : full);
+                    const std::string direction = descending ? "descending " : "ascending ";
+                    const std::string ties = rows ? "row ties" : "column ties";
+                    check(plane_image_matches(fs, w, h), "plane SVG: " + direction + "even grid " + ties);
+                    auto& hp = s.planes[0].sheet.heatmaps[0];
+                    hp.x_edges = rows ? std::vector<double>{0, n} : edges;
+                    hp.y_edges = rows ? edges : std::vector<double>{0, n};
+                    check(plane_image_matches(fs, w, h), "plane SVG: " + direction + "mesh " + ties);
+                }
+            }
+        }
+
+        // An extreme but finite dpi exceeds even the old single-side limit,
+        // so a regression must not try to allocate the requested buffer.
+        {
+            auto fs = scene(PlaneOrientation::XY, 0.5, "lower", Projection::Perspective);
+            SvgSaveReport report;
+            RgbaImage img;
+            try {
+                img = svg_image(render_figure_svg(fs, W, H, SvgExportOptions{}.raster_res(1e20f).vectorize(), &report));
+            } catch (const std::invalid_argument&) {
+                // Over-budget images should still export.
+            }
+            check(!img.pixels.empty() && img.pixels.size() <= 64u * 1024 * 1024 &&
+                  report.warning.find("resolution") != std::string::npos,
+                  "plane SVG: excessive dpi reduces the image to the RGBA budget and warns");
         }
 
         // ---- Emission order: a plane clear of a bar grid is painted after it

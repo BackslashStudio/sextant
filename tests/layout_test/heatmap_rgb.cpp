@@ -295,10 +295,7 @@ namespace lt {
             s->camera.fov = 60.0;
             s->planes.push_back(make_plane(PlaneOrientation::XY, 0.5, {kNaN, 0.5f, 0.5f, 0.5f}, 2, 2,
                                            {0.05, 0.95}, {0.05, 0.95}));
-            const FigureLayout lay = compute_figure_layout(fs, 400, 400);
-            const std::vector<PlanePlanItem> plan = plan_planes3d(lay.cells[0].box3d->proj, s->planes);
-            check(plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Polys && plan[0].polys.size() == 3,
-                  "plane SVG: a perspective plane leaves its NaN cell out");
+            check(plane_image_matches(fs, 400, 400), "plane SVG: a perspective image leaves its NaN cell out");
         }
     }
 } // namespace lt

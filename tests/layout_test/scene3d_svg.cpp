@@ -627,41 +627,105 @@ namespace lt {
                 refuse_peel = false;
             }
         };
+    }
 
-        // Decode the actual payload, not a renderer-side intermediate.
-        sextant::RgbaImage svg_image(const std::string& svg, std::size_t from = 0) {
-            constexpr std::string_view prefix = "data:image/png;base64,";
-            constexpr std::string_view alphabet =
-                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-            const auto pos = svg.find(prefix, from);
-            if (pos == std::string::npos) return {};
-            std::vector<unsigned char> bytes;
-            unsigned bits = 0, count = 0;
-            for (auto i = pos + prefix.size(); i < svg.size(); ++i) {
-                const auto digit = alphabet.find(svg[i]);
-                if (digit == std::string_view::npos) break;
-                bits = (bits << 6) | static_cast<unsigned>(digit);
-                count += 6;
-                if (count >= 8) {
-                    count -= 8;
-                    bytes.push_back(static_cast<unsigned char>(bits >> count));
-                }
+    // Decode the actual payload, not a renderer-side intermediate.
+    sextant::RgbaImage svg_image(const std::string& svg, std::size_t from) {
+        constexpr std::string_view prefix = "data:image/png;base64,";
+        constexpr std::string_view alphabet =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        const auto pos = svg.find(prefix, from);
+        if (pos == std::string::npos) return {};
+        std::vector<unsigned char> bytes;
+        unsigned bits = 0, count = 0;
+        for (auto i = pos + prefix.size(); i < svg.size(); ++i) {
+            const auto digit = alphabet.find(svg[i]);
+            if (digit == std::string_view::npos) break;
+            bits = (bits << 6) | static_cast<unsigned>(digit);
+            count += 6;
+            if (count >= 8) {
+                count -= 8;
+                bytes.push_back(static_cast<unsigned char>(bits >> count));
             }
-            sextant::RgbaImage image;
-            int channels = 0;
-            auto* p = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()),
-                                            &image.width, &image.height, &channels, 4);
-            if (p) image.pixels.assign(p, p + image.width * image.height * 4);
-            stbi_image_free(p);
-            return image;
         }
+        sextant::RgbaImage image;
+        int channels = 0;
+        auto* p = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()),
+                                       &image.width, &image.height, &channels, 4);
+        if (p) image.pixels.assign(p, p + image.width * image.height * 4);
+        stbi_image_free(p);
+        return image;
+    }
 
+    namespace {
         // GL reads back premultiplied colours; embedded PNGs are straight.
         void premultiply(sextant::RgbaImage& img) {
             for (std::size_t i = 0; i < img.pixels.size(); i += 4)
                 for (std::size_t c = 0; c < 3; ++c)
                     img.pixels[i + c] = static_cast<unsigned char>((img.pixels[i + c] * img.pixels[i + 3] + 127) / 255);
         }
+    }
+
+    // Compare a lone plane's embedded image at its actual SVG placement with
+    // PNG's premultiplied pixels. At 96 dpi a warp needs no viewer resampling.
+    bool plane_image_matches(sextant::FigureSnapshot fs, int w, int h) {
+        using namespace sextant;
+        fs.background = {0, 0, 0, 0};
+        auto& s = *fs.axes[0].snap3d();
+        s.box_style.pane_xy = s.box_style.pane_yz = s.box_style.pane_zx = false;
+        s.xaxis_on = s.yaxis_on = s.zaxis_on = s.grid_enabled = false;
+        const bool warp = s.camera.projection == Projection::Perspective;
+        const auto svg = render_figure_svg(fs, w, h, SvgExportOptions{}.raster_res(96).vectorize());
+        auto img = svg_image(svg);
+        if (img.pixels.empty() || svg.find("<image ") != svg.rfind("<image ")) return false;
+        premultiply(img);
+        const auto tag = svg.substr(svg.find("<image "), 200);
+        double a = 0, b = 0, c = 0, d = 0, e = 0, f = 0;
+        if (warp) {
+            auto attr = [&](const std::string& key, double& value) {
+                const auto pos = tag.find(key);
+                return pos != std::string::npos && (std::istringstream(tag.substr(pos + key.size())) >> value);
+            };
+            if (tag.find("matrix(") != std::string::npos || !attr("x=\"", e) || !attr("y=\"", f) ||
+                !attr("width=\"", a) || !attr("height=\"", d)) return false;
+        } else {
+            const auto pos = tag.find("matrix(");
+            if (pos == std::string::npos || !(std::istringstream(tag.substr(pos + 7)) >> a >> b >> c >> d >> e >> f))
+                return false;
+        }
+        const double det = a * d - b * c;
+        if (std::abs(det) < 1e-8) return false;
+        RgbaImage ref;
+        {
+            GLContext ctx({.width = w, .height = h, .title = "layout_test", .visible = false});
+            RenderDevice dev;
+            DataRenderer data;
+            ref = render_figure_rgba(dev, data, fs, w, h);
+        }
+        int ink = 0, misses = 0;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const double u = ((x + 0.5 - e) * d - (y + 0.5 - f) * c) / det;
+                const double v = ((y + 0.5 - f) * a - (x + 0.5 - e) * b) / det;
+                const unsigned char blank[4]{};
+                const auto* p = blank;
+                if (u >= 0 && u < 1 && v >= 0 && v < 1)
+                    p = &img.pixels[4 * (static_cast<int>(v * img.height) * img.width + static_cast<int>(u * img.width))];
+                const auto* q = &ref.pixels[4 * (y * w + x)];
+                if (!p[3] && !q[3]) continue;
+                ++ink;
+                for (int k = 0; k < 4; ++k) {
+                    if (std::abs(p[k] - q[k]) <= 4) continue;
+                    ++misses;
+                    break;
+                }
+            }
+        }
+        // Affine SVG uses nearest instead of GL's linear filtering along edges.
+        const int percent = (warp ? 1 : 5) + (renderer_repeats_exactly() ? 0 : 1);
+        std::printf("  plane SVG %s vs PNG: %d/%d pixels off by >4 (bound %d%%)\n",
+                    warp ? "warp" : "affine", misses, ink, percent);
+        return ink > 1000 && misses * 100 <= percent * ink;
     }
 
     void test_svg_modes() {

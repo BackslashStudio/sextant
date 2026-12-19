@@ -326,15 +326,8 @@ namespace lt {
                 p.sheet.heatmaps.clear();
                 p.sheet.heatmap_tris.push_back(square());
                 s->planes.push_back(p);
-                const FigureLayout lay = compute_figure_layout(fs, 400, 400);
-                const std::vector<PlanePlanItem> plan = plan_planes3d(lay.cells[0].box3d->proj, s->planes);
-                if (!persp)
-                    check(plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Image,
-                          "plane SVG: orthographic writes the resampled image");
-                else
-                    check(plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Polys
-                              && plan[0].polys.size() > 8000,
-                          "plane SVG: perspective writes its cells as polygons");
+                check(plane_image_matches(fs, 400, 400), persp ? "plane SVG: warped triangle image matches PNG"
+                                                               : "plane SVG: affine triangle image matches PNG");
             }
         }
     }
