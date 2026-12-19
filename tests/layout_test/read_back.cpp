@@ -696,10 +696,9 @@ namespace lt {
               && ax->line_data(0).y == y && ax->line_count() == 2,
               "options: replaced; an unset color and the hint_labels kept, the data untouched");
 
-        LineOptions bad = l0b;
-        bad.zorder = std::nan("");
-        check(throws_invalid([&] { ax->set_line_options(0, bad); }) && ax->line_options(0).linewidth == 4.0f,
-              "options: a non-finite zorder throws and changes nothing");
+        w.zorder = -5;
+        ax->set_line_options(0, w);
+        check(ax->line_options(0).zorder == -5, "options: a negative zorder round-trips");
         check(throws_out_of_range([&] { (void)ax->line_options(2); })
               && throws_out_of_range([&] { ax->set_bar_options(0, BarOptions{}); }),
               "options: an index past the count throws out_of_range");

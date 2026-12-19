@@ -196,7 +196,7 @@ namespace lt {
         under.heatmaps.push_back(make_heatmap(1, 1, [](int, int) { return 0.0f; }, {}, Range{1.8, 2.2}, Range{0, 1}));
         under.heatmaps[0].id = 901;
         RenderSnapshot over = under;
-        over.contours[0].opts.zorder = 1.0;
+        over.contours[0].opts.zorder = 1;
         std::vector<Probe> probes;
         {
             GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});

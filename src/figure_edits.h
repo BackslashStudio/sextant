@@ -1637,9 +1637,9 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
     const std::optional<bool> kept = p->visible_stamp > visible_seen
                                          ? std::optional(visible_flag(p->opts)) : std::nullopt;
     // The program's `zorder`, likewise (3D kinds and texts have none).
-    std::optional<double> kept_z;
+    std::optional<int> kept_z;
     if constexpr (requires { p->zorder_stamp; p->opts.zorder; })
-        if (p->zorder_stamp > zorder_seen || !std::isfinite(o.zorder)) kept_z = p->opts.zorder;
+        if (p->zorder_stamp > zorder_seen) kept_z = p->opts.zorder;
     if constexpr (!requires { p->opts.hint_labels; }) {
         // A text, a reference line or span, a fill: nothing in its style is
         // data (a fill's mask moved out at the call). An unset `color` keeps

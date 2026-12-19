@@ -226,7 +226,6 @@ namespace lt {
             check(throws([&] { ax->heatmap_tri(x3, y, v, tri); }), "api: lengths that differ throw");
             const std::vector<double> xn{0, kNaN, 2, 0, 1};
             check(throws([&] { ax->heatmap_tri(xn, y, v, tri); }), "api: a non-finite x throws");
-            check(throws([&] { ax->heatmap_tri(x, y, v, tri, {.zorder = kNaN}); }), "api: a non-finite zorder throws");
             check(ax->heatmap_tri_count() == 2, "api: and a refused call adds nothing");
 
             ax->set_heatmap_tri_data(1, d);

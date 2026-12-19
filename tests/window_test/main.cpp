@@ -2237,7 +2237,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     a4->bar(bt, bh, {.bottom = std::vector<double>(8, 1.0), .width = 1.0f, .alpha = 0.7f, .name = "ring"});
     a4->scatter(std::vector<double>{pi / 8.0, 5.0 * pi / 8.0}, std::vector<double>{1.4, 1.7},
                 {.color = sextant::Color::Black, .size = 40.0f, .marker = sextant::MarkerStyle::Star,
-                 .name = "marks", .zorder = 2.0});
+                 .name = "marks", .zorder = 2});
     a4->set_rlim(0, 2);
     a4->legend();
     a4->set_title("bars from r=1, touching; stars above");
@@ -3106,7 +3106,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
             y[i] = 24.0 + 18.0 * std::sin(i * 0.08);
         }
         ax->line(x, y, {.color = sextant::Color::Blue, .linewidth = 3.0f});
-        ax->imshow_rgb(rgba, R, C, 4, {.zorder = 1.0});
+        ax->imshow_rgb(rgba, R, C, 4, {.zorder = 1});
         ax->set_title("RGBA over a line: alpha 0 at the left, 1 at the right");
     }
 

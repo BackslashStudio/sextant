@@ -284,9 +284,9 @@ namespace sextant {
         bool visible = true;
         // Paint order within the axes: objects draw in ascending zorder, those with an equal
         // zorder in the order of the calls (a later call over an earlier one). Hover follows
-        // it; the legend and colorbars stay in call order. Finite. Axes::set_zorder() changes it
+        // it; the legend and colorbars stay in call order. Axes::set_zorder() changes it
         // after the call; the Data panel has a field.
-        double zorder = 0.0;
+        int zorder = 0;
         // Multiplies `color`'s own alpha, and the error bars'.
         float alpha = 1.0f;
 
@@ -332,7 +332,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true; // see LineOptions::show_legend
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
 
         // Opacity of the whole marker (fill, outline, error bars), multiplying
         // each color's own alpha.
@@ -384,7 +384,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true; // see LineOptions::show_legend
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
 
         // Style of the error bars passed as an ErrorBar; unset color = black.
         ErrorBarOptions errorbar;
@@ -414,7 +414,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true; // see LineOptions::show_legend
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
         Color edgecolor = Color::Black;
         float linewidth = 0.5f;
 
@@ -443,7 +443,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true; // see LineOptions::show_legend
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
     };
 
     // A band across the frame between two values (Axes::axspan()).
@@ -466,7 +466,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true; // see LineOptions::show_legend
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
     };
 
     // The area between two curves (Axes::fill()).
@@ -502,7 +502,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true; // see LineOptions::show_legend
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
     };
 
     // Where the bottom layer of a stack() starts, as matplotlib's stackplot
@@ -533,7 +533,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true;
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
     };
 
     // Stacked bars (Axes::bar_stack()).
@@ -561,7 +561,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true;
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
 
         // See LineOptions::hint_labels: one per bar position (index-aligned
         // with x), shown for every layer's bar there.
@@ -607,7 +607,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true; // see LineOptions::show_legend
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
 
         // See LineOptions::hint_labels. Default hover text is "x=.., y=..,
         // u=.., v=.." (plus ", c=.." with `c`), at the arrow's (x, y).
@@ -631,7 +631,7 @@ namespace sextant {
         // Names the color scale on this heatmap's colorbar (see ScatterZOptions::name).
         std::string name;
         bool visible = true; // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;      // see LineOptions::zorder
 
         // Where row 0 is drawn: "lower" (bottom, the default) or "upper" (top, as
         // an image). Anything else throws std::invalid_argument.
@@ -664,7 +664,7 @@ namespace sextant {
         std::string origin = "upper";
 
         bool visible = true; // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;      // see LineOptions::zorder
 
         // See LineOptions::hint_labels. Row-major, index = row*cols + col.
         std::vector<std::string> hint_labels;
@@ -680,7 +680,7 @@ namespace sextant {
         bool colorbar = false;
         std::string name;    // see HeatmapOptions::name
         bool visible = true; // see LineOptions::visible
-        double zorder = 0.0; // see LineOptions::zorder
+        int zorder = 0;      // see LineOptions::zorder
 
         // See HeatmapOptions::contours. Traced through the cell centres: a
         // crossing lies on the straight line between two neighbouring centres.
@@ -705,7 +705,7 @@ namespace sextant {
         bool colorbar = false;
         std::string name;    // see HeatmapOptions::name
         bool visible = true; // see LineOptions::visible
-        double zorder = 0.0; // see LineOptions::zorder
+        int zorder = 0;      // see LineOptions::zorder
 
         // See LineOptions::hint_labels: one per vertex; hover shows the label of
         // the hovered triangle's nearest vertex.
@@ -746,7 +746,7 @@ namespace sextant {
         bool colorbar = false; // a filled one's is stepped, labelled at the levels
         std::string name;      // see HeatmapOptions::name
         bool visible = true;   // see LineOptions::visible
-        double zorder = 0.0;   // see LineOptions::zorder
+        int zorder = 0;        // see LineOptions::zorder
     };
 
     struct GridOptions {
@@ -1022,7 +1022,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true; // see LineOptions::show_legend
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
     };
 
     // A filled circle (Axes::shape_circle()): the look of a PolyOptions.
@@ -1036,7 +1036,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true; // see LineOptions::show_legend
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
     };
 
     // A filled sector or ring segment (Axes::shape_wedge()): the look of a
@@ -1056,7 +1056,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true; // see LineOptions::show_legend
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
     };
 
     // A pie chart (Axes::pie()), as matplotlib's pie(). Slice k spans
@@ -1113,7 +1113,7 @@ namespace sextant {
         std::string name;
         bool show_legend = true; // see LineOptions::show_legend
         bool visible = true;     // see LineOptions::visible
-        double zorder = 0.0;     // see LineOptions::zorder
+        int zorder = 0;          // see LineOptions::zorder
     };
 
     // A text's look (Axes::text(), annotate(), and the Axes3D ones). Sizes are

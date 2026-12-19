@@ -638,9 +638,8 @@ namespace lt {
                       && throws_invalid([&] { ax->axline(std::nan(""), 1.0, 1.0); })
                       && throws_invalid([&] { ax->axline(1.0, 1.0, 1.0, 1.0); })
                       && throws_invalid([&] { ax->axline(1.0, 1.0, std::numeric_limits<double>::infinity(), 2.0); })
-                      && throws_invalid([&] { ax->axline(0.0, 0.0, 1.0, {.zorder = std::nan("")}); })
                       && ax->axline_count() == 3,
-                  "axline: a non-finite number, equal points or a bad zorder throw, and add nothing");
+                  "axline: a non-finite number or equal points throw, and add nothing");
             ax->axline(Pos::fraction(0.5), Pos::fraction(0.5), Pos::fraction(0.9), Pos::pixels(10.0));   // mixed spaces
             ax->set_axline_data(0, {.mode = AxLineMode::PointSlope, .x = Pos(1.0), .y = Pos(1.0), .slope = 2.0});
             check(ax->axline_data(0).slope == 2.0 && ax->axline_data(0).x.v == 1.0, "axline: set_axline_data() moves a sloped line");

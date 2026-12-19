@@ -153,8 +153,8 @@ namespace sextant {
         ObjectId last_object() const;
         bool remove(ObjectId id);
         std::optional<ObjectLocation> find_object(ObjectId id) const;
-        bool set_zorder(ObjectId id, double zorder);
-        std::optional<double> zorder(ObjectId id) const;
+        bool set_zorder(ObjectId id, int zorder);
+        std::optional<int> zorder(ObjectId id) const;
 
         // ----------------------------------------------------------------
         // Decoration, as Axes's

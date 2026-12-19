@@ -47,7 +47,7 @@ namespace sextant {
         bool colorbar = false;
         std::string name;    // see HeatmapOptions::name
         bool visible = true; // see LineOptions::visible
-        double zorder = 0.0; // see LineOptions::zorder
+        int zorder = 0; // see LineOptions::zorder
     };
 
     // A histogram of `data` in `bins` even bins over its extent (widened by 0.5

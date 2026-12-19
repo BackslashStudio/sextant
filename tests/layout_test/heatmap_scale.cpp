@@ -318,8 +318,6 @@ namespace lt {
             check(throws([&] { ax->heatmap_rec(std::vector<double>(5, 0.0), 2, 3, xe, ye); }),
                   "heatmap_rec: too little data throws");
             check(throws([&] { ax->heatmap_rec(v, 0, 3, xe, ye); }), "heatmap_rec: rows must be positive");
-            check(throws([&] { ax->heatmap_rec(v, 2, 3, xe, ye, {.zorder = std::nan("")}); }),
-                  "heatmap_rec: a non-finite zorder throws");
             check(ax->heatmap_count() == 2, "heatmap_rec: and a refused call adds nothing");
 
             ax->heatmap_rec(v, 2, 3, xe, ye, {.colorbar = true});

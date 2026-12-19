@@ -146,6 +146,28 @@ namespace sextant::yaml {
             return true;
         }
 
+        // Old files stored zorder as a double, including scientific notation.
+        // Check the decimal digits too: a fraction such as 2.0000000000000001
+        // rounds to an integer in double. No int can need that many significant digits.
+        inline bool parse_zorder(const std::string& s, int& out) {
+            // parse_fp strips a leading '+', then strtod would accept a second sign.
+            if (s.size() >= 2 && (s[0] == '+' || s[0] == '-') && (s[1] == '+' || s[1] == '-')) return false;
+            double v;
+            if (!parse_fp(s, v) || !std::isfinite(v) || std::trunc(v) != v
+                || v < std::numeric_limits<int>::min() || v > std::numeric_limits<int>::max()) return false;
+            const auto mantissa = std::string_view(s).substr(0, s.find_first_of("eE"));
+            const auto first = mantissa.find_first_of("123456789");
+            if (first != std::string_view::npos) {
+                if (v == 0) return false; // underflow
+                const auto last = mantissa.find_last_of("123456789");
+                const auto digits = mantissa.substr(first, last - first + 1);
+                const auto count = digits.size() - (digits.find('.') != std::string_view::npos ? 1u : 0u);
+                if (count > std::numeric_limits<int>::digits10 + 1) return false;
+            }
+            out = static_cast<int>(v);
+            return true;
+        }
+
         // A string that a YAML reader would take for another type.
         inline bool looks_typed(const std::string& s) {
             if (s.empty()) return false;
@@ -336,6 +358,9 @@ namespace sextant::yaml {
                 if constexpr (described<X>) {
                     read_struct(*n, x, issues, at);
                 } else {
+                    if constexpr (std::is_same_v<X, int>) {
+                        if (name == "zorder" && n->is_scalar() && !n->quoted && parse_zorder(n->text, x)) return;
+                    }
                     std::string err;
                     if (!decode_leaf(*n, x, err)) issues.add(at + ": " + err);
                 }

@@ -207,10 +207,10 @@ namespace sextant {
 
     ObjectId Plane2D::id() const { return d->id; }
     ObjectId Plane2D::last_object() const { return d->sheet.last_id; }
-    bool Plane2D::set_zorder(ObjectId id, double z) {
+    bool Plane2D::set_zorder(ObjectId id, int z) {
         return read_back::set_zorder(d->sheet, id, z, "Plane2D::set_zorder");
     }
-    std::optional<double> Plane2D::zorder(ObjectId id) const {
+    std::optional<int> Plane2D::zorder(ObjectId id) const {
         return read_back::zorder(d->sheet, id, "Plane2D::zorder");
     }
     bool Plane2D::remove(ObjectId id) { return object_remove::remove(d->sheet, id, "Plane2D::remove"); }

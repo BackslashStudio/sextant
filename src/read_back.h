@@ -45,23 +45,17 @@ namespace sextant::read_back {
     template <typename V>
     bool visible(const V& v, std::size_t i, const char* who) { return object_shown(at(v, i, who)); }
 
-    // opts.zorder at a plotting call: finite, or it could not order anything.
-    inline void check_zorder(double z, const char* who) {
-        if (!std::isfinite(z))
-            throw std::invalid_argument(std::string(who) + ": zorder must be finite");
-    }
-
     // The per-kind work of zorder()/set_zorder(), outside any lambda (Clang 18 crashes on
     // `if constexpr (requires ...)` inside a capturing generic lambda). A kind without a
     // zorder (a text) gives nothing / false.
     template <class V>
-    std::optional<double> zorder_at(const V& v, std::size_t i) {
+    std::optional<int> zorder_at(const V& v, std::size_t i) {
         if constexpr (requires { v[0].opts.zorder; }) return v[i].opts.zorder;
         else return std::nullopt;
     }
 
     template <class V>
-    bool store_zorder(V& v, std::size_t i, double z) {
+    bool store_zorder(V& v, std::size_t i, int z) {
         if constexpr (requires { v[0].opts.zorder; }) {
             v[i].opts.zorder = z;
             v[i].zorder_stamp = next_snapshot_generation();
@@ -76,8 +70,7 @@ namespace sextant::read_back {
     // (assign_plot_opts()). A text, an unknown id or a stale one warns and gives
     // false. `H` is Axes::Impl or a plane's sheet.
     template <class H>
-    bool set_zorder(H& holder, ObjectId id, double z, const char* who) {
-        check_zorder(z, who);
+    bool set_zorder(H& holder, ObjectId id, int z, const char* who) {
         const auto at = holder.find_object(id);
         const bool done = at && with_kind(holder, at->kind, [index = at->index, z](auto& v) {
             return store_zorder(v, index, z);
@@ -87,13 +80,13 @@ namespace sextant::read_back {
     }
 
     template <class H>
-    std::optional<double> zorder(const H& holder, ObjectId id, const char* who) {
+    std::optional<int> zorder(const H& holder, ObjectId id, const char* who) {
         const auto at = holder.find_object(id);
-        std::optional<double> z;
+        std::optional<int> z;
         if (at)
             z = with_kind(holder, at->kind, [index = at->index](const auto& v) {
                 return zorder_at(v, index);
-            }, std::optional<double>{});
+            }, std::optional<int>{});
         if (!z) object_remove::warn_missing(who, "object", id);
         return z;
     }

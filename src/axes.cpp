@@ -329,7 +329,6 @@ void sort_contour_levels(std::vector<double>& levels, const std::string& w) {
 // error messages.
 void Axes::Impl::ingest_line(std::span<const double> x, std::span<const double> y,
                              const ErrorBar& eb, LineOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     read_back::check_markersize(opts.markersize, who);
     if (x.size() != y.size())
         throw std::invalid_argument(std::string(who) + ": x and y must have the same length");
@@ -348,7 +347,6 @@ void Axes::Impl::ingest_line(std::span<const double> x, std::span<const double> 
 
 void Axes::Impl::ingest_scatter(std::span<const double> x, std::span<const double> y,
                                 const ErrorBar& eb, ScatterOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     if (x.size() != y.size())
         throw std::invalid_argument(std::string(who) + ": x and y must have the same length");
     read_back::check_sizes(opts.sizes, x.size(), who);
@@ -371,7 +369,6 @@ void Axes::Impl::ingest_scatter(std::span<const double> x, std::span<const doubl
 void Axes::Impl::ingest_scatter_z(std::span<const double> x, std::span<const double> y,
                                   std::span<const double> z, const ErrorBar& eb,
                                   ScatterZOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     if (x.size() != y.size() || x.size() != z.size())
         throw std::invalid_argument(std::string(who) + ": x, y, and z must have the same length");
     check_norm(opts.norm, opts.vmin, opts.vmax, who);
@@ -406,7 +403,6 @@ void Axes::Impl::ingest_bar(std::span<const double> x, std::span<const double> h
 // bar() and hist(): the bases are taken out of the options and kept as data.
 void Axes::Impl::push_bars(std::vector<double> centers, std::vector<double> heights, double width,
                            ErrorBarStore err, BarOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     std::vector<double> bottom = read_back::take_bottom(std::move(opts.bottom), centers.size(), who);
     opts.bottom.clear();
     warn_math(mathtext, who, opts.name);
@@ -482,7 +478,6 @@ Axes& Axes::bar(std::span<const double> x, std::span<const double> height,
 void Axes::Impl::ingest_heatmap(std::span<const double> data, int rows, int cols,
                                 Range xrange, Range yrange, HeatmapOptions opts,
                                 const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     const std::string w = who;
     std::vector<float> cells = heatmap_cells(data, rows, cols, xrange, yrange, w);
     check_origin(opts.origin, w);
@@ -510,7 +505,6 @@ Axes& Axes::heatmap(std::span<const double> data, int rows, int cols,
 // shares with one (origin, visible, zorder, hint labels) go to a HeatmapOptions.
 void Axes::Impl::ingest_image(std::span<const double> data, int rows, int cols, int channels,
                               ImageOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     const std::string w = who;
     if (channels != 3 && channels != 4)
         throw std::invalid_argument(w + ": channels must be 3 (RGB) or 4 (RGBA), not "
@@ -555,7 +549,6 @@ Axes& Axes::imshow_rgb(std::span<const std::uint8_t> data, int rows, int cols, i
 void Axes::Impl::ingest_heatmap_rec(std::span<const double> data, int rows, int cols,
                                     std::span<const double> x_edges, std::span<const double> y_edges,
                                     HeatmapRecOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     const std::string w = who;
     const auto [xr, yr] = mesh_extent(x_edges, y_edges, rows, cols, w);
     std::vector<float> cells = heatmap_cells(data, rows, cols, xr, yr, w);
@@ -597,7 +590,6 @@ Axes& Axes::heatmap_rec(std::span<const double> data, int rows, int cols,
 void Axes::Impl::ingest_heatmap_tri(std::span<const double> x, std::span<const double> y,
                                     std::span<const double> values, std::span<const std::uint32_t> tri,
                                     bool derive, HeatmapTriOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     read_back::check_tri_vertices(x, y, values, who);
     check_norm(opts.norm, opts.vmin, opts.vmax, who);
     std::vector<std::uint32_t> t;
@@ -628,7 +620,6 @@ Axes& Axes::heatmap_tri(std::span<const double> x, std::span<const double> y, st
 
 void Axes::Impl::ingest_contour(std::span<const double> x, std::span<const double> y, std::span<const double> z,
                                 ContourOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     check_contour(x, y, z, opts, who);
     warn_math(mathtext, who, opts.name);
     ContourPlot p;
@@ -650,7 +641,6 @@ Axes& Axes::contour(std::span<const double> x, std::span<const double> y, std::s
 
 
 void Axes::Impl::ingest_axline(double value, AxLineOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     read_back::check_reference({value, opts.from, opts.to}, who);
     warn_math(mathtext, who, opts.name);
     cycle->resolve(opts.color);
@@ -660,7 +650,6 @@ void Axes::Impl::ingest_axline(double value, AxLineOptions opts, const char* who
 // A sloped line: the options' orientation, from and to are not read. It keeps
 // no `value`.
 void Axes::Impl::ingest_axline_sloped(AxLineData line, AxLineOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     read_back::check_axline_sloped(line, who);
     warn_math(mathtext, who, opts.name);
     cycle->resolve(opts.color);
@@ -673,7 +662,6 @@ void Axes::Impl::ingest_axline_sloped(AxLineData line, AxLineOptions opts, const
 
 // The cycle is not taken (matplotlib's axhspan is the patch default, C0).
 void Axes::Impl::ingest_axspan(double lo, double hi, AxSpanOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     read_back::check_reference({lo, hi, opts.from, opts.to}, who);
     warn_math(mathtext, who, opts.name);
     if (!opts.color) opts.color = Color::Blue;
@@ -684,7 +672,6 @@ void Axes::Impl::ingest_axspan(double lo, double hi, AxSpanOptions opts, const c
 // The mask is taken out of the options and kept as data, as bar bases are.
 void Axes::Impl::ingest_fill(std::span<const double> x, std::span<const double> y1,
                              std::span<const double> y2, FillOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     read_back::check_fill(x.size(), y1.size(), y2.size(), who);
     std::vector<double> exclude = read_back::take_exclude(opts.exclude, x.size(), who);
     opts.exclude.clear();
@@ -717,7 +704,6 @@ Axes& Axes::fill(std::span<const double> x, std::span<const double> y1, double y
 
 void Axes::Impl::ingest_poly(std::span<const double> x, std::span<const double> y, PolyOptions opts,
                              const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     read_back::check_poly(x, y, who);
     warn_math(mathtext, who, opts.name);
     cycle->resolve(opts.color);
@@ -726,7 +712,6 @@ void Axes::Impl::ingest_poly(std::span<const double> x, std::span<const double> 
 }
 
 void Axes::Impl::ingest_circle(Pos cx, Pos cy, Pos r, CircleOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     read_back::check_round(cx, cy, r, who);
     warn_math(mathtext, who, opts.name);
     cycle->resolve(opts.color);
@@ -736,7 +721,6 @@ void Axes::Impl::ingest_circle(Pos cx, Pos cy, Pos r, CircleOptions opts, const 
 // The hole is taken out of the options and kept as data, as a fill's mask is.
 void Axes::Impl::ingest_wedge(Pos cx, Pos cy, Pos r, double theta1, double theta2, WedgeOptions opts,
                               const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     const double inner = opts.inner;
     opts.inner = 0.0;
     read_back::check_wedge(cx, cy, r, theta1, theta2, inner, who);
@@ -791,7 +775,6 @@ void Axes::Impl::set_wedge_data(std::size_t i, const WedgeData& w, const char* w
 // and explode leave the options for the pie's data, as a wedge's hole does.
 void Axes::Impl::ingest_pie(std::span<const double> values, PieOptions opts, const char* who) {
     const std::string w(who);
-    read_back::check_zorder(opts.zorder, who);
     read_back::check_pie(values, opts.labels, opts.explode, opts.normalize, who);
     if (!std::isfinite(opts.radius) || !(opts.radius > 0.0))
         throw std::invalid_argument(w + ": radius must be finite and > 0");
@@ -855,7 +838,6 @@ std::vector<CowVec<double>> own_layers(std::span<const std::vector<double>> ys) 
 
 void Axes::Impl::ingest_stack(std::span<const double> x, std::span<const std::vector<double>> ys,
                               StackOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     check_stack_layers(x.size(), ys, who);
     if (!opts.colors.empty() && opts.colors.size() != ys.size())
         throw std::invalid_argument(std::string(who) + ": colors needs one per layer");
@@ -922,7 +904,6 @@ void fit_layer_styles(Opts& o, std::size_t m, ColorCycle& cycle) {
 
 void Axes::Impl::ingest_bar_stack(std::span<const double> x, std::span<const std::vector<double>> heights,
                                   BarStackOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     check_stack_layers(x.size(), heights, who);
     if (!opts.colors.empty() && opts.colors.size() != heights.size())
         throw std::invalid_argument(std::string(who) + ": colors needs one per layer");
@@ -971,7 +952,6 @@ Axes& Axes::bar_stack(std::span<const double> x, std::span<const std::vector<dou
 void Axes::Impl::ingest_quiver(std::span<const double> x, std::span<const double> y,
                                std::span<const double> u, std::span<const double> v,
                                const std::span<const double>* c, QuiverOptions opts, const char* who) {
-    read_back::check_zorder(opts.zorder, who);
     const read_back::QuiverAnchors grid = read_back::quiver_anchors(x, y, u.size(), v.size(), who);
     if (grid.grid) {
         x = grid.x;
@@ -1250,10 +1230,10 @@ double Axes::aspect() const         { return d->aspect.ratio; }
 Adjustable Axes::adjustable() const { return d->aspect.adjustable; }
 
 ObjectId Axes::last_object() const { return d->last_id; }
-bool Axes::set_zorder(ObjectId id, double z) {
+bool Axes::set_zorder(ObjectId id, int z) {
     return read_back::set_zorder(*d, id, z, "Axes::set_zorder");
 }
-std::optional<double> Axes::zorder(ObjectId id) const {
+std::optional<int> Axes::zorder(ObjectId id) const {
     return read_back::zorder(*d, id, "Axes::zorder");
 }
 bool Axes::remove(ObjectId id) { return object_remove::remove(*d, id, "Axes::remove"); }
@@ -1839,7 +1819,6 @@ Axes& Axes::set_bar_errorbar(std::size_t i, const ErrorBar& err) {
 
 void Axes::Impl::set_line_options(std::size_t i, LineOptions o, const char* who) {
     LinePlot& p = read_back::at(lines, i, who);
-    read_back::check_zorder(o.zorder, who);
     read_back::check_markersize(o.markersize, who);
     warn_math(mathtext, who, o.name);
     read_back::replace_opts(p, std::move(o));
@@ -1847,7 +1826,6 @@ void Axes::Impl::set_line_options(std::size_t i, LineOptions o, const char* who)
 
 void Axes::Impl::set_scatter_options(std::size_t i, ScatterOptions o, const char* who) {
     ScatterPlot& p = read_back::at(scatters, i, who);
-    read_back::check_zorder(o.zorder, who);
     read_back::check_sizes(o.sizes, p.x.size(), who);
     warn_math(mathtext, who, o.name);
     p.sizes = std::move(o.sizes);
@@ -1857,7 +1835,6 @@ void Axes::Impl::set_scatter_options(std::size_t i, ScatterOptions o, const char
 
 void Axes::Impl::set_scatter_z_options(std::size_t i, ScatterZOptions o, const char* who) {
     ScatterZPlot& p = read_back::at(scatter_z, i, who);
-    read_back::check_zorder(o.zorder, who);
     check_norm(o.norm, o.vmin, o.vmax, who);
     read_back::check_sizes(o.sizes, p.x.size(), who);
     warn_math(mathtext, who, o.name);
@@ -1870,7 +1847,6 @@ void Axes::Impl::set_scatter_z_options(std::size_t i, ScatterZOptions o, const c
 // hist()'s bin width alike); `bottom` replaces the bases as bar() takes them.
 void Axes::Impl::set_bar_options(std::size_t i, BarOptions o, const char* who) {
     BarPlot& p = read_back::at(bars, i, who);
-    read_back::check_zorder(o.zorder, who);
     std::vector<double> bottom = read_back::take_bottom(std::move(o.bottom), p.centers.size(), who);
     o.bottom.clear();
     warn_math(mathtext, who, o.name);
@@ -1889,7 +1865,6 @@ void Axes::Impl::set_bar_options(std::size_t i, BarOptions o, const char* who) {
 void Axes::Impl::set_heatmap_options(std::size_t i, HeatmapOptions o, const char* who) {
     HeatmapPlot& p = read_back::at(heatmaps, i, who);
     const std::string w = who;
-    read_back::check_zorder(o.zorder, who);
     check_origin(o.origin, w);
     check_norm(o.norm, o.vmin, o.vmax, who);
     sort_contour_levels(o.contours, w);
@@ -1899,7 +1874,6 @@ void Axes::Impl::set_heatmap_options(std::size_t i, HeatmapOptions o, const char
 
 void Axes::Impl::set_heatmap_tri_options(std::size_t i, HeatmapTriOptions o, const char* who) {
     HeatmapTriPlot& p = read_back::at(heatmap_tris, i, who);
-    read_back::check_zorder(o.zorder, who);
     check_norm(o.norm, o.vmin, o.vmax, who);
     warn_math(mathtext, who, o.name);
     read_back::replace_opts(p, std::move(o));
@@ -1908,7 +1882,6 @@ void Axes::Impl::set_heatmap_tri_options(std::size_t i, HeatmapTriOptions o, con
 // Levels, norm and fill are options here: the drawing is rebuilt from them.
 void Axes::Impl::set_contour_options(std::size_t i, ContourOptions o, const char* who) {
     ContourPlot& p = read_back::at(contours, i, who);
-    read_back::check_zorder(o.zorder, who);
     check_contour(p.x.get(), p.y.get(), p.z.get(), o, who);
     warn_math(mathtext, who, o.name);
     read_back::replace_opts(p, std::move(o));

@@ -1568,9 +1568,9 @@ inline bool object_shown(const TextPlot& t) { return t.opts.text.visible; }
 
 // The paint-order key of an object: its options' `zorder` (3D kinds and texts have
 // none, so 0; only the 2D order functions read it).
-template <class P> double object_zorder(const P& p) {
+template <class P> int object_zorder(const P& p) {
     if constexpr (requires { p.opts.zorder; }) return p.opts.zorder;
-    else return 0.0;
+    else return 0;
 }
 
 // The `visible` field of an object's options (a text's is in its TextOptions).
@@ -1586,7 +1586,7 @@ template <class V> bool any_shown(const V& v) {
 
 namespace objects_detail {
 struct OrderKey {
-    double    z;
+    int       z;
     ObjectId  id;
     ObjectRef ref;
 };
@@ -1666,7 +1666,7 @@ struct LayerRef {
 namespace objects_detail {
 template <class S>
 std::vector<LayerRef> ordered_layers(std::span<const S* const> layers, bool by_z) {
-    struct Key { double z; ObjectId id; LayerRef ref; };
+    struct Key { int z; ObjectId id; LayerRef ref; };
     std::vector<Key> keys;
     for (std::size_t k = 0; k < layers.size(); ++k) {
         const S& s = *layers[k];

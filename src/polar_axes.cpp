@@ -263,10 +263,10 @@ bool PolarAxes::remove(ObjectId id) { return object_remove::remove(d->sheet, id,
 std::optional<ObjectLocation> PolarAxes::find_object(ObjectId id) const {
     return to_location(d->sheet.find_object(id));
 }
-bool PolarAxes::set_zorder(ObjectId id, double zorder) {
+bool PolarAxes::set_zorder(ObjectId id, int zorder) {
     return read_back::set_zorder(d->sheet, id, zorder, "PolarAxes::set_zorder");
 }
-std::optional<double> PolarAxes::zorder(ObjectId id) const {
+std::optional<int> PolarAxes::zorder(ObjectId id) const {
     return read_back::zorder(d->sheet, id, "PolarAxes::zorder");
 }
 

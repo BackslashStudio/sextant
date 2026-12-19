@@ -385,6 +385,9 @@ void plots_read(const Node& n, const D& cur, int plane, std::vector<PlotStyleEdi
             using O = std::remove_cvref_t<decltype(v[i].opts)>;
             O fresh{};
             keep_data(fresh, v[i].opts);
+            // An omitted zorder resets to zero; an invalid one leaves the current value alone.
+            if constexpr (!std::is_same_v<O, TextStyle>)
+                if (list->seq[i].find("zorder")) fresh.zorder = v[i].opts.zorder;
             read_opts(list->seq[i], fresh, is, at_index(here, i));
             PlotStyleEdit pe;
             pe.plot_index = static_cast<int>(i);

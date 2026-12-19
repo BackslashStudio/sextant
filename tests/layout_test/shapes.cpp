@@ -274,9 +274,8 @@ namespace lt {
         // Validation: nothing is added when a call throws.
         check(throws_invalid([&] { ax->shape_poly(V{0, 1}, V{0, 1}); })
                   && throws_invalid([&] { ax->shape_poly(V{0, 1, 2}, V{0, 1}); })
-                  && throws_invalid([&] { ax->shape_poly(V{0, 1, std::nan("")}, V{0, 1, 2}); })
-                  && throws_invalid([&] { ax->shape_poly(px, py, {.zorder = std::nan("")}); }),
-              "shapes: a polygon needs >= 3 finite vertices, one y per x, and a finite zorder");
+                  && throws_invalid([&] { ax->shape_poly(V{0, 1, std::nan("")}, V{0, 1, 2}); }),
+              "shapes: a polygon needs >= 3 finite vertices and one y per x");
         check(throws_invalid([&] { ax->shape_circle(1.0, 1.0, 0.0); })
                   && throws_invalid([&] { ax->shape_circle(1.0, 1.0, -2.0); })
                   && throws_invalid([&] { ax->shape_circle(std::nan(""), 1.0, 1.0); })
@@ -312,7 +311,7 @@ namespace lt {
         check(!ax->shape_circle_visible(0) && ax->shape_poly_visible(0) && ax->shape_wedge_visible(0),
               "shapes: set_shape_*_visible() hides one kind's object");
         ax->set_shape_circle_visible(0, true);
-        check(ax->set_zorder(cid, 3.0) && ax->zorder(cid) == 3.0 && ax->zorder(pid) == 0.0,
+        check(ax->set_zorder(cid, 3) && ax->zorder(cid) == 3 && ax->zorder(pid) == 0,
               "shapes: set_zorder() takes a shape's id");
         const auto at = ax->find_object(wid);
         check(at && at->kind == PickKind::Wedge && at->index == 0 && ax->find_object(pid)->kind == PickKind::Poly
@@ -709,7 +708,7 @@ namespace lt {
         s.circles[0].cx = Pos(1.0);
         s.circles[0].cy = Pos(1.0);
         check(is(pick_at(s, 1.0, 1.0), PickKind::Circle, 0), "pick: the later object wins where shapes overlap");
-        s.polys[0].opts.zorder = 5.0;
+        s.polys[0].opts.zorder = 5;
         check(is(pick_at(s, 1.0, 1.0), PickKind::Poly, 0), "pick: a higher zorder wins over a later call");
         s.polys[0].opts.visible = false;
         check(is(pick_at(s, 1.0, 1.0), PickKind::Circle, 0), "pick: a hidden shape is not picked");

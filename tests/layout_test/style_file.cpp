@@ -222,6 +222,40 @@ namespace lt {
             check(throws_invalid([&] { f->apply_style_yaml("sextant_style: abc\n"); }), "document: a bad version throws");
         }
 
+        // Older files wrote zorder as a double. Skip a bad value, not the rest of the plot.
+        {
+            auto f = Figure::create();
+            auto ax = f->add_subplot(1, 1, 1);
+            ax->line(V{0, 1}, V{0, 1});
+            const ObjectId id = ax->last_object();
+            const auto apply = [&](const std::string& z) {
+                return f->apply_style_yaml("sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes\n    plots:\n"
+                                           "      line:\n        - zorder: " + z + "\n          linewidth: 7\n");
+            };
+            check(apply("2.0").empty() && ax->zorder(id) == 2,
+                  "zorder: an integral value in an old style file still loads");
+            check(apply("-3.5e+1").empty() && ax->zorder(id) == -35,
+                  "zorder: integral scientific notation still loads");
+            for (const char* bad : {"2.5", ".nan", ".inf", "2147483648.0", "-2147483649", "\"2\"",
+                                    "2.0000000000000001", "2147483647.00000001", "+-2", "++2", "-+2"}) {
+                ax->set_line_options(0, {.linewidth = 3, .zorder = -4});
+                const auto issues = apply(bad);
+                check(issues.size() == 1 && issues[0].find("axes[0].plots.line[0].zorder") != std::string::npos
+                          && ax->zorder(id) == -4 && ax->line_options(0).linewidth == 7,
+                      (std::string("zorder: reported by path and only its field skipped: ") + bad).c_str());
+            }
+            check(apply("-2147483648.0").empty() && ax->zorder(id) == std::numeric_limits<int>::min()
+                      && apply("2147483647").empty() && ax->zorder(id) == std::numeric_limits<int>::max(),
+                  "zorder: both endpoints of the int range load");
+            const auto yaml = f->style_yaml();
+            ax->set_zorder(id, 0);
+            check(f->apply_style_yaml(yaml).empty() && ax->zorder(id) == std::numeric_limits<int>::max(),
+                  "zorder: a written integer round-trips");
+            check(f->apply_style_yaml("sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes\n    plots:\n"
+                                      "      line:\n        - linewidth: 2\n").empty() && ax->zorder(id) == 0,
+                  "zorder: an omitted field in a present plot resets to zero");
+        }
+
         // Retired style keys are skipped like any other unknown keys.
         {
             auto f = Figure::create();

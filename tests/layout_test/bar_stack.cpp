@@ -119,9 +119,8 @@ namespace lt {
                           throws_as<std::invalid_argument>([&] { ax->bar_stack(x, h, {.colors = {Color::Red}}); }) &&
                           throws_as<std::invalid_argument>([&] { ax->bar_stack(x, h, {.names = {"a"}}); }) &&
                           throws_as<std::invalid_argument>([&] { ax->bar_stack(x, h, {.bottom = {1, 2}}); }) &&
-                          throws_as<std::invalid_argument>([&] { ax->bar_stack(x, h, {.zorder = INFINITY}); }) &&
                           ax->bar_stack_count() == 0,
-                      "bar_stack: a layer of another length, colors/names not one per layer, a bad bottom or zorder "
+                      "bar_stack: a layer of another length, colors/names not one per layer, or a bad bottom "
                       "throw and add nothing");
                 ax->bar_stack(x, std::span<const V>{});
                 check(ax->bar_stack_count() == 1 && layers_of(*fig).empty(), "bar_stack: no layers, an empty stack");
@@ -162,13 +161,13 @@ namespace lt {
             {
                 auto fig = Figure::create();
                 auto ax = fig->add_subplot(1, 1, 1);
-                ax->bar_stack(V{0.0, 1.0}, std::vector<V>{{100, 100}, {100, 100}}, {.visible = false, .zorder = 2.0});
+                ax->bar_stack(V{0.0, 1.0}, std::vector<V>{{100, 100}, {100, 100}}, {.visible = false, .zorder = 2});
                 const ObjectId id = ax->last_object();
                 check(!ax->bar_stack_visible(0) && ax->ylim().hi < 50.0, "visible: hidden, it widens no limits");
                 ax->set_bar_stack_visible(0, true);
                 check(ax->bar_stack_visible(0) && ax->ylim().hi > 200.0, "visible: shown, all its layers count");
                 ax->set_bar_stack_data(0, V{0.0, 1.0}, std::vector<V>{{1, 1}});
-                check(ax->zorder(id) == 2.0 && ax->last_object() == id, "zorder: kept by set_bar_stack_data()");
+                check(ax->zorder(id) == 2 && ax->last_object() == id, "zorder: kept by set_bar_stack_data()");
                 ax->remove(id);
                 check(ax->bar_stack_count() == 0, "remove: the whole stack by its id");
             }

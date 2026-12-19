@@ -135,8 +135,8 @@ namespace lt {
             auto fig = Figure::create();
             auto pa = fig->add_subplot_polar(1, 1, 1);
             pa->set_rlim(0, 2);
-            pa->fill(V{0.0, 1.0, 2.0}, V{1.0, 1.5, 1.0}, 0.0, {.color = Color::Red, .zorder = 2.0});
-            pa->shape_poly(V{3.0, 4.0, 3.5}, V{0.5, 0.5, 1.5}, {.color = Color::Blue, .zorder = 1.0});
+            pa->fill(V{0.0, 1.0, 2.0}, V{1.0, 1.5, 1.0}, 0.0, {.color = Color::Red, .zorder = 2});
+            pa->shape_poly(V{3.0, 4.0, 3.5}, V{0.5, 0.5, 1.5}, {.color = Color::Blue, .zorder = 1});
             pa->text("a", 0.0, 1.0);
             pa->text("out", 0.0, 3.0);
             pa->text("kept", 0.0, 3.0, {.clip_to_frame = true});
@@ -148,7 +148,7 @@ namespace lt {
             const RenderSnapshot sheet = polar_sheet(s, m);
             check(sheet.polys.empty() && sheet.fills.size() == 2, "sheet: the polygon becomes a fill");
             check(sheet.fills.size() == 2 && sheet.fills[0].polar_area && sheet.fills[1].polar_area
-                      && sheet.fills[1].id == s.polys[0].id && near(sheet.fills[1].opts.zorder, 1.0)
+                      && sheet.fills[1].id == s.polys[0].id && sheet.fills[1].opts.zorder == 1
                       && same(*sheet.fills[1].opts.color, Color::Blue) && same(*sheet.fills[0].opts.color, Color::Red),
                   "sheet: each area carries id, zorder and colour");
             check(s.fills[0].polar_area == nullptr, "sheet: the snapshot's own fill untouched");

@@ -1325,6 +1325,39 @@ namespace lt {
             frame();
             frame();
 
+            // Find the Z-order row by dragging left, then reuse it at both int limits.
+            const float double_click_time = io.MouseDoubleClickTime;
+            io.MouseDoubleClickTime = 0.0f; // repeated drags must not enter text input
+            auto drag = [&](float y, float dx) -> std::optional<int> {
+                io.MousePos = ImVec2(280.0f, y);
+                io.MouseDown[0] = true;
+                frame();
+                io.MousePos.x += dx;
+                frame();
+                io.MouseDown[0] = false;
+                frame();
+                auto e = box.load_and_clear();
+                if (e && !e->per_axes.empty())
+                    for (const auto& ps: e->per_axes[0].second.plot_styles)
+                        if (const auto* o = std::get_if<LineOptions>(&ps.opts)) return o->zorder;
+                return std::nullopt;
+            };
+            float row = 90.0f;
+            for (; row < 400.0f; row += 4.0f)
+                if (drag(row, -25.0f).value_or(0) < 0) break;
+            check(row < 400.0f, "style lane: dragging Z-order left emits a negative zorder");
+            auto at_limit = [&](int limit, int direction) {
+                if (row >= 400.0f) return false;
+                int& z = st.data.sheet_local.lines[0].zorder;
+                z = limit - direction;
+                const float dx = 25.0f * static_cast<float>(direction);
+                // Overshoot by one, then push outward again. Only the first drag emits an edit.
+                return drag(row, dx) == limit && z == limit && !drag(row, dx) && z == limit;
+            };
+            check(at_limit(std::numeric_limits<int>::max(), 1), "style lane: dragging right stops at INT_MAX");
+            check(at_limit(std::numeric_limits<int>::min(), -1), "style lane: dragging left stops at INT_MIN");
+            io.MouseDoubleClickTime = double_click_time;
+
             // Find the legend checkbox and the Name field (typed into; a click
             // alone emits nothing).
             // Each edit carries the whole scratch copy, so a typed name stays in

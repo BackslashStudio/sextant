@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <functional>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -764,7 +765,15 @@ namespace sextant {
             if constexpr (requires { o.zorder; }) {
                 if (begin_field_table("objz")) {
                     field_row("Z-order");
-                    if (drag_double("##objz", &o.zorder, 0.1f, "%.4g")) push();
+                    // ImGui adds the drag delta before clamping. Keep that sum wider than int.
+                    constexpr ImS64 lo = std::numeric_limits<int>::min();
+                    constexpr ImS64 hi = std::numeric_limits<int>::max();
+                    ImS64 z = o.zorder;
+                    if (ImGui::DragScalar("##objz", ImGuiDataType_S64, &z, 0.1f, &lo, &hi, nullptr,
+                                          ImGuiSliderFlags_AlwaysClamp) && z != o.zorder) {
+                        o.zorder = static_cast<int>(z);
+                        push();
+                    }
                     end_field_table();
                 }
             }
