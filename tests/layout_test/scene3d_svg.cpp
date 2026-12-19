@@ -1,6 +1,10 @@
-// The vector scene: Newell's algorithm, splits, and the export budget. Part
+// SVG output modes, Newell's algorithm, splits, and the export budget. Part
 // of sextant_layout_test; see layout_test.h.
+#include <glad/glad.h>
 #include "layout_test.h"
+#include "figure_impl.h"
+#include "platform/platform.h"
+#include "window_broker.h"
 
 namespace lt {
     // -------------------------------------------------------------------------
@@ -492,7 +496,13 @@ namespace lt {
             // Through the writer: no black cells, and the wire is lines.
             SvgSaveReport rep;
             const std::string path = "surface_wire_order.svg";
-            export_figure_svg(fs, path, W, H, {}, &rep);
+            export_figure_svg(fs, path, W, H, SvgExportOptions{}.vectorize(), &rep);
+            // No raster provider: the same vector plan, not a missing group.
+            SvgSaveReport fallback;
+            const auto recovered = render_figure_svg(fs, W, H, {}, &fallback);
+            check(fallback.raster_fallback && fallback.warning.find("vector") != std::string::npos &&
+                  recovered == render_figure_svg(fs, W, H, SvgExportOptions{}.vectorize()),
+                  "SVG: unavailable GL is reported and gives the complete vector output");
             std::ifstream f(path, std::ios::binary);
             std::string line;
             int black = 0, red_polygons = 0, red_lines = 0;
@@ -571,9 +581,375 @@ namespace lt {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Export bounds as options, and the report when one binds
-    // -------------------------------------------------------------------------
+    namespace {
+        // Keep the caller's hooks (including GL poison) for all other queries.
+        PFNGLGETINTEGERVPROC get_integer = nullptr;
+        PFNGLCHECKFRAMEBUFFERSTATUSPROC check_status = nullptr;
+        void APIENTRY small_texture(GLenum name, GLint* value) {
+            if (name == GL_MAX_TEXTURE_SIZE) *value = 650;
+            else get_integer(name, value);
+        }
+        GLenum APIENTRY incomplete_plane(GLenum target) {
+            GLint depth = 0;
+            glGetFramebufferAttachmentParameteriv(target, GL_DEPTH_ATTACHMENT,
+                                                  GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &depth);
+            return depth == GL_NONE ? GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT : check_status(target);
+        }
+        bool refuse_peel = false;
+        int peel_checks = 0;
+        GLenum APIENTRY check_peel(GLenum target) {
+            // Only the layer target has two colour attachments (colour and z).
+            GLint z = 0;
+            glGetFramebufferAttachmentParameteriv(target, GL_COLOR_ATTACHMENT1,
+                                                  GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &z);
+            if (z != GL_NONE) {
+                ++peel_checks;
+                if (refuse_peel) return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+            }
+            return check_status(target);
+        }
+        enum class Fault { TextureLimit, Plane, Peel };
+        struct TargetFault {
+            explicit TargetFault(Fault fault) {
+                get_integer = glad_glGetIntegerv;
+                check_status = glad_glCheckFramebufferStatus;
+                if (fault == Fault::TextureLimit) glad_glGetIntegerv = small_texture;
+                else if (fault == Fault::Plane) glad_glCheckFramebufferStatus = incomplete_plane;
+                else {
+                    peel_checks = 0;
+                    refuse_peel = true;
+                    glad_glCheckFramebufferStatus = check_peel;
+                }
+            }
+            ~TargetFault() {
+                glad_glGetIntegerv = get_integer;
+                glad_glCheckFramebufferStatus = check_status;
+                refuse_peel = false;
+            }
+        };
+
+        // Decode the actual payload, not a renderer-side intermediate.
+        sextant::RgbaImage svg_image(const std::string& svg, std::size_t from = 0) {
+            constexpr std::string_view prefix = "data:image/png;base64,";
+            constexpr std::string_view alphabet =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            const auto pos = svg.find(prefix, from);
+            if (pos == std::string::npos) return {};
+            std::vector<unsigned char> bytes;
+            unsigned bits = 0, count = 0;
+            for (auto i = pos + prefix.size(); i < svg.size(); ++i) {
+                const auto digit = alphabet.find(svg[i]);
+                if (digit == std::string_view::npos) break;
+                bits = (bits << 6) | static_cast<unsigned>(digit);
+                count += 6;
+                if (count >= 8) {
+                    count -= 8;
+                    bytes.push_back(static_cast<unsigned char>(bits >> count));
+                }
+            }
+            sextant::RgbaImage image;
+            int channels = 0;
+            auto* p = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()),
+                                            &image.width, &image.height, &channels, 4);
+            if (p) image.pixels.assign(p, p + image.width * image.height * 4);
+            stbi_image_free(p);
+            return image;
+        }
+
+        // GL reads back premultiplied colours; embedded PNGs are straight.
+        void premultiply(sextant::RgbaImage& img) {
+            for (std::size_t i = 0; i < img.pixels.size(); i += 4)
+                for (std::size_t c = 0; c < 3; ++c)
+                    img.pixels[i + c] = static_cast<unsigned char>((img.pixels[i + c] * img.pixels[i + 3] + 127) / 255);
+        }
+    }
+
+    void test_svg_modes() {
+        using namespace sextant;
+        auto fig = Figure::create({.width = 240, .height = 180, .dpi = 144,
+                                   .margins = {0, 0, 0, 0}, .background = {0, 0, 0, 0}});
+        auto ax = fig->add_subplot3d(1, 1, 1);
+        ax->set_axis_visible(false);
+        const std::vector<double> u{0, 1}, v{1, 0};
+        ax->scatter3d(u, v, v, {.color = Color{1, 0, 0, 1}, .size = 24, .alpha = 0.5f, .zorder = -3});
+        ax->scatter3d(v, v, u, {.color = Color{0, 0, 1, 1}, .size = 12, .zorder = -3});
+        auto one = fig->render_svg();
+        auto img = svg_image(one.svg);
+        check(!one.report.raster_fallback && one.report.tests == 0 && img.width == 720 && img.height == 540,
+              "SVG: default group is raster at twice the figure dpi without Newell");
+        bool glass = false;
+        for (std::size_t i = 0; i < img.pixels.size(); i += 4) {
+            const int a = img.pixels[i + 3];
+            glass |= img.pixels[i] == 255 && a >= 126 && a <= 129;
+            if (glass) break;
+        }
+        check(glass && img.pixels[3] == 0, "SVG: translucent colour and transparent surround");
+        premultiply(img);
+        check(same_render(img, fig->render_rgba({.dpi = 288})),
+              "SVG: group pixels match the data-only PNG at that dpi");
+        // 101 x 83 at 1.5x, with a nonzero frame origin. Compare the centres
+        // in SVG units, independently of the PNG exporter's viewport rounding.
+        {
+            auto reg = Figure::create({.width = 131, .height = 113, .margins = {13, 17, 11, 19},
+                                       .supersample = 2});
+            auto cell = reg->add_subplot3d(1, 1, 1);
+            cell->set_axis_visible(false).set_xlim(0, 1).set_ylim(0, 1).set_zlim(0, 1);
+            const std::vector<double> mid{0.5};
+            for (int z = 0; z < 3; ++z)
+                cell->scatter3d(mid, mid, mid, {.size = 20, .alpha = z == 1 ? 0.5f : 1.0f, .zorder = z});
+            const auto svg = reg->render_svg(SvgExportOptions{}.raster_res(144).vectorize(cell, 2)).svg;
+            const auto circle = svg.find("<circle ");
+            double cx = 0, cy = 0;
+            check(circle != std::string::npos && svg.find("<image ") < svg.rfind("<image ") &&
+                  std::sscanf(svg.c_str() + circle, "<circle cx=\"%lf\" cy=\"%lf\"", &cx, &cy) == 2 &&
+                  svg.find("<image x=\"13\" y=\"11\" width=\"101\" height=\"83\"") < circle,
+                  "SVG: vector reference and offset raster frame present");
+            for (auto pos : {svg.find("<image "), svg.rfind("<image ")}) {
+                const auto image = svg_image(svg, pos);
+                double mass = 0, x = 0, y = 0;
+                for (std::size_t k = 0; k < image.pixels.size() / 4; ++k) {
+                    const double alpha = image.pixels[4 * k + 3];
+                    mass += alpha;
+                    x += (k % image.width + 0.5) * alpha;
+                    y += (k / image.width + 0.5) * alpha;
+                }
+                const double dx = 13 + 101 * x / (image.width * mass) - cx;
+                const double dy = 11 + 83 * y / (image.height * mass) - cy;
+                std::printf("  SVG marker registration: dx %.5f dy %.5f\n", dx, dy);
+                check(image.width == 152 && image.height == 125 && mass > 0 &&
+                      std::abs(dx) < 0.08 && std::abs(dy) < 0.08,
+                      "SVG: opaque and peeled centres register with the vector marker");
+            }
+        }
+
+        ax->set_axis_visible(true);
+        ax->scatter3d(u, v, u, {.color = Color{0, 1, 0, 1}, .zorder = 7});
+        ax->text("editable", 0.5, 0.5, 0.5);
+        auto two = fig->render_svg();
+        const auto first = two.svg.find("<image "), last = two.svg.rfind("<image ");
+        check(first < last && two.svg.find("<image ", first + 1) == last &&
+              two.svg.find("<polyline") < first && two.svg.find("<polyline", last) != std::string::npos &&
+              two.svg.find("editable", last) != std::string::npos,
+              "SVG: two groups between the vector grid and front box, text stays over both");
+        const auto upper = svg_image(two.svg, last);
+        bool green = false, other_ink = false;
+        for (std::size_t i = 0; i < upper.pixels.size(); i += 4) {
+            green |= upper.pixels[i + 1] > 200;
+            other_ink |= upper.pixels[i] > 0 || upper.pixels[i + 2] > 0;
+        }
+        check(green && !other_ink && same_render(svg_image(one.svg), svg_image(two.svg)),
+              "SVG: only the higher group's markers are in the top image; furniture stays out");
+        const auto vector = fig->render_svg(SvgExportOptions{}.vectorize());
+        check(vector.svg.find("<image ") == std::string::npos && vector.report.warning.empty(),
+              "SVG: vectorize all");
+        SvgExportOptions opts;
+        opts.raster_res(ax, 7, 192).vectorize(ax).raster_res(96).vectorize(ax, 77);
+        const auto mixed = fig->render_svg(opts);
+        check(svg_image(mixed.svg).width == 480 && mixed.svg.find("<image ") == mixed.svg.rfind("<image ") &&
+              mixed.svg.find("rgb(255,0,0)") < mixed.svg.find("<image ") && mixed.report.warning.empty(),
+              "SVG: group beats axes beats global, missing group ignored");
+        opts.vectorize(ax, 7).raster_res(ax, 96).vectorize();
+        const auto reverse = fig->render_svg(opts);
+        check(svg_image(reverse.svg).width == 240 && reverse.svg.find("<image ") < reverse.svg.find("rgb(0,255,0)") &&
+              reverse.svg.find("rgb(0,255,0)") != std::string::npos,
+              "SVG: later equal-specificity rules win, raster below vector");
+        bool refused = false;
+        try { opts.raster_res(0); } catch (const std::invalid_argument&) { refused = true; }
+        check(refused, "SVG: zero dpi cannot silently select vector mode");
+        for (float dpi : {-96.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+            SvgExportOptions raw;
+            raw.rules.push_back({{}, {}, dpi});
+            raw.vectorize(); // validate even shadowed rules, before acquiring GL
+            bool invalid = false;
+            try { fig->render_svg(raw); } catch (const std::invalid_argument&) { invalid = true; }
+            check(invalid, "SVG: direct rule storage cannot bypass dpi validation");
+        }
+        auto other = Figure::create();
+        const auto foreign = fig->render_svg(SvgExportOptions{}.vectorize(other->add_subplot3d(1, 1, 1)));
+        check(!foreign.report.warning.empty() && foreign.svg.find("<image ") != std::string::npos,
+              "SVG: a foreign axes is reported, not applied to a matching slot");
+
+        // Identical zorders in different cells must not share an output mode.
+        auto pair = Figure::create({.width = 500, .height = 200});
+        auto left = pair->add_subplot3d(1, 2, 1);
+        auto right = pair->add_subplot3d(1, 2, 2);
+        left->scatter3d(u, v, u, {.color = Color{1, 0, 0, 1}});
+        right->plane(PlaneOrientation::XY, 0)->heatmap(std::vector<double>(16, 1), 4, 4, {0, 1}, {0, 1});
+        auto at = [&](float dpi) {
+            return pair->render_svg(SvgExportOptions{}.vectorize(left).raster_res(dpi)).svg;
+        };
+        const auto pair_svg = at(96);
+        check(pair_svg.find("rgb(255,0,0)") < pair_svg.find("<image ") &&
+              pair_svg.find("<image ") == pair_svg.rfind("<image ") && svg_image(pair_svg).width == 240,
+              "SVG: the axes rule affects its own cell only");
+        const auto coverage = [](const RgbaImage& a) {
+            double alpha = 0;
+            for (std::size_t i = 3; i < a.pixels.size(); i += 4) alpha += a.pixels[i];
+            return alpha / (255.0 * std::max(1, a.width * a.height));
+        };
+        const double base = coverage(svg_image(pair_svg)), scaled = coverage(svg_image(at(120)));
+        std::printf("  SVG plane coverage at 96 / 120 dpi: %.5f / %.5f\n", base, scaled);
+        check(base > 0.01 && std::abs(scaled / base - 1) < (renderer_repeats_exactly() ? 0.03 : 0.1),
+              "SVG: fractional dpi keeps the entire plane, including the top and right edges");
+
+        const auto fs = detail::FigureAccess::impl(*pair).build_figure_snapshot();
+        const auto all_vector = pair->render_svg(SvgExportOptions{}.vectorize());
+        SvgRasterContext provider;
+        provider.axes = {left.get(), right.get()};
+        {
+            // Two grids cut by planes. Mixed mode orders the dense grid first;
+            // the retry hits the split bound on the sparse grid instead.
+            auto grids = Figure::create({.width = 500, .height = 200});
+            auto a = grids->add_subplot3d(1, 2, 1);
+            auto b = grids->add_subplot3d(1, 2, 2);
+            b->scatter3d(u, v, u);
+            a->set_view(-55, 24);
+            for (int z : {0, 1}) {
+                const int n = z == 0 ? 3 : 7;
+                std::vector<double> xy;
+                for (int j = 0; j < n; ++j) xy.push_back(j - n / 2);
+                a->bar3d(PlaneOrientation::XY, xy, xy, std::vector<double>(n * n, 1),
+                         {.width = 0.7f, .depth = 0.7f, .bottom = -1, .zorder = z});
+                a->plane(PlaneOrientation::YZ, 0, {.alpha = 0.6f, .zorder = z})
+                    ->heatmap(std::vector<double>(4, 1), 2, 2, {-3, 3}, {-1, 1});
+            }
+            const auto snap = detail::FigureAccess::impl(*grids).build_figure_snapshot();
+            const auto rules = SvgExportOptions{.max_splits = 1}.vectorize(a, 1);
+            const auto expected = grids->render_svg(SvgExportOptions{.max_splits = 1}.vectorize());
+            SvgRasterContext stub;
+            stub.axes = {a.get(), b.get()};
+            int calls = 0;
+            stub.draw = [&](const RenderSnapshot3D&, const Projector3D&, float) {
+                if (++calls == 4) return RgbaImage{};
+                return RgbaImage{1, 1, {255, 0, 0, 255}};
+            };
+            SvgSaveReport partial, report;
+            render_figure_svg(snap, 500, 200, rules, &partial, nullptr, stub);
+            const char* env = std::getenv("SEXTANT_NEWELL");
+            if (!env || std::atoi(env) != 0) {
+                std::printf("  SVG abandoned / final painter tests: %zu / %zu\n", partial.tests, expected.report.tests);
+                check(!partial.scene_order_exact && partial.splits > 1 && partial.tests > expected.report.tests,
+                      "SVG: the abandoned mixed cell would leave stale painter statistics");
+            }
+            const auto retry = render_figure_svg(snap, 500, 200, rules, &report, nullptr, stub);
+            std::string warning = "SVG: GL rasterization unavailable; used vector output for raster groups";
+            if (!expected.report.warning.empty()) warning += "; " + expected.report.warning;
+            check(calls == 4 && retry == expected.svg && report.raster_fallback &&
+                  report.scene_order_exact == expected.report.scene_order_exact &&
+                  report.tests == expected.report.tests && report.splits == expected.report.splits &&
+                  report.warning == warning,
+                  "SVG: a failed second cell restarts as vector, retaining only the retry's statistics and warning");
+        }
+        {
+            GLContext ctx({.width = 16, .height = 16, .title = "plane", .visible = false});
+            DataRenderer renderer;
+            provider.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
+                return render_svg_group(renderer, group, proj, dpi, 2);
+            };
+            const auto rule = SvgExportOptions{}.vectorize(left).raster_res(120);
+            for (auto kind : {Fault::TextureLimit, Fault::Plane}) {
+                // Output width 600 fits; ceil(2.5) * 240 = 720 does not.
+                SvgSaveReport failure;
+                const TargetFault fault(kind);
+                const auto doc = render_figure_svg(fs, 500, 200, rule, &failure, nullptr, provider);
+                check(failure.raster_fallback && doc == all_vector.svg,
+                      kind == Fault::TextureLimit ? "SVG: oversized plane texture triggers fallback"
+                            : "SVG: incomplete plane framebuffer triggers fallback");
+            }
+            {
+                RenderDevice dev;
+                const SaveRequest req{.path = "plane_fallback.svg", .width = 500, .height = 200};
+                const TargetFault fault(Fault::TextureLimit);
+                const auto saved = perform_save(dev, renderer, fs, req, nullptr, 2, 0.625f);
+                check(saved.written && saved.exact && saved.warning.find("vector") != std::string::npos,
+                      "SVG: File > Save reports raster fallback without claiming an ordering failure");
+                std::filesystem::remove(req.path);
+            }
+            SvgSaveReport ok;
+            render_figure_svg(fs, 500, 200, rule, &ok, nullptr, provider);
+            check(!ok.raster_fallback, "SVG: plane allocation recovers on the same renderer");
+
+            // Both plane targets fit at 96 dpi (480 samples). The second
+            // group's source does not; it must not reuse the first texture.
+            right->set_axis_visible(false);
+            auto sheet = right->plane(PlaneOrientation::XY, 1, {.zorder = 1});
+            sheet->heatmap(std::vector<double>(2 * 651, 0), 2, 651, {0, 1}, {0, 1}, {.cmap = Colormap::Gray});
+            sheet->line(u, v, {.color = Color{1, 0, 1, 1}, .linewidth = 8, .show_legend = false});
+            const auto sheets = detail::FigureAccess::impl(*pair).build_figure_snapshot();
+            const auto sheets_vector = pair->render_svg(SvgExportOptions{}.vectorize());
+            const auto small = SvgExportOptions{}.vectorize(left).raster_res(96);
+            // Draw the very same snapshot twice: only the simulated limit
+            // changes. The upper plane has a magenta line over a black heatmap.
+            RenderDevice dev;
+            const auto check_sheet_png = [&](bool expect_heatmap) {
+                const char* path = "plane_source_limit.png";
+                export_figure_png(dev, renderer, sheets, path, 500, 200, 2);
+                int w = 0, h = 0, channels = 0;
+                auto* px = stbi_load(path, &w, &h, &channels, 4);
+                int magenta = 0, black = 0;
+                for (int y = 0; px && y < h; ++y) {
+                    for (int x = w / 2; x < w; ++x) {
+                        const auto* p = px + 4 * (y * w + x);
+                        if (p[0] > 220 && p[1] < 30 && p[2] > 220) ++magenta;
+                        if (p[0] < 20 && p[1] < 20 && p[2] < 20 && p[3] > 240) ++black;
+                    }
+                }
+                stbi_image_free(px);
+                std::filesystem::remove(path);
+                std::printf("  PNG plane: %d line pixels, %d heatmap pixels\n", magenta, black);
+                check(magenta > 50, "PNG: the plane's line survives a rejected source heatmap");
+                check(expect_heatmap ? black > 100 : black == 0,
+                      "PNG: the rejected heatmap retries without a new data generation");
+            };
+            {
+                const TargetFault fault(Fault::TextureLimit);
+                SvgSaveReport failure;
+                const auto doc = render_figure_svg(sheets, 500, 200, small, &failure, nullptr, provider);
+                check(failure.raster_fallback && doc == sheets_vector.svg,
+                      "SVG: an oversized source heatmap fails the group even when the plane target fits");
+                check_sheet_png(false);
+            }
+            check_sheet_png(true);
+            render_figure_svg(sheets, 500, 200, small, &ok, nullptr, provider);
+            check(!ok.raster_fallback, "SVG: heatmap upload recovers on the same renderer");
+
+            const auto translucent = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+            const TargetFault fault(Fault::Peel);
+            SvgSaveReport failure;
+            const auto doc = render_figure_svg(translucent, 240, 180, {}, &failure, nullptr, provider);
+            const char* layers = std::getenv("SEXTANT_PEEL_LAYERS");
+            if (layers && std::atoi(layers) == 0) {
+                check(!failure.raster_fallback && peel_checks == 0, "SVG: intentional peel disable is not a failure");
+            } else {
+                check(peel_checks > 0 && failure.raster_fallback && doc == vector.svg && !failure.warning.empty(),
+                      "SVG: failed peel allocation retries as vector rather than using whole-object sorting");
+                refuse_peel = false;
+                peel_checks = 0;
+                const auto recovered = render_figure_svg(translucent, 240, 180, SvgExportOptions{}.raster_res(96),
+                                                         &ok, nullptr, provider);
+                check(peel_checks > 0 && !ok.raster_fallback && recovered.find("<image ") != std::string::npos,
+                      "SVG: a smaller group allocates peel targets again on the same renderer");
+            }
+        }
+
+        // On macOS an unshown worker with no offscreen GL must not need a
+        // main-thread pump to export.
+        if (pump_runs_here()) {
+            platform::set_offscreen_gl_enabled(false);
+            SvgRender fallback;
+            std::atomic<bool> done{false};
+            std::thread worker([&] { fallback = fig->render_svg(); done.store(true); });
+            // Pump after a deadline so even a regression can finish the test.
+            for (int i = 0; i < 100 && !done.load(); ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            pump_until([&] { return done.load(); }, 30);
+            worker.join();
+            platform::set_offscreen_gl_enabled(true);
+            check(fallback.report.raster_fallback && fallback.svg == vector.svg,
+                  "SVG: a worker without local GL falls back rather than waiting for a window");
+        }
+    }
+
     // Through the public Figure::savefig_svg(): the budget is obeyed, the report
     // says it was hit, and the warning names the bound. Headless (no GL).
     void test_export_budget() {
@@ -616,7 +992,7 @@ namespace lt {
         if (const char* env = std::getenv("SEXTANT_NEWELL"))
             newell_on = std::atoi(env) != 0;
         if (!newell_on) {
-            const SvgSaveReport off = make()->savefig_svg(path, {.max_splits = 1});
+            const SvgSaveReport off = make()->savefig_svg(path, SvgExportOptions{.max_splits = 1}.vectorize());
             std::printf("  SEXTANT_NEWELL=0  %zu splits, exact=%d\n",
                         off.splits, off.scene_order_exact ? 1 : 0);
             check(off.scene_order_exact && off.splits == 0 && off.warning.empty(),
@@ -626,7 +1002,7 @@ namespace lt {
         }
 
         // 1. The default finishes this scene and reports so.
-        const SvgSaveReport ok = make()->savefig_svg(path);
+        const SvgSaveReport ok = make()->savefig_svg(path, SvgExportOptions{}.vectorize());
         std::printf("  default        %zu splits, %zu tests, exact=%d\n",
                     ok.splits, ok.tests, ok.scene_order_exact ? 1 : 0);
         check(ok.scene_order_exact, "budget: the default finishes a scene it can finish");
@@ -636,7 +1012,7 @@ namespace lt {
         // 2. A budget below the need binds and is reported; the file is still
         //    written.
         const SvgSaveReport tight =
-                make()->savefig_svg(path, {.max_splits = 2});
+                make()->savefig_svg(path, SvgExportOptions{.max_splits = 2}.vectorize());
         std::printf("  max_splits=2   %zu splits, exact=%d\n",
                     tight.splits, tight.scene_order_exact ? 1 : 0);
         check(!tight.scene_order_exact, "budget: a budget below the need is honoured");
@@ -648,7 +1024,7 @@ namespace lt {
 
         // 3. The other bound is separately reachable and named.
         const SvgSaveReport slow =
-                make()->savefig_svg(path, {.max_tests = 4});
+                make()->savefig_svg(path, SvgExportOptions{.max_tests = 4}.vectorize());
         std::printf("  max_tests=4    %zu tests, exact=%d\n",
                     slow.tests, slow.scene_order_exact ? 1 : 0);
         check(!slow.scene_order_exact, "budget: the test bound is reachable on its own");
@@ -658,7 +1034,7 @@ namespace lt {
         // 4. Raising a bound past the need matches the default (more work, never
         //    a different picture).
         const SvgSaveReport loose =
-                make()->savefig_svg(path, {.max_splits = 1000000, .max_tests = 100000000});
+                make()->savefig_svg(path, SvgExportOptions{.max_splits = 1000000, .max_tests = 100000000}.vectorize());
         check(loose.scene_order_exact && loose.splits == ok.splits,
               "budget: a budget above the need changes nothing");
         std::filesystem::remove(path);

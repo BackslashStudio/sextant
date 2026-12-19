@@ -43,11 +43,14 @@ namespace sextant {
                 // -- so a machine that cannot give one is told about it and
                 // served anyway, rather than losing an export it would have got.
                 offscreen_failure = e.what();
-                warn_no_offscreen(offscreen_failure);
+                if (!opts.require_local || platform::this_thread_owns_windows())
+                    warn_no_offscreen(offscreen_failure);
             }
         }
 
         if (!offscreen_) {
+            if (opts.require_local && !platform::this_thread_owns_windows())
+                throw std::runtime_error("no local GL context for the export");
             // The window, its callbacks and its link: the broker's, on whichever
             // thread this platform lets own one.
             BrokeredWindow bw;

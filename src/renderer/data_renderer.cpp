@@ -967,8 +967,8 @@ void main() {
         const float s = pixel_ratio_;
         const float x0 = pr.x * s;
         const float y0 = (win_h - pr.y - pr.h) * s; // GL origin is bottom-left
-        const float x1 = (pr.x + pr.w) * s;
-        const float y1 = (win_h - pr.y) * s;
+        const float x1 = cell_w_ ? static_cast<float>(cell_w_) : (pr.x + pr.w) * s;
+        const float y1 = cell_h_ ? static_cast<float>(cell_h_) : (win_h - pr.y) * s;
         glEnable(GL_SCISSOR_TEST);
         glScissor(static_cast<int>(std::floor(x0)),
                   static_cast<int>(std::floor(y0)),
@@ -1787,14 +1787,7 @@ void main() {
         if (peel_comp_vbo_) glDeleteBuffers(1, &peel_comp_vbo_);
         if (peel_comp_vao_) glDeleteVertexArrays(1, &peel_comp_vao_);
         if (peel_comp_program_) glDeleteProgram(peel_comp_program_);
-        if (peel_.fbo) glDeleteFramebuffers(1, &peel_.fbo);
-        if (peel_.accum_fbo) glDeleteFramebuffers(1, &peel_.accum_fbo);
-        if (peel_.copy_fbo) glDeleteFramebuffers(1, &peel_.copy_fbo);
-        if (peel_.layer_tex) glDeleteTextures(1, &peel_.layer_tex);
-        if (peel_.accum_tex) glDeleteTextures(1, &peel_.accum_tex);
-        if (peel_.opaque_tex) glDeleteTextures(1, &peel_.opaque_tex);
-        if (peel_.depth_tex[0]) glDeleteTextures(2, peel_.depth_tex);
-        if (peel_.z_tex[0]) glDeleteTextures(2, peel_.z_tex);
+        release_peel_targets();
         if (peel_.query) glDeleteQueries(1, &peel_.query);
 
         if (bar3d_vao_) glDeleteVertexArrays(1, &bar3d_vao_);
@@ -3247,7 +3240,7 @@ void main() {
     // -------------------------------------------------------------------------
     // Colormapped heatmap texture from plane_heatmap_rgba() (also used by the SVG
     // plane path), built once per data generation and left bound on unit 0.
-    void DataRenderer::ensure_heatmap_texture(HeatCache& hc, const HeatmapPlot& hp) {
+    bool DataRenderer::ensure_heatmap_texture(HeatCache& hc, const HeatmapPlot& hp) {
         const bool flip = (hp.opts.origin == "lower");
 
         // Depends only on data and color mapping, so it survives pan, zoom, orbit.
@@ -3260,10 +3253,22 @@ void main() {
                             && hc.flip == flip
                             && hc.rows == hp.rows && hc.cols == hp.cols;
 
-        if (hc.tex == 0) glGenTextures(1, &hc.tex);
+        if (!usable) {
+            hc.data_generation = 0;
+            int limit = 0;
+            glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+            if (hp.cols > limit || hp.rows > limit) return false;
+            // Plane indices can repeat across SVG groups. A failed upload must
+            // not leave a previous group's image looking like a successful one.
+            if (plane_index_ >= 0 && hc.tex) {
+                glDeleteTextures(1, &hc.tex);
+                hc.tex = 0;
+            }
+            if (!hc.tex) glGenTextures(1, &hc.tex);
+        }
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, hc.tex);
-        if (usable) return;
+        if (usable) return true;
 
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -3273,6 +3278,11 @@ void main() {
         const std::vector<uint8_t> rgba = plane_heatmap_rgba(hp);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, hp.cols, hp.rows, 0,
                      GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        if (plane_index_ >= 0) {
+            int width = 0;
+            glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
+            if (width != hp.cols) return false;
+        }
 
         hc.data_generation = data_generation_;
         hc.cmap = hp.opts.cmap;
@@ -3282,6 +3292,7 @@ void main() {
         hc.flip = flip;
         hc.rows = hp.rows;
         hc.cols = hp.cols;
+        return true;
     }
 
     void DataRenderer::draw_heatmap(const std::vector<HeatmapPlot>& heatmaps,
@@ -3302,7 +3313,10 @@ void main() {
             if (hp.rows <= 0 || hp.cols <= 0) continue;
 
             const CacheKey key{axes_index_, plane_index_, static_cast<int>(hi)};
-            ensure_heatmap_texture(heat_cache_[key], hp);
+            if (!ensure_heatmap_texture(heat_cache_[key], hp)) {
+                if (plane_index_ >= 0) plane_failed_ = true;
+                continue;
+            }
 
             // Even cells on linear axes: one quad. Otherwise the grid path.
             if (hp.mesh() || !tr.xs.linear() || !tr.ys.linear()) {
@@ -3604,8 +3618,9 @@ void main() {
         }
     };
 
-    void DataRenderer::draw_scene3d(const RenderSnapshot3D& snap, const Projector3D& proj,
+    bool DataRenderer::draw_scene3d(const RenderSnapshot3D& snap, const Projector3D& proj,
                                     const PlotRect& pr, float win_w, float win_h) {
+        plane_failed_ = false;
         struct Group { SceneOrder opaque, translucent; };
         std::map<int, Group> groups;
         for (std::size_t i = 0; i < snap.planes.size(); ++i) {
@@ -3642,6 +3657,8 @@ void main() {
         errors(snap.scatter3d, 0);
         errors(snap.lines3d, snap.scatter3d.size());
 
+        const int layers = peel_layer_count();
+        bool peel_ok = true;
         for (auto it = groups.begin(); it != groups.end(); ++it) {
             if (it != groups.begin()) {
                 begin_pass(pr, win_h); // scissor the clear to this cell; keep its colour
@@ -3651,9 +3668,14 @@ void main() {
             }
             const Group& g = it->second;
             draw_scene_pass(snap, proj, pr, win_w, win_h, ScenePass::Opaque, g.opaque);
-            if (!g.translucent.empty() && !peel_translucent3d(snap, proj, pr, win_w, win_h, g.translucent))
-                draw_sorted3d(snap, proj, pr, win_w, win_h, g.translucent);
+            if (g.translucent.empty()) continue;
+            if (layers > 0 && peel_ok)
+                peel_ok = peel_translucent3d(snap, proj, pr, win_w, win_h, g.translucent, layers);
+            // Keep drawing the window on allocation failure, but tell SVG it
+            // did not get the requested peeling. Zero layers is intentional.
+            if (layers == 0 || !peel_ok) draw_sorted3d(snap, proj, pr, win_w, win_h, g.translucent);
         }
+        return peel_ok && !plane_failed_;
     }
 
     void DataRenderer::draw_scene_pass(const RenderSnapshot3D& snap, const Projector3D& proj,
@@ -3777,14 +3799,8 @@ void main() {
         }
     }
 
-    bool DataRenderer::ensure_peel_targets(int w, int h) {
-        if (w <= 0 || h <= 0) return false;
-        // Negative size = the driver already refused; don't retry every frame.
-        if (peel_.w < 0) return false;
-        if (peel_.fbo && peel_.w == w && peel_.h == h) return true;
-
-        // Everything is sized to the plot rect, so a resize rebuilds all but the
-        // query.
+    // Everything but the query is sized to the plot rect.
+    void DataRenderer::release_peel_targets() {
         const unsigned int query = peel_.query;
         if (peel_.fbo) glDeleteFramebuffers(1, &peel_.fbo);
         if (peel_.accum_fbo) glDeleteFramebuffers(1, &peel_.accum_fbo);
@@ -3796,6 +3812,13 @@ void main() {
         if (peel_.z_tex[0]) glDeleteTextures(2, peel_.z_tex);
         peel_ = PeelTargets{};
         peel_.query = query;
+    }
+
+    bool DataRenderer::ensure_peel_targets(int w, int h) {
+        if (w <= 0 || h <= 0) return false;
+        if (peel_.fbo && peel_.w == w && peel_.h == h) return true;
+
+        release_peel_targets();
         if (!peel_.query) glGenQueries(1, &peel_.query);
 
         auto make_color = [&](unsigned int& t) {
@@ -3856,20 +3879,23 @@ void main() {
         };
         // The depth attachment and the z attachment are re-pointed every pass.
         attach(peel_.fbo, peel_.layer_tex, peel_.depth_tex[0]);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
-                               peel_.z_tex[0], 0);
-        {
-            const GLenum bufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-            glDrawBuffers(2, bufs);
+        const GLenum bufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+        glDrawBuffers(2, bufs);
+        // An allocation can fail on either half of the ping-pong pair.
+        for (int i = 0; i < 2; ++i) {
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D,
+                                   peel_.depth_tex[i], 0);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
+                                   peel_.z_tex[i], 0);
+            ok = ok && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         }
-        ok = ok && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         attach(peel_.accum_fbo, peel_.accum_tex, 0);
         attach(peel_.copy_fbo, 0, peel_.opaque_tex);
         glBindFramebuffer(GL_FRAMEBUFFER, static_cast<unsigned int>(prev_fbo));
 
         if (!ok) {
-            // Without targets, fall back to whole-object order (permanently).
-            peel_.w = peel_.h = -1;
+            // A large export must not disable peeling on the next window frame.
+            release_peel_targets();
             return false;
         }
         peel_.w = w;
@@ -3900,16 +3926,14 @@ void main() {
     // off and the depth test keeps one fragment per pixel per pass.
     bool DataRenderer::peel_translucent3d(const RenderSnapshot3D& snap,
                                           const Projector3D& proj, const PlotRect& pr,
-                                          float win_w, float win_h, const SceneOrder& order) {
-        const int layers = peel_layer_count();
-        if (layers <= 0) return false;
-
+                                          float win_w, float win_h, const SceneOrder& order,
+                                          int layers) {
         // The plot rect in framebuffer pixels, rounded as begin_pass()'s scissor.
         const float s = pixel_ratio_;
         const int ox = static_cast<int>(std::floor(pr.x * s));
         const int oy = static_cast<int>(std::floor((win_h - pr.y - pr.h) * s));
-        const int px1 = static_cast<int>(std::ceil((pr.x + pr.w) * s));
-        const int py1 = static_cast<int>(std::ceil((win_h - pr.y) * s));
+        const int px1 = cell_w_ ? cell_w_ : static_cast<int>(std::ceil((pr.x + pr.w) * s));
+        const int py1 = cell_h_ ? cell_h_ : static_cast<int>(std::ceil((win_h - pr.y) * s));
         const int w = px1 - ox, h = py1 - oy;
         if (!ensure_peel_targets(w, h)) return false;
 
@@ -3918,8 +3942,7 @@ void main() {
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
         glGetIntegerv(GL_VIEWPORT, prev_vp);
         glGetFloatv(GL_COLOR_CLEAR_VALUE, prev_clear);
-        const int fb_w = static_cast<int>(std::lround(win_w * s));
-        const int fb_h = static_cast<int>(std::lround(win_h * s));
+        const int fb_w = prev_vp[2], fb_h = prev_vp[3];
 
         // Plane rasters before the loop (see prepare_plane_rasters()).
         prepare_plane_rasters(snap.planes, proj, order.planes);
@@ -4136,9 +4159,9 @@ void main() {
                                            const PlaneRaster& raster,
                                            PlaneRasterCache& c) {
         // Rounded up: a fractional display scale (1.5) must not lose resolution.
-        const int ss = static_cast<int>(std::ceil(pixel_ratio_ > 0.0f ? pixel_ratio_ - 1e-3f : 1.0f));
-        const int rw = std::max(1, raster.w * std::max(1, ss));
-        const int rh = std::max(1, raster.h * std::max(1, ss));
+        const int ss = std::max(1, static_cast<int>(std::ceil(pixel_ratio_ - 1e-3f)));
+        const auto rw = static_cast<long long>(raster.w) * ss;
+        const auto rh = static_cast<long long>(raster.h) * ss;
 
         // Exact transform equality, as in the 2D caches.
         const bool same_tr = c.tr.xmin == raster.tr.xmin && c.tr.xmax == raster.tr.xmax
@@ -4150,10 +4173,21 @@ void main() {
                            || c.style_generation != pl.style_generation;
         if (!stale) return;
 
-        if (c.w != rw || c.h != rh || !c.tex) {
-            if (!c.tex) glGenTextures(1, &c.tex);
+        c.valid = false;
+        const bool resize = c.w != rw || c.h != rh || !c.tex;
+        if (resize) {
+            int limit = 0;
+            glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+            if (rw > limit || rh > limit) {
+                plane_failed_ = true;
+                return;
+            }
+            // Allocate a fresh texture: a failed resize could otherwise leave
+            // the old, differently sized attachment framebuffer-complete.
+            if (c.tex) glDeleteTextures(1, &c.tex);
+            glGenTextures(1, &c.tex);
             glBindTexture(GL_TEXTURE_2D, c.tex);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rw, rh, 0,
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<int>(rw), static_cast<int>(rh), 0,
                          GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
             // GL_LINEAR for the composed raster; the heatmap inside keeps
             // GL_NEAREST.
@@ -4162,8 +4196,8 @@ void main() {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             glBindTexture(GL_TEXTURE_2D, 0);
-            c.w = rw;
-            c.h = rh;
+            c.w = static_cast<int>(rw);
+            c.h = static_cast<int>(rh);
         }
         // Read the framebuffer to restore before binding anything.
         int prev_fbo = 0, prev_vp[4] = {0, 0, 0, 0};
@@ -4175,8 +4209,14 @@ void main() {
         glBindFramebuffer(GL_FRAMEBUFFER, c.fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                                GL_TEXTURE_2D, c.tex, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            glBindFramebuffer(GL_FRAMEBUFFER, static_cast<unsigned>(prev_fbo));
+            c.w = c.h = 0; // force a fresh allocation next time
+            plane_failed_ = true;
+            return;
+        }
         // No depth attachment: the contents are a fixed-order painter's stack.
-        glViewport(0, 0, rw, rh);
+        glViewport(0, 0, c.w, c.h);
         glDisable(GL_SCISSOR_TEST);
 
         // Transparent black, so the quad composites as a decal.
@@ -4185,9 +4225,22 @@ void main() {
 
         // Premultiplied accumulation from straight-alpha sources: alpha must
         // accumulate coverage (see begin_pass()).
+        // The sheet's scissor must match its rounded-up viewport, not the
+        // fractional display or export scale of the scene it will land in.
+        const float scene_ratio = pixel_ratio_;
+        const int scene_w = cell_w_, scene_h = cell_h_;
+        set_pixel_ratio(static_cast<float>(ss));
         plane_index_ = plane_index;
+        const bool earlier_failure = plane_failed_;
+        plane_failed_ = false;
         draw_plots(pl.sheet, raster.tr, {0.0f, 0.0f, raster.tr.pw, raster.tr.ph});
+        // A rejected source leaves the other plots drawable. Retry this sheet
+        // next frame, but keep the failure for SVG's document-wide fallback.
+        c.valid = true;
+        c.data_generation = plane_failed_ ? 0 : data_generation_;
+        plane_failed_ = earlier_failure || plane_failed_;
         plane_index_ = -1;
+        set_pixel_ratio(scene_ratio, scene_w, scene_h);
 
         glBindFramebuffer(GL_FRAMEBUFFER, static_cast<unsigned>(prev_fbo));
         glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
@@ -4195,9 +4248,7 @@ void main() {
         else glDisable(GL_SCISSOR_TEST);
 
         c.tr = raster.tr;
-        c.data_generation = data_generation_;
         c.style_generation = pl.style_generation;
-        c.valid = true;
     }
 
     // -------------------------------------------------------------------------

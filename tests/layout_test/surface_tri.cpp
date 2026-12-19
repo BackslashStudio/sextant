@@ -219,7 +219,7 @@ namespace lt {
             const std::vector<double> my{2.0, 2.0, 6.0};
             const std::vector<double> mz{2.0, 2.0, 6.0};
             a2->surface_tri(mx, my, mz, std::vector<std::uint32_t>{0, 1, 2});
-            f2->savefig("surface_tri_box.svg");
+            f2->savefig_svg("surface_tri_box.svg", SvgExportOptions{}.vectorize());
             std::ifstream f("surface_tri_box.svg");
             const std::string svg((std::istreambuf_iterator<char>(f)),
                                   std::istreambuf_iterator<char>());
@@ -641,7 +641,7 @@ namespace lt {
         // the parent's compressed ramp).
         {
             const FigureSnapshot fs = build(0.45f);
-            export_figure_svg(fs, "surface_tri_grad.svg", W, H);
+            export_figure_svg(fs, "surface_tri_grad.svg", W, H, SvgExportOptions{}.vectorize());
             std::ifstream f("surface_tri_grad.svg");
             const std::string svg((std::istreambuf_iterator<char>(f)),
                                   std::istreambuf_iterator<char>());
@@ -1236,7 +1236,7 @@ namespace lt {
                 auto f2 = Figure::create({.width = 420, .height = 340});
                 auto a2 = f2->add_subplot3d(1, 1, 1);
                 a2->surface_tri(x, y, z, PlaneOrientation::XY, c);
-                f2->savefig("surface_tri_delaunay.svg");
+                f2->savefig_svg("surface_tri_delaunay.svg", SvgExportOptions{}.vectorize());
                 std::ifstream f("surface_tri_delaunay.svg");
                 const std::string svg((std::istreambuf_iterator<char>(f)),
                                       std::istreambuf_iterator<char>());

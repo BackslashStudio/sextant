@@ -56,19 +56,9 @@ namespace sextant {
     }
 
     std::future<WindowThread::ExportResult>
-    WindowThread::submit_rgba_export(const FigureSnapshot& snap,
-                                     int width, int height, int supersample,
-                                     int peel_layers,
-                                     const FigureMeasure* on_screen,
-                                     float scale) {
+    WindowThread::submit_rgba_export(ExportDraw draw) {
         ExportJob job;
-        job.snap = &snap;
-        job.on_screen = on_screen;
-        job.width = width;
-        job.height = height;
-        job.supersample = supersample;
-        job.peel_layers = peel_layers;
-        job.scale = scale;
+        job.draw = std::move(draw);
         auto fut = job.result.get_future();
 
         // A submit from the loop thread would wait on itself; report un-serviced.
@@ -95,9 +85,7 @@ namespace sextant {
             ExportResult r;
             r.serviced = true;
             try {
-                r.image = render_figure_rgba(dev, data, *job.snap,
-                                             job.width, job.height, job.supersample,
-                                             job.peel_layers, job.on_screen, job.scale);
+                r.image = job.draw(dev, data);
             } catch (...) {
                 r.error = std::current_exception();
             }

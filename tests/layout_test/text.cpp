@@ -416,7 +416,7 @@ namespace lt {
             auto snap = fi.host_frame();
             const CellLayout c = compute_figure_layout(*snap, 500, 400).cells[0];
             return std::pair{plan_texts3d(snap->axes[0].snap3d()->texts, c.box3d->proj, c.frame),
-                             render_figure_svg(*snap, 500, 400)};
+                             render_figure_svg(*snap, 500, 400, SvgExportOptions{}.vectorize())};
         };
         const auto [near_plan, near_svg] = layout_at(1.0);
         const auto [far_plan, far_svg] = layout_at(0.5);
@@ -445,7 +445,8 @@ namespace lt {
         ax3->text("c", 0.5, 0.5, 0.5);
         auto& fi = detail::FigureAccess::impl(*fig);
         auto s0 = fi.host_frame();
-        const std::string before = render_figure_svg(*s0, 640, 360);
+        const auto opts = SvgExportOptions{}.vectorize();
+        const std::string before = render_figure_svg(*s0, 640, 360, opts);
 
         TextContent moved;
         moved.text = "moved";
@@ -486,7 +487,7 @@ namespace lt {
               && ax3->text_data(0).text == "c3",
               "text edits: the journal replays them onto the live axes");
         fi.apply_edits(inv);
-        check(render_figure_svg(*fi.snapshot_box.load(), 640, 360) == before,
+        check(render_figure_svg(*fi.snapshot_box.load(), 640, 360, opts) == before,
               "text edits: the inverse restores the picture");
 
         // A stale op (made before set_text_data) is dropped.

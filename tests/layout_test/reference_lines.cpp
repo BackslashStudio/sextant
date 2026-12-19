@@ -890,7 +890,7 @@ namespace lt {
 
         // The raster and the SVG scene.
         fig->savefig("plane_axspan.png");
-        fig->savefig_svg("plane_axspan.svg");
+        fig->savefig_svg("plane_axspan.svg", SvgExportOptions{}.vectorize());
         Png png("plane_axspan.png");
         std::size_t red = 0, blue = 0;
         for (int y = 0; y < png.h; ++y)

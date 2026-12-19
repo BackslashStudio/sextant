@@ -411,6 +411,7 @@ namespace sextant {
 
         // Export bounds (0 = automatic): SvgExportOptions::max_splits and
         // PngExportOptions::peel_layers. Only the current format's field is shown.
+        bool vectorize = false;
         int max_splits = 0;
         int peel_layers = 0;
 

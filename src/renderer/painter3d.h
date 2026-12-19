@@ -119,6 +119,7 @@ namespace sextant {
         // Set only for split pieces: the pixel ring to draw (bars, surfaces), or
         // the clip outline (planes, since an <image> can't be cut).
         std::vector<float> xy;
+        int zorder = 0; // interleave whole raster groups without reordering pieces
     };
 
     // The whole scene in one back-to-front emission order, splitting where needed.

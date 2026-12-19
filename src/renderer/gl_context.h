@@ -28,6 +28,10 @@ namespace sextant {
         // Where the platform cannot, this falls back to a hidden window, which is
         // what `visible = false` has always been.
         bool headless = false;
+
+        // An export with a CPU fallback need not wait for another thread to
+        // make a hidden window if native offscreen creation is unavailable.
+        bool require_local = false;
     };
 
     // One GL context to draw on, made current on the thread that will draw:

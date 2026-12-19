@@ -78,15 +78,11 @@ public:
         RgbaImage          image;
     };
 
-    // Render `snap` to pixels on this thread's GL context, once per frame after
-    // render_fn_ (outside FrameStats); the caller encodes them. `snap` is
-    // borrowed and must outlive the future.
-    std::future<ExportResult> submit_rgba_export(const FigureSnapshot& snap,
-                                                int width, int height,
-                                                int supersample,
-                                                int peel_layers = 0,
-                                                const FigureMeasure* on_screen = nullptr,
-                                                float scale = 1.0f);
+    // Render a PNG or an SVG group on this thread's GL context after render_fn_
+    // (outside FrameStats). The caller owns the inputs until the future is ready
+    // and encodes the pixels itself.
+    using ExportDraw = std::function<RgbaImage(RenderDevice&, DataRenderer&)>;
+    std::future<ExportResult> submit_rgba_export(ExportDraw draw);
 
 private:
     void thread_main();
@@ -98,11 +94,7 @@ private:
     void retire_pending_exports();
 
     struct ExportJob {
-        const FigureSnapshot*      snap = nullptr;
-        const FigureMeasure*       on_screen = nullptr;   // borrowed, as `snap` is
-        int                        width = 0, height = 0, supersample = 1;
-        int                        peel_layers = 0;
-        float                      scale = 1.0f;          // dpi / 96
+        ExportDraw draw;
         std::promise<ExportResult> result;
     };
 

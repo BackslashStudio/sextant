@@ -763,7 +763,7 @@ namespace {
             std::vector<double> t;
             for (int rep = 0; rep < 3; ++rep) {
                 const auto t0 = Clock::now();
-                fig->savefig("perf_newell.svg");
+                fig->savefig_svg("perf_newell.svg", sextant::SvgExportOptions{}.vectorize());
                 t.push_back(ms_since(t0));
             }
             std::sort(t.begin(), t.end());
@@ -888,7 +888,8 @@ namespace {
             std::vector<double> t;
             for (int r = 0; r < 3; ++r) {
                 const auto t0 = Clock::now();
-                rep = fig->savefig_svg("perf_newell_gallery.svg", {.max_splits = budget});
+                rep = fig->savefig_svg("perf_newell_gallery.svg",
+                                       sextant::SvgExportOptions{.max_splits = budget}.vectorize());
                 t.push_back(ms_since(t0));
             }
             std::sort(t.begin(), t.end());

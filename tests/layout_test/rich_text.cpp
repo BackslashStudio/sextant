@@ -361,8 +361,9 @@ namespace lt {
             ax->text("$\\Delta T_{\\mathrm{max}} = 3.2 \\pm 0.1\\,\\mathrm{K}$", 0.05, 0.45, big);
             ax->text("$\\sin(\\omega t) \\rightarrow \\infty$  $f'(x)$  $\\text{rate}_{\\text{in}}$", 0.05, 0.25, big);
             fig->savefig("rich_text.png");
-            fig->savefig("rich_text.svg");
-            const std::string svg = fig->render_svg().svg;
+            const auto opts = SvgExportOptions{}.vectorize();
+            fig->savefig_svg("rich_text.svg", opts);
+            const std::string svg = fig->render_svg(opts).svg;
             // Greek letters only reach the file through the rich path.
             for (const char* g: {"\xCE\xB1", "\xCE\xB2", "\xCE\xB3", "\xCE\xB4", "\xCF\xB5", "\xCE\xB6", "\xCE\xB7"})
                 check(svg.find(std::string(">") + g + "</tspan>") != std::string::npos,

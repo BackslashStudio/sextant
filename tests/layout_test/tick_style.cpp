@@ -392,7 +392,7 @@ namespace lt {
             s3.ztick_linewidth = 3.0f;
             ax->set_axes_style(s3);
             const RgbaImage im = fig->render_rgba();
-            const std::string svg = fig->render_svg().svg;
+            const std::string svg = fig->render_svg(SvgExportOptions{}.vectorize()).svg;
             check(count_in(im, 0, 0, W, H, 255, 0, 0) > 20 && count(svg, "rgb(255,0,0)") > 0,
                   "3D ticks: the z marks draw in ztick_color (PNG and SVG)");
         }

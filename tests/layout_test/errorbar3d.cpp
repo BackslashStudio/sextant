@@ -114,10 +114,10 @@ namespace lt {
         {
             auto a = Figure::create({.width = 320, .height = 260});
             a->add_subplot3d(1, 1, 1)->scatter3d(x, y, z);
-            a->savefig("eb3d_none.svg");
+            a->savefig_svg("eb3d_none.svg", SvgExportOptions{}.vectorize());
             auto b = Figure::create({.width = 320, .height = 260});
             b->add_subplot3d(1, 1, 1)->scatter3d(x, y, z, ErrorBar3D{});
-            b->savefig("eb3d_empty.svg");
+            b->savefig_svg("eb3d_empty.svg", SvgExportOptions{}.vectorize());
             check(read_text("eb3d_none.svg") == read_text("eb3d_empty.svg"),
                   "api: an empty ErrorBar3D produces the same SVG as none at all");
         }
@@ -129,7 +129,7 @@ namespace lt {
             Scatter3DOptions o;
             o.errorbar.color = Color{0.0f, 0.6f, 0.0f, 1.0f};
             fig->add_subplot3d(1, 1, 1)->scatter3d(x, y, z, {.z_cap_lo = e3}, o);
-            fig->savefig("eb3d_public.svg");
+            fig->savefig_svg("eb3d_public.svg", SvgExportOptions{}.vectorize());
             const std::string svg = read_text("eb3d_public.svg");
             check(count_elements(svg, "<line ", "stroke=\"rgb(0,153,0)\"") == 9,
                   "api: scatter3d draws a stem and two caps per point through the public API");
@@ -138,7 +138,7 @@ namespace lt {
             Line3DOptions lo;
             lo.errorbar.color = Color{0.0f, 0.6f, 0.0f, 1.0f};
             fig2->add_subplot3d(1, 1, 1)->line3d(x, y, z, {.x_cap_hi = e3}, lo);
-            fig2->savefig("eb3d_public_line.svg");
+            fig2->savefig_svg("eb3d_public_line.svg", SvgExportOptions{}.vectorize());
             check(count_elements(read_text("eb3d_public_line.svg"), "<line ",
                                  "stroke=\"rgb(0,153,0)\"") == 9,
                   "api: and so does line3d");
@@ -482,7 +482,7 @@ namespace lt {
                 s3->camera.azimuth = -55.0;
                 s3->camera.elevation = 24.0;
                 s3->scatter3d.push_back(s);
-                export_figure_svg(fs, path, W, H);
+                export_figure_svg(fs, path, W, H, SvgExportOptions{}.vectorize());
                 return read_text(path);
             };
 

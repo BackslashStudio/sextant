@@ -559,7 +559,7 @@ namespace lt {
                 DataRenderer data;
                 export_figure_png(dev, data, fs, stem + ".png", W, H, 1);
             }
-            export_figure_svg(fs, stem + ".svg", W, H);
+            export_figure_svg(fs, stem + ".svg", W, H, SvgExportOptions{}.vectorize());
         };
 
         auto read_file = [](const std::string& p) {
@@ -998,7 +998,7 @@ namespace lt {
                   && ax->box_visible(PlaneOrientation::ZX) && !ax->xaxis_visible(),
               "3D: set_box_visible(true) is the panes only");
         {
-            const std::string svg = fig->render_svg().svg;
+            const std::string svg = fig->render_svg(SvgExportOptions{}.vectorize()).svg;
             check(svg.find("<polyline") == std::string::npos,
                   "3D all axes off: no grid, axis line or tick mark reaches the SVG");
         }

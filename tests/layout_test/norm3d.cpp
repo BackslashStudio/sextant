@@ -65,7 +65,7 @@ namespace lt {
                 DataRenderer data;
                 export_figure_png(dev, data, fs, stem + ".png", W, H, 1);
             }
-            export_figure_svg(fs, stem + ".svg", W, H);
+            export_figure_svg(fs, stem + ".svg", W, H, SvgExportOptions{}.vectorize());
             Image im;
             int comp = 0;
             unsigned char* p = stbi_load((stem + ".png").c_str(), &im.w, &im.h, &comp, 4);

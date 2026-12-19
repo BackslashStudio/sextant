@@ -170,7 +170,8 @@ namespace lt {
             auto pl = ax3->plane(PlaneOrientation::XY, 0.5);
             const std::vector<double> x{0.2, 0.5, 0.8}, y{0.5, 0.5, 0.5};
             pl->line(x, y, blue(MarkerStyle::None));
-            const std::string none = fig->render_svg().svg;
+            const auto opts = SvgExportOptions{}.vectorize();
+            const std::string none = fig->render_svg(opts).svg;
             const std::size_t ink_none = ink(fig->render_rgba(), 0, 0, 255, 60);
             LineOptions o = pl->line_options(0);
             o.marker = MarkerStyle::Circle;
@@ -178,7 +179,7 @@ namespace lt {
             const std::size_t ink_marked = ink(fig->render_rgba(), 0, 0, 255, 60);
             check(ink_marked > ink_none + 3 * 20, "Plane2D: markers drawn on the GPU (" + std::to_string(ink_none) + " -> " +
                                                         std::to_string(ink_marked) + ")");
-            check(fig->render_svg().svg.size() > none.size(), "Plane2D: markers in the SVG");
+            check(fig->render_svg(opts).svg.size() > none.size(), "Plane2D: markers in the SVG");
         }
     }
 } // namespace lt

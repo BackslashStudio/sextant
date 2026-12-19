@@ -38,9 +38,9 @@ namespace sextant {
 namespace {
 
 // Pass the export's warning to the message handler, so a caller who ignores
-// SvgSaveReport still hears about a misordered picture. Silent when exact.
+// SvgSaveReport still hears about misordering, fallback and ignored rules.
 void warn_if_inexact(std::string_view path, const SvgSaveReport& r) {
-    if (r.scene_order_exact || r.warning.empty()) return;
+    if (r.warning.empty()) return;
     emit_message(std::string(path) + ": " + r.warning);
 }
 
@@ -444,13 +444,9 @@ void Figure::Impl::resolve_live_save_size(Figure& fig, int& w, int& h) {
     if (h <= 0) h = opts.height;
 }
 
-std::optional<RgbaImage> Figure::Impl::render_via_window(const FigureSnapshot& fsnap,
-                                                         int w, int h, int peel_layers,
-                                                         const FigureMeasure* on_screen,
-                                                         float scale) {
+std::optional<RgbaImage> Figure::Impl::render_via_window(WindowThread::ExportDraw draw) {
     if (!open.load() || !window_thread) return std::nullopt;
-    auto fut = window_thread->submit_rgba_export(fsnap, w, h, opts.supersample,
-                                                 peel_layers, on_screen, scale);
+    auto fut = window_thread->submit_rgba_export(std::move(draw));
     WindowThread::ExportResult r = fut.get();
     if (!r.serviced) return std::nullopt;
     if (r.error) std::rethrow_exception(r.error);
@@ -468,23 +464,50 @@ RgbaImage Figure::Impl::render_rgba(int peel_layers, float scale, int w, int h) 
     ensure_any_axes();
     const FigureSnapshot fsnap = build_figure_snapshot();
     const auto on_screen = on_screen_measure();
-    if (auto img = render_via_window(fsnap, w, h, peel_layers, on_screen.get(), scale))
-        return std::move(*img);
+    const auto draw = [&fsnap, w, h, ss = opts.supersample, peel_layers, on_screen, scale]
+                      (RenderDevice& dev, DataRenderer& data) {
+        return render_figure_rgba(dev, data, fsnap, w, h, ss, peel_layers, on_screen.get(), scale);
+    };
+    if (auto img = render_via_window(draw)) return std::move(*img);
 
     GLContext    ctx({ .width=w, .height=h, .title="", .visible=false, .resizable=false,
                        .headless=true });
     RenderDevice dev;   // on ctx, current since its construction
     DataRenderer data;
-    return render_figure_rgba(dev, data, fsnap, w, h, opts.supersample,
-                              peel_layers, on_screen.get(), scale);
+    return draw(dev, data);
 }
 
 SvgRender Figure::Impl::render_svg(const SvgExportOptions& o, int w, int h) {
     ensure_any_axes();
     const FigureSnapshot fsnap = build_figure_snapshot();
     const auto on_screen = on_screen_measure();
+    // Acquire GL lazily: a 2D or all-vector document never touches it. Reuse
+    // one headless context across all groups if there is no window to service us.
+    std::optional<GLContext> ctx;
+    std::optional<DataRenderer> data;
+    SvgRasterContext raster;
+    raster.dpi = opts.dpi;
+    for (const auto& slot : slots) raster.axes.push_back(slot.as3d());
+    raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) -> RgbaImage {
+        const auto draw = [&group, &proj, dpi, ss = opts.supersample](DataRenderer& renderer) {
+            return render_svg_group(renderer, group, proj, dpi, ss);
+        };
+        if (!ctx) {
+            if (auto img = render_via_window([draw](RenderDevice&, DataRenderer& renderer) {
+                    return draw(renderer);
+                })) return std::move(*img);
+            try {
+                ctx.emplace(GLContextOptions{.width = w, .height = h, .title = "", .visible = false,
+                                             .resizable = false, .headless = true, .require_local = true});
+            } catch (const std::runtime_error&) {
+                return {}; // no context: retry the entire document in vector mode
+            }
+            data.emplace();
+        }
+        return draw(*data);
+    };
     SvgRender r;
-    r.svg = render_figure_svg(fsnap, w, h, o, &r.report, on_screen.get());
+    r.svg = render_figure_svg(fsnap, w, h, o, &r.report, on_screen.get(), raster);
     return r;
 }
 

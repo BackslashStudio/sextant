@@ -1936,7 +1936,17 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
 
     std::vector<char> plane_done(d.planes3d.size(), 0);
     std::size_t clip_seq = 0;
+    auto image = d.raster3d.begin();
+    const auto emit_image = [&] {
+        const auto& frame = d.layout.frame;
+        o << "  <image x=\"" << frame.x << "\" y=\"" << frame.y
+          << "\" width=\"" << frame.w << "\" height=\"" << frame.h
+          << "\" preserveAspectRatio=\"none\" xlink:href=\"data:image/png;base64,"
+          << base64_encode(image->second) << "\"/>\n";
+        ++image;
+    };
     for (const ScenePaint& s : d.scene3d) {
+        while (image != d.raster3d.end() && image->first < s.zorder) emit_image();
         switch (s.kind) {
             case ScenePaint::Kind::Bar: {
                 if (s.index >= d.bars3d.size()) break;
@@ -2174,6 +2184,7 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
             }
         }
     }
+    while (image != d.raster3d.end()) emit_image();
     // A plane whose quad degenerated (edge-on or near-clipped) is not in the
     // order, but its contents are still emitted.
     for (std::size_t i = 0; i < d.planes3d.size(); ++i)

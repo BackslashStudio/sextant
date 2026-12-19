@@ -333,7 +333,7 @@ namespace lt {
             RenderDevice dev;
             DataRenderer data;
             const RgbaImage im = render_figure_rgba(dev, data, fs3, W, H);
-            const std::string svg3 = render_figure_svg(fs3, W, H);
+            const std::string svg3 = render_figure_svg(fs3, W, H, SvgExportOptions{}.vectorize());
             check(im.width == W && count(svg3, "<image") >= 1, "plane: a contourf and a contour render (GL and SVG)");
         }
 

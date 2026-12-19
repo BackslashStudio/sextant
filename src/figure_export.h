@@ -33,19 +33,32 @@ void export_figure_png(RenderDevice& dev, DataRenderer& data,
 // `on_screen` (LayoutStore::load()) keeps an open window's measured layout;
 // null lays the figure out afresh.
 
-// SVG export, CPU only. `report`, if given, says whether a painter bound was hit.
+class Projector3D;
+// The caller owns the GL context. No provider (or an empty result) means
+// vector fallback. Handles are in snapshot order, for resolving builder rules.
+struct SvgRasterContext {
+    float dpi = 96.0f;
+    std::vector<const Axes3D*> axes{};
+    std::function<RgbaImage(const RenderSnapshot3D&, const Projector3D&, float)> draw{};
+};
+
+// Render only a group's data on the current context, with straight alpha for SVG.
+RgbaImage render_svg_group(DataRenderer& data, const RenderSnapshot3D& group,
+                           const Projector3D& proj, float dpi, int supersample);
 std::string render_figure_svg(const FigureSnapshot& fsnap,
                               int width, int height,
                               const SvgExportOptions& opts = {},
                               SvgSaveReport* report = nullptr,
-                              const FigureMeasure* on_screen = nullptr);
+                              const FigureMeasure* on_screen = nullptr,
+                              const SvgRasterContext& raster = {});
 
 // render_figure_svg() written to `path`, byte for byte.
 void export_figure_svg(const FigureSnapshot& fsnap, std::string_view path,
                        int width, int height,
                        const SvgExportOptions& opts = {},
                        SvgSaveReport* report = nullptr,
-                       const FigureMeasure* on_screen = nullptr);
+                       const FigureMeasure* on_screen = nullptr,
+                       const SvgRasterContext& raster = {});
 
 // A save asked for in the window (the Save dialog's result), with
 // every size resolved: the figure size in logical pixels, never <= 0.
@@ -55,11 +68,12 @@ struct SaveRequest {
     int height = 0;
     int max_splits = 0;  // SvgExportOptions::max_splits (0 = automatic)
     int peel_layers = 0; // PngExportOptions::peel_layers (0 = automatic)
+    bool vectorize = false; // SVG: use the vector painter for every group
 };
 
 // What a save did. `written`: the file is there; if not, `warning` says why.
 // `exact`: false when an SVG gave up ordering part of a 3D scene (written all
-// the same), with the exporter's sentence in `warning`.
+// the same). `warning` also reports raster fallback even if order is exact.
 struct SaveResult {
     bool written = false;
     bool exact = true;

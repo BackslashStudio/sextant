@@ -75,7 +75,7 @@ namespace lt {
         const std::vector<double> u{0, 1}, v{0, 1}, h{1, 2, 3, 4};
         ax->bar3d(PlaneOrientation::XY, u, v, h);
 
-        fig->savefig("plane_ingest.svg");
+        fig->savefig_svg("plane_ingest.svg", SvgExportOptions{}.vectorize());
         std::ifstream f("plane_ingest.svg", std::ios::binary);
         const std::string svg((std::istreambuf_iterator<char>(f)),
                               std::istreambuf_iterator<char>());
@@ -383,7 +383,7 @@ namespace lt {
               "hoist: and figure_size_for_frame() inverts the carve for a 3D cell too");
 
         // Both outputs draw it beside the frame.
-        export_figure_svg(with, "plane_colorbar.svg", W, H);
+        export_figure_svg(with, "plane_colorbar.svg", W, H, SvgExportOptions{}.vectorize());
         std::ifstream f("plane_colorbar.svg", std::ios::binary);
         const std::string svg((std::istreambuf_iterator<char>(f)),
                               std::istreambuf_iterator<char>());
@@ -446,7 +446,7 @@ namespace lt {
         ax3->plane(PlaneOrientation::XY, 0.0)
                 ->heatmap(std::vector<double>(4, 0.5), 2, 2, {0.0, 1.0}, {0.0, 1.0}, cb);
         ax3->set_colorbar_style(big);
-        fig->savefig("axes3d_colorbar_style.svg");
+        fig->savefig_svg("axes3d_colorbar_style.svg", SvgExportOptions{}.vectorize());
         std::ifstream sf("axes3d_colorbar_style.svg", std::ios::binary);
         const std::string svg((std::istreambuf_iterator<char>(sf)),
                               std::istreambuf_iterator<char>());

@@ -14,7 +14,10 @@
 #include "output/svg_writer.h"
 #include "messages.h"
 #include "rich_text.h"
+#include <glad/glad.h>
 #include <algorithm>
+#include <map>
+#include <optional>
 #include <cmath>
 #include <exception>
 #include <stdexcept>
@@ -40,7 +43,153 @@ FigureLayout layout_for_export(const FigureSnapshot& fsnap, const FigureMeasure*
     if (!on_screen) return compute_figure_layout(fsnap, width, height);
     return compute_figure_layout(fsnap, measure_figure(fsnap, on_screen), width, height);
 }
+
+void svg_warning(SvgSaveReport* report, const std::string& message) {
+    if (!report) return;
+    if (!report->warning.empty()) report->warning += "; ";
+    report->warning += message;
+}
+
+// Overwriting at each scope preserves call order without letting a broader
+// rule erase a narrower one. Zero denotes vector, including an explicit override.
+struct SvgModes {
+    float figure;
+    struct Cell {
+        std::optional<float> axes;
+        std::map<int, float> groups;
+    };
+    std::map<std::size_t, Cell> cells;
+
+    SvgModes(const SvgExportOptions& opts, const SvgRasterContext& raster, SvgSaveReport* report)
+        : figure(2 * raster.dpi) {
+        for (const auto& rule : opts.rules) {
+            if (!std::isfinite(rule.dpi) || rule.dpi < 0)
+                throw std::invalid_argument("SVG: rule dpi must be zero (vector) or finite and positive");
+            if (!rule.axes) {
+                figure = rule.dpi;
+                continue;
+            }
+            const auto ax = rule.axes->lock();
+            const auto it = std::find(raster.axes.begin(), raster.axes.end(), ax.get());
+            if (!ax || it == raster.axes.end()) {
+                svg_warning(report, "SVG: ignored a rule for an axes not in this figure");
+                continue;
+            }
+            auto& cell = cells[static_cast<std::size_t>(it - raster.axes.begin())];
+            if (rule.zorder) cell.groups[*rule.zorder] = rule.dpi;
+            else cell.axes = rule.dpi;
+        }
+    }
+
+    float dpi(std::size_t i, int z) const {
+        const auto it = cells.find(i);
+        if (it == cells.end()) return figure;
+        const auto& cell = it->second;
+        const auto group = cell.groups.find(z);
+        return group == cell.groups.end() ? cell.axes.value_or(figure) : group->second;
+    }
+};
+
+// Only data is partitioned. The projection, contours, furniture and annotations
+// all come from the unsliced snapshot, including when the outputs are mixed.
+struct SvgGroup {
+    float dpi = 0;
+    RenderSnapshot3D data;
+};
+
+// Leave the original vector path (including its plot indices) untouched when
+// all groups are vector or GL is unavailable. A mixed scene needs only its
+// vector plots in the painter, never a polygon per cell of a raster mesh.
+std::optional<RenderSnapshot3D> rasterize_groups(const RenderSnapshot3D& scene, std::size_t i,
+                                               const SvgModes& modes, const SvgRasterContext& raster,
+                                               SvgAxesData& sd, bool& unavailable) {
+    std::map<int, SvgGroup> groups;
+    const auto visit = [&](auto f) {
+        f(&RenderSnapshot3D::bars3d);
+        f(&RenderSnapshot3D::surfaces);
+        f(&RenderSnapshot3D::surface_tri);
+        f(&RenderSnapshot3D::scatter3d);
+        f(&RenderSnapshot3D::lines3d);
+        f(&RenderSnapshot3D::quivers3d);
+        f(&RenderSnapshot3D::planes);
+    };
+    visit([&](auto member) {
+        for (const auto& plot : scene.*member) {
+            if (!object_shown(plot)) continue;
+            if constexpr (requires { plot.sheet; }) {
+                if (!plane_drawn(plot)) continue;
+            }
+            const int z = plot.opts.zorder;
+            const float dpi = modes.dpi(i, z);
+            if (dpi == 0) continue;
+            auto& group = groups[z];
+            group.dpi = dpi;
+            (group.data.*member).push_back(plot);
+        }
+    });
+    if (groups.empty()) return std::nullopt;
+
+    const auto& frame = sd.layout.frame;
+    const PlotRect local{0, 0, frame.w, frame.h};
+    const Projector3D proj(sd.layout.box3d->proj.transform(), scene.camera, local, scene.box_style.margin);
+    for (const auto& [z, group] : groups) {
+        const auto img = raster.draw ? raster.draw(group.data, proj, group.dpi) : RgbaImage{};
+        if (img.pixels.empty()) {
+            unavailable = true;
+            return std::nullopt;
+        }
+        sd.raster3d.emplace(z, write_png_to_memory(img.width, img.height, img.pixels));
+    }
+    RenderSnapshot3D vectors;
+    visit([&](auto member) {
+        for (const auto& plot : scene.*member)
+            if (!groups.contains(plot.opts.zorder)) (vectors.*member).push_back(plot);
+    });
+    return vectors;
+}
 } // namespace
+
+RgbaImage render_svg_group(DataRenderer& data, const RenderSnapshot3D& group,
+                           const Projector3D& proj, float dpi, int supersample) {
+    const auto& frame = proj.frame();
+    const float scale = dpi / 96.0f;
+    int limit = 0;
+    glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &limit);
+    const auto pixels = [&](float extent) {
+        const float n = extent * scale;
+        if (!std::isfinite(n) || n > limit / std::clamp(supersample, 1, kMaxSupersample))
+            throw std::invalid_argument("SVG: raster group exceeds the GL renderbuffer size limit");
+        return std::max(1, static_cast<int>(std::lround(n)));
+    };
+    FboReadback fbo(pixels(frame.w), pixels(frame.h), supersample);
+    fbo.bind();
+    // The SVG maps the entire image onto the logical frame. Both passes
+    // must use these same rounded dimensions, not round again at sample scale.
+    glViewport(0, 0, fbo.render_width(), fbo.render_height());
+    glDisable(GL_SCISSOR_TEST);
+    glDepthMask(GL_TRUE);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    data.set_pixel_ratio(scale * fbo.supersample(), fbo.render_width(), fbo.render_height());
+    // The group's plot indices are local, not keys into the window's caches.
+    data.set_frame_key(next_snapshot_generation(), 0);
+    if (!data.draw_scene3d(group, proj, frame, frame.w, frame.h)) {
+        fbo.unbind();
+        return {};
+    }
+    RgbaImage img{fbo.width(), fbo.height(), fbo.read_pixels()};
+    fbo.unbind();
+    // Filter in premultiplied space first. PNG consumers apply alpha themselves.
+    for (std::size_t k = 0; k < img.pixels.size(); k += 4) {
+        const int a = img.pixels[k + 3];
+        if (a == 0 || a == 255) continue;
+        for (std::size_t c = 0; c < 3; ++c) {
+            auto& value = img.pixels[k + c];
+            value = static_cast<std::uint8_t>(std::min(255, (value * 255 + a / 2) / a));
+        }
+    }
+    return img;
+}
 
 RgbaImage render_figure_rgba(RenderDevice& dev, DataRenderer& data,
                              const FigureSnapshot& fsnap,
@@ -75,8 +224,8 @@ void export_figure_png(RenderDevice& dev, DataRenderer& data,
 void export_figure_svg(const FigureSnapshot& fsnap, std::string_view path,
                        int width, int height,
                        const SvgExportOptions& opts, SvgSaveReport* report,
-                       const FigureMeasure* on_screen) {
-    write_file(path, render_figure_svg(fsnap, width, height, opts, report, on_screen),
+                       const FigureMeasure* on_screen, const SvgRasterContext& raster) {
+    write_file(path, render_figure_svg(fsnap, width, height, opts, report, on_screen, raster),
                "write_svg");
 }
 
@@ -92,14 +241,17 @@ SaveResult perform_save(RenderDevice& dev, DataRenderer& data,
         const auto ext = (dot == std::string::npos) ? "" : path.substr(dot);
         if (ext == ".svg" || ext == ".SVG") {
             SvgSaveReport report;
-            export_figure_svg(fsnap, path, req.width, req.height,
-                              { .max_splits = static_cast<std::size_t>(std::max(0, req.max_splits)) },
-                              &report, on_screen);
-            // The file is written either way.
-            if (!report.scene_order_exact) {
-                res.exact   = false;
-                res.warning = report.warning;
-            }
+            SvgExportOptions opts{.max_splits = static_cast<std::size_t>(std::max(0, req.max_splits))};
+            if (req.vectorize) opts.vectorize();
+            SvgRasterContext raster;
+            raster.dpi = png_scale * 96.0f;
+            raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
+                return render_svg_group(data, group, proj, dpi, supersample);
+            };
+            export_figure_svg(fsnap, path, req.width, req.height, opts, &report, on_screen, raster);
+            // A vector fallback can have exact order and still merit a warning.
+            res.exact = report.scene_order_exact;
+            res.warning = std::move(report.warning);
         } else if (ext == ".png" || ext == ".PNG") {
             export_figure_png(dev, data, fsnap, path, req.width, req.height,
                               supersample, req.peel_layers, on_screen, png_scale);
@@ -118,15 +270,13 @@ SaveResult perform_save(RenderDevice& dev, DataRenderer& data,
     return res;
 }
 
-std::string render_figure_svg(const FigureSnapshot& fsnap,
-                              int width, int height,
-                              const SvgExportOptions& opts, SvgSaveReport* report,
-                              const FigureMeasure* on_screen) {
-    // FigureOptions::mathtext for every label measured and written below.
-    const MathTextScope math(fsnap.mathtext, fsnap.math_font);
-    // Same layout call as render_frame().
-    const FigureLayout layout = layout_for_export(fsnap, on_screen, width, height);
-
+namespace {
+// A failed raster invalidates all earlier cells, including their painter stats.
+// A null modes pointer requests the original all-vector path.
+std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const FigureLayout& layout,
+                                       int width, int height, const SvgExportOptions& opts,
+                                       SvgSaveReport* report, const SvgRasterContext& raster,
+                                       const SvgModes* modes) {
     SvgFigureData fd;
     fd.width  = width;
     fd.height = height;
@@ -145,14 +295,19 @@ std::string render_figure_svg(const FigureSnapshot& fsnap,
             // Same plan_box3d() call as render_frame(), so both outputs agree.
             const Box3DLayout& b = *sd.layout.box3d;
             sd.box3d           = plan_box3d(b.proj, *s3, b.xticks, b.yticks, b.zticks, b.minors);
-            sd.bars3d          = plan_bars3d(b.proj, s3->bars3d);
-            sd.surfaces3d      = plan_surfaces3d(b.proj, s3->surfaces);
-            sd.planes3d        = plan_planes3d(b.proj, s3->planes);
-            sd.markers3d       = plan_scatter3d(b.proj, s3->scatter3d);
-            sd.lines3d         = plan_lines3d(b.proj, s3->lines3d);
-            sd.meshes3d        = plan_surface_tri3d(b.proj, s3->surface_tri);
-            sd.errbars3d       = plan_errorbars3d(b.proj, s3->scatter3d, s3->lines3d);
-            sd.quivers3d       = plan_quivers3d(b.proj, s3->quivers3d);
+            bool unavailable = false;
+            const auto vectors = modes ? rasterize_groups(*s3, i, *modes, raster, sd, unavailable)
+                                       : std::nullopt;
+            if (unavailable) return std::nullopt;
+            const auto& v = vectors ? *vectors : *s3;
+            sd.bars3d          = plan_bars3d(b.proj, v.bars3d);
+            sd.surfaces3d      = plan_surfaces3d(b.proj, v.surfaces);
+            sd.planes3d        = plan_planes3d(b.proj, v.planes);
+            sd.markers3d       = plan_scatter3d(b.proj, v.scatter3d);
+            sd.lines3d         = plan_lines3d(b.proj, v.lines3d);
+            sd.meshes3d        = plan_surface_tri3d(b.proj, v.surface_tri);
+            sd.errbars3d       = plan_errorbars3d(b.proj, v.scatter3d, v.lines3d);
+            sd.quivers3d       = plan_quivers3d(b.proj, v.quivers3d);
             // One order across all kinds by Newell's algorithm with splits;
             // done here because splits must be re-projected.
             PaintOrderStats paint_stats;
@@ -160,7 +315,7 @@ std::string render_figure_svg(const FigureSnapshot& fsnap,
                                               sd.planes3d, sd.markers3d, sd.lines3d,
                                               sd.meshes3d, sd.errbars3d, sd.quivers3d,
                                               &paint_stats,
-                                              opts.max_tests, opts.max_splits, s3);
+                                              opts.max_tests, opts.max_splits, &v);
             // Bounds are per cell; report the worst cell's counts.
             if (report) {
                 report->splits = std::max(report->splits, paint_stats.splits);
@@ -179,8 +334,8 @@ std::string render_figure_svg(const FigureSnapshot& fsnap,
                     std::to_string(split_bound ? paint_stats.splits : paint_stats.tests) +
                     " to let it finish";
                 if (report) {
+                    if (report->scene_order_exact) svg_warning(report, sd.scene3d_warning);
                     report->scene_order_exact = false;
-                    if (report->warning.empty()) report->warning = sd.scene3d_warning;
                 }
             }
             // No cache: an export traces once.
@@ -289,6 +444,27 @@ std::string render_figure_svg(const FigureSnapshot& fsnap,
     }
 
     return svg_document(fd);
+}
+} // namespace
+
+std::string render_figure_svg(const FigureSnapshot& fsnap,
+                              int width, int height,
+                              const SvgExportOptions& opts, SvgSaveReport* report,
+                              const FigureMeasure* on_screen, const SvgRasterContext& raster) {
+    const MathTextScope math(fsnap.mathtext, fsnap.math_font);
+    SvgSaveReport resolved;
+    const SvgModes modes(opts, raster, &resolved);
+    const FigureLayout layout = layout_for_export(fsnap, on_screen, width, height);
+    if (report) *report = resolved;
+    if (auto svg = svg_attempt(fsnap, layout, width, height, opts, report, raster, &modes))
+        return std::move(*svg);
+
+    if (report) {
+        *report = std::move(resolved); // retain only rule diagnostics
+        report->raster_fallback = true;
+        svg_warning(report, "SVG: GL rasterization unavailable; used vector output for raster groups");
+    }
+    return svg_attempt(fsnap, layout, width, height, opts, report, raster, nullptr).value();
 }
 
 } // namespace sextant

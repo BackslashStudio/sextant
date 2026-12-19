@@ -360,7 +360,8 @@ namespace lt {
             const auto far = sheet(*ax, 0.2, kRed);
             const auto near_id = sheet(*ax, 0.8, kBlue);
             const RgbaImage before = fig->render_rgba();
-            const std::string original = fig->render_svg().svg;
+            const auto opts = SvgExportOptions{}.vectorize();
+            const std::string original = fig->render_svg(opts).svg;
             const auto issues = fig->apply_style_yaml(
                 "sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes3d\n    surface:\n"
                 "      - zorder: 1\n        shading: 0\n");
@@ -379,14 +380,14 @@ namespace lt {
             const auto sheet_hit = centre_hit();
             check(sheet_hit && sheet_hit->kind == PickKind::Surface && sheet_hit->object == 0,
                   "3D zorder: pick returns the raised sheet");
-            const auto svg = fig->render_svg().svg;
+            const auto svg = fig->render_svg(opts).svg;
             const auto red = "rgb(255,0,0)", blue = "rgb(0,0,255)";
             check(original.find(red) < original.find(blue) && svg.find(blue) < svg.find(red)
                       && svg.find(red) != std::string::npos,
                   "3D zorder: vector paint order reverses too");
             check(ax->zorder(far) == 1 && ax->zorder(near_id) == 0 && ax->set_zorder(far, 0)
                       && ax->set_zorder(near_id, 0) && same_render(before, fig->render_rgba())
-                      && original == fig->render_svg().svg,
+                      && original == fig->render_svg(opts).svg,
                   "3D zorder: explicit zero reproduces default pixels and SVG bytes");
 
             auto pl = ax->plane(PlaneOrientation::XY, 0.0, {.zorder = 4});
@@ -399,7 +400,7 @@ namespace lt {
             const auto label = ax->last_object();
             ax->annotate(0.5, 0.5, 0.5, "Lower", 10, 10, {.zorder = -1});
             const auto note = ax->last_object();
-            const auto layered = fig->render_svg().svg;
+            const auto layered = fig->render_svg(opts).svg;
             const auto marker = layered.find("rgb(0,255,0)");
             check(ax->zorder(plane) == 4 && count_rgb(fig->render_rgba(), 0, 255, 0) > 500
                       && layered.find(blue) < marker && marker != std::string::npos,

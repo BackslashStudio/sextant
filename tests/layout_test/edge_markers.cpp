@@ -206,7 +206,7 @@ namespace lt {
             const RgbaImage img = fig->render_rgba();
             check(count_near(img, 255, 0, 0, 60) > 150 && count_near(img, 0, 0, 255, 60) == 0,
                   "scatter3d: hollow, red outline only");
-            const std::string svg = fig->render_svg().svg;
+            const std::string svg = fig->render_svg(SvgExportOptions{}.vectorize()).svg;
             check(count_of(svg, "stroke=\"rgb(255,0,0)\"") >= 3, "scatter3d: SVG outlines each marker");
         }
 

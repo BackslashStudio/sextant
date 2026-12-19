@@ -59,9 +59,10 @@ namespace lt {
         Inbox in;
         Figure::set_message_handler(in.handler());
         auto fig = inexact_scene();
-        const SvgSaveReport rep = fig->savefig_svg("messages_bound.svg", {.max_splits = 1});
-        const SvgRender mem = fig->render_svg({.max_splits = 1});
-        (void) fig->render_svg();   // exact: nothing to say
+        const auto bound = SvgExportOptions{.max_splits = 1}.vectorize();
+        const SvgSaveReport rep = fig->savefig_svg("messages_bound.svg", bound);
+        const SvgRender mem = fig->render_svg(bound);
+        (void) fig->render_svg(SvgExportOptions{}.vectorize());   // exact: nothing to say
         check(!rep.scene_order_exact && in.size() == 2,
               "messages: an inexact SVG export is one message per call, an exact one none");
         if (in.size() == 2) {
@@ -85,7 +86,7 @@ namespace lt {
         Figure::set_message_handler([](std::string_view) { throw std::runtime_error("no"); });
         bool threw = false;
         try {
-            (void) fig->render_svg({.max_splits = 1});
+            (void) fig->render_svg(bound);
         } catch (...) {
             threw = true;
         }

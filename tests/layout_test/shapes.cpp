@@ -611,7 +611,7 @@ namespace lt {
         pl->shape_poly(std::vector<double>{0.0, 1.0, 1.0, 0.0}, std::vector<double>{0.0, 0.0, 1.0, 1.0}, {.color = red});
         pl->shape_circle(0.5, 0.5, 0.25, {.color = blue});
         fig->savefig("shapes_plane.png");
-        fig->savefig_svg("shapes_plane.svg");
+        fig->savefig_svg("shapes_plane.svg", SvgExportOptions{}.vectorize());
 
         const ShapePng png("shapes_plane.png");
         std::size_t nred = 0, nblue = 0;
@@ -632,7 +632,7 @@ namespace lt {
         auto p2 = b3->plane(PlaneOrientation::XY, 0.0);
         p2->shape_circle(Pos::fraction(0.5), Pos::fraction(0.5), Pos::fraction(0.3), {.color = red});
         g->savefig("shapes_plane_frac.png");
-        g->savefig_svg("shapes_plane_frac.svg");
+        g->savefig_svg("shapes_plane_frac.svg", SvgExportOptions{}.vectorize());
         const ShapePng png2("shapes_plane_frac.png");
         std::size_t nred2 = 0;
         for (int y = 0; y < png2.h; ++y)

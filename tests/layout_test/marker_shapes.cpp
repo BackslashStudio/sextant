@@ -375,7 +375,8 @@ namespace lt {
             o.marker = MarkerStyle::Hexagon;
             ax->scatter3d(x, y, z, o);
             check(ink(fig->render_rgba(), 0, 0, 255, 40).n > 3 * 400, "scatter3d: hexagons on the GPU");
-            check(count_of(fig->render_svg().svg, "<polygon") >= 3, "scatter3d: hexagon polygons in the SVG");
+            check(count_of(fig->render_svg(SvgExportOptions{}.vectorize()).svg, "<polygon") >= 3,
+                  "scatter3d: hexagon polygons in the SVG");
         }
 
         // The look of it, for the eye: every shape filled, outlined, and hollow

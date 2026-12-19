@@ -470,6 +470,7 @@ namespace lt {
     void test_peel_transparent_layers();
 
     // scene3d_svg.cpp
+    void test_svg_modes();
     void test_scene3d_svg_order();
 
     void test_scene3d_svg_wireframe();

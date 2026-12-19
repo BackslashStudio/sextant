@@ -123,6 +123,7 @@ namespace {
         {"scene3d", test_box_aspect_geometry_cache},
         {"scene3d", test_scene3d_order},
         {"scene3d", test_depth_peel_order},
+        {"scene3d_svg", test_svg_modes},
         {"scene3d_svg", test_scene3d_svg_order},
         {"scene3d_svg", test_scene3d_svg_wireframe},
         {"scene3d_svg", test_export_budget},

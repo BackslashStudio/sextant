@@ -2132,7 +2132,8 @@ std::optional<SaveRequest> resolve_save_request(const SaveDialogState& st,
     }
     if (sw <= 0 || sh <= 0) return std::nullopt;
     return SaveRequest{ .path = st.path_buf, .width = sw, .height = sh,
-                        .max_splits = st.max_splits, .peel_layers = st.peel_layers };
+                        .max_splits = st.max_splits, .peel_layers = st.peel_layers,
+                        .vectorize = st.vectorize };
 }
 
 std::optional<ResizeRequest> resolve_resize_request(const ResizeDialogState& st,
@@ -2151,9 +2152,7 @@ std::optional<ResizeRequest> resolve_resize_request(const ResizeDialogState& st,
 // any window scope.
 void draw_save_warning(SaveDialogState& st) {
     if (st.warning.empty()) return;
-    ImGui::TextWrapped(st.failed ? "The figure was not saved."
-                                 : "The file was written, but part of it is not in the "
-                                   "right order.");
+    ImGui::TextWrapped(st.failed ? "The figure was not saved." : "The file was written with a warning.");
     ImGui::Spacing();
     ImGui::PushTextWrapPos(410.0f);
     ImGui::TextUnformatted(st.warning.c_str());
@@ -2174,10 +2173,13 @@ std::optional<SaveRequest> draw_save_dialog(FigureContext& ctx, SaveDialogState&
     if (scene_has_3d(ctx.snap)) {
         ImGui::Separator();
         if (save_path_is_svg(st.path_buf)) {
-            ImGui::InputInt("Max splits", &st.max_splits);
-            if (st.max_splits < 0) st.max_splits = 0;
-            ImGui::TextDisabled("0 = automatic (8 x polygons + 64).");
-            ImGui::TextDisabled("Raise if a save reports it gave up.");
+            ImGui::Checkbox("Vectorize 3D data", &st.vectorize);
+            if (st.vectorize) {
+                ImGui::InputInt("Max splits", &st.max_splits);
+                if (st.max_splits < 0) st.max_splits = 0;
+                ImGui::TextDisabled("0 = automatic (8 x polygons + 64).");
+                ImGui::TextDisabled("Raise if a save reports it gave up.");
+            }
         } else {
             ImGui::InputInt("Peel layers", &st.peel_layers);
             st.peel_layers = std::clamp(st.peel_layers, 0, 64);

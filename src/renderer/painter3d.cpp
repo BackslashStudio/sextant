@@ -778,8 +778,9 @@ std::vector<ScenePaint> plan_scene3d(const Projector3D& proj,
     if (!newell_enabled()) {
         if (stats) *stats = PaintOrderStats{};
         auto order = whole_object_order(bars, surfaces, planes, markers, segments, meshes, errbars, quivers);
-        std::stable_sort(order.begin(), order.end(), [&](const ScenePaint& a, const ScenePaint& b) {
-            return group(a.kind, a.index) < group(b.kind, b.index);
+        for (auto& s : order) s.zorder = group(s.kind, s.index);
+        std::stable_sort(order.begin(), order.end(), [](const ScenePaint& a, const ScenePaint& b) {
+            return a.zorder < b.zorder;
         });
         return order;
     }
@@ -906,6 +907,7 @@ std::vector<ScenePaint> plan_scene3d(const Projector3D& proj,
         ScenePaint s;
         s.kind = p.kind;
         s.index = p.source;
+        s.zorder = p.zorder;
         // Only split pieces carry pixels; unsplit polygons are emitted as
         // planned (so unsplit scenes match the whole-object output).
         if (p.split) s.xy = p.px;

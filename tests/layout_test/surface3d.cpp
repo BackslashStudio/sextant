@@ -245,7 +245,7 @@ namespace lt {
                 DataRenderer data_r;
                 export_figure_png(dev, data_r, fs, stem + ".png", W, H, 1);
             }
-            export_figure_svg(fs, stem + ".svg", W, H);
+            export_figure_svg(fs, stem + ".svg", W, H, SvgExportOptions{}.vectorize());
         };
         auto read_file = [](const std::string& p) {
             std::ifstream f(p, std::ios::binary);
@@ -883,7 +883,7 @@ namespace lt {
             const std::vector<double> h{20.0, 30.0, 40.0, 30.0, 55.0, 60.0, 40.0, 60.0, 80.0};
             ax3->surface(PlaneOrientation::XY, u, v, h,
                          {.colormap = true, .colorbar = true});
-            fig->savefig("surface_colorbar.svg");
+            fig->savefig_svg("surface_colorbar.svg", SvgExportOptions{}.vectorize());
 
             std::ifstream f("surface_colorbar.svg", std::ios::binary);
             const std::string svg((std::istreambuf_iterator<char>(f)),

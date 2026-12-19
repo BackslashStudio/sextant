@@ -176,10 +176,10 @@ namespace lt {
               "memory: explicit width/height as for savefig_png()");
 
         auto g3 = gallery_3d();
-        check_figure(*g3, "mem_gallery3d");
-        check_figure(*g3, "mem_gallery3d_peel", {.peel_layers = 2});
+        check_figure(*g3, "mem_gallery3d", {}, SvgExportOptions{}.vectorize());
+        check_figure(*g3, "mem_gallery3d_peel", {.peel_layers = 2}, SvgExportOptions{}.vectorize());
         // A bound that binds: the report still agrees, file and memory.
-        check_figure(*g3, "mem_gallery3d_bound", {}, {.max_splits = 1});
+        check_figure(*g3, "mem_gallery3d_bound", {}, SvgExportOptions{.max_splits = 1}.vectorize());
 
         // One render, two encodings: the PNG half of the rule with no second
         // render in it, so exact on every renderer.
@@ -225,25 +225,40 @@ namespace lt {
     void test_memory_export_windowed() {
         std::printf("\n[memory export: open window]\n");
 
+        const auto windowed = [](Figure& fig, auto draw) {
+            fig.show(false);
+            std::atomic<bool> done{false};
+            std::string err;
+            std::thread worker([&] {
+                try {
+                    draw();
+                } catch (const std::exception& e) {
+                    err = e.what();
+                }
+                done.store(true);
+            });
+            if (pump_runs_here()) pump_until([&done] { return done.load(); }, 120.0);
+            worker.join();
+            check(err.empty(), "memory windowed: no exception (" + err + ")");
+            fig.close();
+        };
         auto g = gallery_2d();
-        g->show(false);
-        std::atomic<bool> done{false};
-        std::string err;
-        std::thread worker([&] {
-            try {
-                check_figure(*g, "mem_windowed");
-            } catch (const std::exception& e) {
-                err = e.what();
-            }
-            done.store(true);
-        });
-        if (pump_runs_here()) pump_until([&done] { return done.load(); }, 120.0);
-        worker.join();
-        check(err.empty(), "memory windowed: no exception (" + err + ")");
-        g->close();
+        windowed(*g, [&] { check_figure(*g, "mem_windowed"); });
 
         // The window's context draws the headless picture.
         check(same_picture("mem_windowed.png", "mem_gallery2d.png"),
               "memory windowed: the same picture as the headless export");
+
+        auto scene = gallery_3d();
+        SvgRender live;
+        windowed(*scene, [&] { live = scene->render_svg(); });
+        const auto first = live.svg.find("<image ");
+        const auto last = live.svg.rfind("<image ");
+        check(!live.report.raster_fallback && live.report.tests == 0 && first < last &&
+              live.svg.find("<image ", first + 1) == last,
+              "memory windowed: one group for the crossing plane and bars, one for the surface");
+        check(live.svg.find(">bars</text>", first) < last &&
+              live.svg.find("url(#colorbarGrad", last) != std::string::npos,
+              "memory windowed: vector legend and colorbar follow their groups");
     }
 } // namespace lt

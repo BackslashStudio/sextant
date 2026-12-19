@@ -26,8 +26,11 @@ public:
     DataRenderer& operator=(const DataRenderer&) = delete;
 
     // Framebuffer pixels per logical pixel (the supersample factor), set per
-    // frame. Only scissor rects and line widths need it.
-    void set_pixel_ratio(float ratio) {
+    // frame. A separately rasterized cell fills its target exactly, even
+    // when rounding the two dimensions gives slightly different scales.
+    void set_pixel_ratio(float ratio, int cell_w = 0, int cell_h = 0) {
+        cell_w_ = cell_w;
+        cell_h_ = cell_h;
         pixel_ratio_ = ratio > 0.0f ? ratio : 1.0f;
         polar_->set_pixel_ratio(pixel_ratio_);
     }
@@ -57,7 +60,8 @@ public:
 
     // One depth clear and peel run per zorder group, in ascending order.
     // The fallback sorts translucent objects by distance within each group.
-    void draw_scene3d(const RenderSnapshot3D& snap, const Projector3D& proj,
+    // False if a plane or peel target was unavailable; SVG retries in vector mode.
+    bool draw_scene3d(const RenderSnapshot3D& snap, const Projector3D& proj,
                       const PlotRect& pr, float win_w, float win_h);
 
     // Per-renderer peel-layer override (0 = none); set for one PNG export and
@@ -166,7 +170,8 @@ private:
     // alpha; an occlusion query stops early when a pass peels nothing.
     // Returns false when targets can't be built (fall back to object order).
     bool peel_translucent3d(const RenderSnapshot3D& snap, const Projector3D& proj,
-                            const PlotRect& pr, float win_w, float win_h, const SceneOrder& order);
+                            const PlotRect& pr, float win_w, float win_h, const SceneOrder& order,
+                            int layers);
 
     // A textured NDC quad for the peel composites; `flip_alpha` converts the
     // accumulated transmittance to coverage.
@@ -225,6 +230,8 @@ private:
     void draw_quiver(const QuiverPlot& p, int index, const CoordTransform& tr, const PlotRect& pr);
 
     float pixel_ratio_ = 1.0f;
+    int cell_w_ = 0, cell_h_ = 0;
+    bool plane_failed_ = false;
     std::unique_ptr<PolarRenderer> polar_;
 
     // ---- Per-frame caches (per window thread) ----------------------------
@@ -293,7 +300,7 @@ private:
 
     // Upload `hp`'s colormapped pixels unless cached; leaves the texture bound
     // on unit 0. Shared by 2D and plane quads.
-    void ensure_heatmap_texture(HeatCache& hc, const HeatmapPlot& hp);
+    bool ensure_heatmap_texture(HeatCache& hc, const HeatmapPlot& hp);
     // draw_heatmap() for a mesh or a non-linear axis.
     void draw_heatmap_grid(const HeatmapPlot& hp, const CoordTransform& tr);
     void draw_heatmap_tri(const HeatmapTriPlot& p, const CoordTransform& tr, const PlotRect& pr);
@@ -697,6 +704,7 @@ private:
         bool active = false;
     };
     PeelTargets peel_{};
+    void release_peel_targets();
     bool ensure_peel_targets(int w, int h);
 
     // Peel layers: this renderer's override, else SEXTANT_PEEL_LAYERS (read

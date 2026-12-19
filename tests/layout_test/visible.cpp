@@ -220,7 +220,8 @@ namespace lt {
             auto with = figure_3d(true, a), without = figure_3d(false, b);
             check(same_render(with->render_rgba(), without->render_rgba()),
                   "3D: every kind hidden, the raster is the figure without them");
-            check(with->render_svg().svg == without->render_svg().svg, "3D: and so is the SVG");
+            const auto opts = SvgExportOptions{}.vectorize();
+            check(with->render_svg(opts).svg == without->render_svg(opts).svg, "3D: and so is the SVG");
             check(same(a->xlim(), b->xlim()) && same(a->ylim(), b->ylim()) && same(a->zlim(), b->zlim()),
                   "3D: hidden objects (and a plane holding only hidden ones) leave the auto limits");
             a->set_bar3d_visible(0, true);

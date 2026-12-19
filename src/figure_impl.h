@@ -285,10 +285,7 @@ struct Figure::Impl {
     // Empty when it can't (no window, stopping, or called from that thread) so
     // the caller falls back to headless; real failures rethrow. Blocks until
     // serviced; renders the caller's own fresh snapshot.
-    std::optional<RgbaImage> render_via_window(const FigureSnapshot& fsnap,
-                                               int w, int h, int peel_layers,
-                                               const FigureMeasure* on_screen,
-                                               float scale);
+    std::optional<RgbaImage> render_via_window(WindowThread::ExportDraw draw);
 
     // Output pixels per logical pixel for one PNG: its own dpi, else the
     // figure's, over 96.

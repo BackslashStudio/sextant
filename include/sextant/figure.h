@@ -4,10 +4,13 @@
 #include "axes3d.h"
 #include "polar_axes.h"
 #include "events.h"
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -76,8 +79,8 @@ namespace sextant {
         // Initial width of the docked Cosmetic panel (show() only, never exported).
         float panel_width = 240.0f;
 
-        // Supersampling factor for window and PNG, clamped to [1, kMaxSupersample];
-        // 1 disables it. Cost is quadratic. No effect on SVG or panel chrome.
+        // Supersampling for window, PNG and raster SVG groups, clamped to
+        // [1, kMaxSupersample]; 1 disables it. No effect on vectors or panel chrome.
         int supersample = 2;
 
         // Cap the render loop at the display refresh rate. Turn off only to measure.
@@ -113,11 +116,12 @@ namespace sextant {
         double max_ms = 0.0; // worst single frame — hitches
     };
 
-    // Export bounds. Interpenetrating 3D geometry is ordered per piece (SVG) or per
-    // pixel (PNG), both with a bound; when one is hit the picture is still drawn but
-    // partly in plain depth order. The defaults suffice for nearly every scene.
+    // Interpenetrating 3D geometry is ordered per piece (vector SVG) or per
+    // pixel (PNG and raster SVG), with a separate bound for each method.
 
-    // SVG: Newell ordering with polygon splits.
+    // SVG: each 3D zorder group is one transparent image by default, at twice
+    // the figure dpi. Furniture and text stay vector. The most specific rule
+    // wins (group, axes, figure); for ties the last call wins.
     struct SvgExportOptions {
         // Maximum splits. 0 = automatic (`8 * polygons + 64`). This is the bound
         // that binds in practice; SvgSaveReport::splits reports where it stopped.
@@ -125,15 +129,50 @@ namespace sextant {
 
         // Maximum pairwise comparisons. 0 = 20,000,000. The wall-clock bound.
         std::size_t max_tests = 0;
+
+        // Use Newell ordering with polygon splits instead of an image.
+        SvgExportOptions& vectorize() { return add({}, {}, 0); }
+        SvgExportOptions& vectorize(const std::shared_ptr<Axes3D>& ax) { return add(ax, {}, 0); }
+        SvgExportOptions& vectorize(const std::shared_ptr<Axes3D>& ax, int zorder) {
+            return add(ax, zorder, 0);
+        }
+
+        // Select raster output at the given dpi, without changing the layout.
+        SvgExportOptions& raster_res(float dpi) { return add({}, {}, checked(dpi)); }
+        SvgExportOptions& raster_res(const std::shared_ptr<Axes3D>& ax, float dpi) {
+            return add(ax, {}, checked(dpi));
+        }
+        SvgExportOptions& raster_res(const std::shared_ptr<Axes3D>& ax, int zorder, float dpi) {
+            return add(ax, zorder, checked(dpi));
+        }
+
+        struct Rule {
+            std::optional<std::weak_ptr<Axes3D>> axes;
+            std::optional<int> zorder;
+            float dpi; // zero selects vector
+        };
+        std::vector<Rule> rules{};
+
+    private:
+        static float checked(float dpi) {
+            if (!(std::isfinite(dpi) && dpi > 0))
+                throw std::invalid_argument("SvgExportOptions::raster_res: dpi must be finite and positive");
+            return dpi;
+        }
+        SvgExportOptions& add(std::optional<std::weak_ptr<Axes3D>> ax, std::optional<int> z, float dpi) {
+            rules.push_back({ax, z, dpi});
+            return *this;
+        }
     };
 
     // Result of an SVG export. `scene_order_exact == false` means part of the file
-    // is misordered; `warning` says so, and is also written into the SVG and stderr.
+    // is misordered. `warning` also reports ignored axes and raster fallback.
     struct SvgSaveReport {
         bool scene_order_exact = true;
         std::size_t splits = 0;
         std::size_t tests = 0;
         std::string warning;
+        bool raster_fallback = false; // GL unavailable or plane target failed: all groups vector
     };
 
     // PNG: translucent geometry is depth-peeled front to back.
@@ -325,8 +364,8 @@ namespace sextant {
         // In-memory output, for a caller that wants no file. render_png() and
         // render_svg() return exactly the bytes savefig_png()/savefig_svg() write
         // with the same arguments; the savefig_* functions are these plus a file
-        // write. render_rgba() is the PNG's pixels before encoding. A
-        // render_svg() whose scene order is inexact also warns, through
+        // write. render_rgba() is the PNG's pixels before encoding. Any
+        // render_svg() report warning is also sent through
         // set_message_handler() (stderr by default).
         std::vector<std::uint8_t> render_png(PngExportOptions opts = {},
                                              int width = 0, int height = 0);

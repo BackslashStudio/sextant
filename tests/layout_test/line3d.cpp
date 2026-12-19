@@ -175,7 +175,7 @@ namespace lt {
             auto fig2 = Figure::create({.width = 400, .height = 320});
             auto ax2 = fig2->add_subplot3d(1, 1, 1);
             ax2->line3d(x, y, z);
-            fig2->savefig("line3d_box.svg");
+            fig2->savefig_svg("line3d_box.svg", SvgExportOptions{}.vectorize());
             std::ifstream f("line3d_box.svg");
             const std::string svg((std::istreambuf_iterator<char>(f)),
                                   std::istreambuf_iterator<char>());
@@ -714,7 +714,7 @@ namespace lt {
         // gradients with colormap stops.
         {
             const FigureSnapshot fs = build(1.0f, true);
-            export_figure_svg(fs, "line3d_scene.svg", W, H);
+            export_figure_svg(fs, "line3d_scene.svg", W, H, SvgExportOptions{}.vectorize());
             std::ifstream f("line3d_scene.svg");
             const std::string svg((std::istreambuf_iterator<char>(f)),
                                   std::istreambuf_iterator<char>());
@@ -851,7 +851,7 @@ namespace lt {
             constexpr int W = 420, H = 340;
             FigureSnapshot fs = with_path(l);
             fs.axes[0].snap3d()->legend_enabled = true;
-            export_figure_svg(fs, "line3d_legend.svg", W, H);
+            export_figure_svg(fs, "line3d_legend.svg", W, H, SvgExportOptions{}.vectorize());
             std::ifstream f("line3d_legend.svg");
             const std::string svg((std::istreambuf_iterator<char>(f)),
                                   std::istreambuf_iterator<char>());

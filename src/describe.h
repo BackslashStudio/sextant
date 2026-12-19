@@ -14,7 +14,8 @@
 // Leaf types: bool, int, float, double, std::size_t, std::string, Color,
 // std::optional<Color>, std::optional<double>, std::optional<float>,
 // std::optional<bool>, std::optional<Range>, std::vector<double>, std::vector<bool>,
-// std::vector<std::string>, std::vector<Color>, Colormap
+// std::vector<std::string>, std::vector<Color>, std::vector<SvgExportOptions::Rule>
+// (resolve axes against the host's figure), Colormap
 // (named by its name() and from_name(), since registered maps make it
 // open-ended), and the enums below, whose names enum_name() and
 // enum_from_name() give.
@@ -156,7 +157,7 @@ namespace sextant {
                      F(subplot_row_gap) F(margins) F(background) F(pick_radius) F(mathtext) F(math_fontset) F(math_font_path)
                      F(panel_width) F(supersample) F(vsync)
                      F(theme))
-    SEXTANT_DESCRIBE(SvgExportOptions, F(max_splits) F(max_tests))
+    SEXTANT_DESCRIBE(SvgExportOptions, F(max_splits) F(max_tests) F(rules))
     SEXTANT_DESCRIBE(PngExportOptions, F(peel_layers) F(dpi))
 
     // axes3d.h

@@ -92,6 +92,11 @@ namespace lt {
                 std::string s = std::to_string(x.size());
                 for (const auto& c : x) s += kSep + encode_color(c);
                 return s;
+            } else if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) {
+                // This fixture has no figure, so round-trip figure-wide rules.
+                std::string s = std::to_string(x.size());
+                for (const auto& r : x) s += kSep + num(r.dpi, 9);
+                return s;
             } else static_assert(kAlwaysFalse<X>, "describe.h: a leaf type the list does not name");
         }
 
@@ -136,6 +141,9 @@ namespace lt {
             } else if constexpr (std::is_same_v<X, std::vector<Color>>) {
                 x.clear();
                 for (const auto& e : split(s)) x.push_back(decode_color(e));
+            } else if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) {
+                x.clear();
+                for (const auto& e : split(s)) x.push_back({{}, {}, std::strtof(e.c_str(), nullptr)});
             } else static_assert(kAlwaysFalse<X>, "describe.h: a leaf type the list does not name");
         }
 
@@ -198,6 +206,8 @@ namespace lt {
             } else if constexpr (std::is_same_v<X, std::vector<Color>>) {
                 x.push_back(Color{f, 0.25f, 0.5f, 1.0f});
                 x.push_back(Color::Red);
+            } else if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) {
+                x = SvgExportOptions{}.vectorize().raster_res(144).rules;
             } else static_assert(kAlwaysFalse<X>, "describe.h: a leaf type the list does not name");
         }
 

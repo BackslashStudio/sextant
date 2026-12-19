@@ -57,7 +57,8 @@ namespace sextant::yaml {
     template <class X>
     inline bool is_data_field(std::string_view name, const X&) {
         if (name == "hint_labels") return true;
-        if constexpr (std::is_same_v<X, std::vector<double>>) return name == "sizes" || name == "bottom";
+        if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) return true;
+        else if constexpr (std::is_same_v<X, std::vector<double>>) return name == "sizes" || name == "bottom";
         else return false;
     }
 
@@ -329,6 +330,9 @@ namespace sextant::yaml {
         struct Writer {
             Node& out;
 
+            // Export rules refer to live axes handles, not serializable style.
+            void operator()(std::string_view, const std::vector<SvgExportOptions::Rule>&) {}
+
             template <class X>
             void operator()(std::string_view name, const X& x) {
                 if (is_data_field(name, x)) return;
@@ -348,6 +352,9 @@ namespace sextant::yaml {
             Issues& issues;
             std::string path;
             std::vector<std::string_view> seen;
+
+            // Leave any such key for report_unknown().
+            void operator()(std::string_view, std::vector<SvgExportOptions::Rule>&) {}
 
             template <class X>
             void operator()(std::string_view name, X& x) {

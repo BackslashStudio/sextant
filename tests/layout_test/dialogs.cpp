@@ -102,12 +102,13 @@ namespace lt {
         {
             SaveDialogState st;
             std::snprintf(st.path_buf, sizeof(st.path_buf), "%s", "out/plot.svg");
+            st.vectorize = true;
             st.max_splits = 7;
             st.peel_layers = 3;
             const auto r = resolve_save_request(st, ctx);
             check(r && r->width == 640 && r->height == 480,
                   "save request: a size <= 0 is the plot view's live size");
-            check(r && r->path == "out/plot.svg" && r->max_splits == 7 && r->peel_layers == 3,
+            check(r && r->path == "out/plot.svg" && r->vectorize && r->max_splits == 7 && r->peel_layers == 3,
                   "save request: and the path and export bounds are carried as entered");
 
             st.width = 800;
@@ -347,9 +348,9 @@ namespace lt {
         {
             const FigureSnapshot f3 = inexact_3d_snapshot();
             SvgSaveReport direct;
-            export_figure_svg(f3, "r4_direct3d.svg", 420, 360, {.max_splits = 1}, &direct);
+            export_figure_svg(f3, "r4_direct3d.svg", 420, 360, SvgExportOptions{.max_splits = 1}.vectorize(), &direct);
             const SaveRequest req{ .path = "r4_save3d.svg", .width = 420, .height = 360,
-                                   .max_splits = 1 };
+                                   .max_splits = 1, .vectorize = true };
             const SaveResult r = perform_save(dev, data, f3, req, nullptr, 1, 1.0f);
             check(!direct.scene_order_exact,
                   "perform_save: (control) max_splits = 1 binds on this scene");
@@ -362,7 +363,8 @@ namespace lt {
 
             const SaveRequest roomy{ .path = "r4_save3d.svg", .width = 420, .height = 360 };
             const SaveResult ok = perform_save(dev, data, f3, roomy, nullptr, 1, 1.0f);
-            check(ok.written && ok.exact, "perform_save: with the automatic bound it is exact");
+            check(ok.written && ok.exact && read_all("r4_save3d.svg").find("<image ") != std::string::npos,
+                  "perform_save: the default uses the current context for raster output");
         }
 
         for (const char* p : {"r4_save.svg", "r4_direct.svg", "r4_save.png", "r4_direct.png",

@@ -258,7 +258,8 @@ namespace lt {
         ax->scatter3d(x, y, z);
         auto& fi = detail::FigureAccess::impl(*fig);
         const auto s0 = fi.host_frame();
-        const std::string before = render_figure_svg(*s0, 480, 360);
+        const auto opts = SvgExportOptions{}.vectorize();
+        const std::string before = render_figure_svg(*s0, 480, 360, opts);
 
         fi.edit_box.update3d(1, [](AxesEdit3D& e) {
             e.zscale = make_axis_scale(Scale::Log, {});
@@ -267,7 +268,7 @@ namespace lt {
         FigureEdits inv;
         const auto s1 = fi.host_frame(&inv);
         const RenderSnapshot3D& r1 = *s1->axes[0].snap3d();
-        const std::string edited = render_figure_svg(*s1, 480, 360);
+        const std::string edited = render_figure_svg(*s1, 480, 360, opts);
         check(r1.zscale.kind == Scale::Log && r1.yscale.kind == Scale::Symlog && r1.yscale.linthresh == 3.0,
               "3D scale: the panel's edit reaches the snapshot");
         check(edited != before, "3D scale: and changes the picture");
@@ -275,9 +276,9 @@ namespace lt {
               inv.per_axes3d[0].second.zscale->kind == Scale::Linear,
               "3D scale: the inverse holds the old scale");
         const FigureEdits redo = fi.apply_edits(inv);
-        check(render_figure_svg(*fi.snapshot_box.load(), 480, 360) == before, "3D scale: undo restores the picture");
+        check(render_figure_svg(*fi.snapshot_box.load(), 480, 360, opts) == before, "3D scale: undo restores the picture");
         fi.apply_edits(redo);
-        check(render_figure_svg(*fi.snapshot_box.load(), 480, 360) == edited, "3D scale: redo re-does it");
+        check(render_figure_svg(*fi.snapshot_box.load(), 480, 360, opts) == edited, "3D scale: redo re-does it");
         fi.apply_edits_and_publish();
         check(ax->zscale() == Scale::Log && ax->yscale() == Scale::Symlog,
               "3D scale: the journal replays the edit onto the live axes");
@@ -1035,8 +1036,10 @@ namespace lt {
               "3D minor: labels thin to fit the edge, minor marks never");
 
         // Both outputs draw them.
-        const std::string svg_on = render_figure_svg(*gr.snap, 640, 520);
-        const std::string svg_off = render_figure_svg(*box(*make(640, 520, {}, GridOptions{}), 640, 520).snap, 640, 520);
+        const auto opts = SvgExportOptions{}.vectorize();
+        const std::string svg_on = render_figure_svg(*gr.snap, 640, 520, opts);
+        const std::string svg_off = render_figure_svg(*box(*make(640, 520, {}, GridOptions{}), 640, 520).snap,
+                                                      640, 520, opts);
         const auto count_of = [](const std::string& hay, const std::string& needle) {
             int n = 0;
             for (std::size_t p = hay.find(needle); p != std::string::npos; p = hay.find(needle, p + 1)) ++n;
@@ -1160,12 +1163,13 @@ namespace lt {
         const auto sf = snap_of(*by_fmt);
         const Box3DLayout bf = box_of(*sf);
         const Box3DPlan plan = plan_box3d(bf.proj, *sf->axes[0].snap3d(), bf.xticks, bf.yticks, bf.zticks, bf.minors);
-        const std::string svg = render_figure_svg(*sf, 480, 400);
+        const auto opts = SvgExportOptions{}.vectorize();
+        const std::string svg = render_figure_svg(*sf, 480, 400, opts);
         bool in_svg = false;
         for (const auto& lb: plan.tick_labels)
             if (lb.text == "100.0") in_svg = svg.find(">100.0</text>") != std::string::npos;
         check(in_svg, "3D format: the SVG writes the formatted label");
-        check(svg == render_figure_svg(*snap_of(*by_hand), 480, 400),
+        check(svg == render_figure_svg(*snap_of(*by_hand), 480, 400, opts),
               "3D format: the SVG matches the same labels given through set_zticks()");
         const RgbaImage png = by_fmt->render_rgba();
         check(same_render(png, by_hand->render_rgba()), "3D format: so does the PNG");

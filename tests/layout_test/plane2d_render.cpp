@@ -54,7 +54,7 @@ namespace lt {
                 DataRenderer data_r;
                 export_figure_png(dev, data_r, fs, stem + ".png", W, H, 1);
             }
-            export_figure_svg(fs, stem + ".svg", W, H);
+            export_figure_svg(fs, stem + ".svg", W, H, SvgExportOptions{}.vectorize());
         };
         auto read_file = [](const std::string& p) {
             std::ifstream f(p, std::ios::binary);
@@ -211,7 +211,7 @@ namespace lt {
                     plan_planes3d(lay.cells[0].box3d->proj, fs.axes[0].snap3d()->planes);
             check(plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Image && !plan[0].warning.empty(),
                   "plane SVG: past the cap a perspective plane falls back to the affine image");
-            export_figure_svg(fs, "plane_cap.svg", W, H);
+            export_figure_svg(fs, "plane_cap.svg", W, H, SvgExportOptions{}.vectorize());
             const std::string svg = read_file("plane_cap.svg");
             check(count_of(svg, "<!-- sextant:") == 1 && count_of(svg, "<image") == 1,
                   "plane SVG: with the reason recorded in the file itself");
@@ -237,7 +237,7 @@ namespace lt {
 
             const FigureLayout lay = compute_figure_layout(fs, W, H);
             const Projector3D& proj = lay.cells[0].box3d->proj;
-            export_figure_svg(fs, "plane_order.svg", W, H);
+            export_figure_svg(fs, "plane_order.svg", W, H, SvgExportOptions{}.vectorize());
             const std::string svg = read_file("plane_order.svg");
 
             // Distances computed independently of the plan.
@@ -879,7 +879,7 @@ namespace lt {
                 DataRenderer data_r;
                 export_figure_png(dev, data_r, fs, stem + ".png", W, H, 1);
             }
-            export_figure_svg(fs, stem + ".svg", W, H);
+            export_figure_svg(fs, stem + ".svg", W, H, SvgExportOptions{}.vectorize());
         };
 
         // A heatmap and an opaque bar on the same plane: coplanar, so the depth
@@ -1025,7 +1025,7 @@ namespace lt {
             RenderSnapshot3D* os = one.axes[0].snap3d();
             os->planes.push_back(make_kinds_plane(PlaneOrientation::XY, 0.0));
             os->legend_enabled = true;
-            export_figure_svg(one, "legend_marker.svg", W, H);
+            export_figure_svg(one, "legend_marker.svg", W, H, SvgExportOptions{}.vectorize());
             std::ifstream f("legend_marker.svg", std::ios::binary);
             const std::string svg((std::istreambuf_iterator<char>(f)),
                                   std::istreambuf_iterator<char>());
@@ -1113,7 +1113,7 @@ namespace lt {
               "contours: (the two cameras really do put the line in different places)");
 
         // Both outputs draw them from one plan.
-        export_figure_svg(cnear, "plane_contours.svg", W, H);
+        export_figure_svg(cnear, "plane_contours.svg", W, H, SvgExportOptions{}.vectorize());
         std::ifstream f("plane_contours.svg", std::ios::binary);
         const std::string svg((std::istreambuf_iterator<char>(f)),
                               std::istreambuf_iterator<char>());

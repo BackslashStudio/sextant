@@ -34,7 +34,7 @@ namespace lt {
 
         // What the figure draws: equal SVGs = equal pictures.
         std::string svg(const std::shared_ptr<const FigureSnapshot>& s) {
-            return render_figure_svg(*s, 640, 360);
+            return render_figure_svg(*s, 640, 360, SvgExportOptions{}.vectorize());
         }
 
         // A 2D cell with every 2D kind, error bars and hint labels, and a 3D

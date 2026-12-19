@@ -603,7 +603,7 @@ namespace lt {
         // ---- The file carries the markers with the plan's colors.
         {
             const FigureSnapshot fs = build(0.45f);
-            export_figure_svg(fs, "scatter3d_scene.svg", W, H);
+            export_figure_svg(fs, "scatter3d_scene.svg", W, H, SvgExportOptions{}.vectorize());
             std::ifstream f("scatter3d_scene.svg", std::ios::binary);
             const std::string svg((std::istreambuf_iterator<char>(f)),
                                   std::istreambuf_iterator<char>());

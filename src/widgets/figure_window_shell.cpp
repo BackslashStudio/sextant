@@ -314,7 +314,7 @@ void FigureWindowShell::frame(GLContext& ctx, RenderDevice& dev, const FigureSna
         const auto on_screen = on_screen_measure(&st.plot_info, fsnap);
         const SaveResult r = perform_save(dev, view.data_renderer(), fsnap, *save, on_screen.get(),
                                           opts.supersample, opts.dpi / 96.0f);
-        if (!r.written || !r.exact) {
+        if (!r.warning.empty()) {
             st.save.warning = r.warning;
             st.save.failed  = !r.written;
         }
