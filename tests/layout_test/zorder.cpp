@@ -1,6 +1,8 @@
-// Per-object zorder: the paint and hover order is (zorder, ObjectId); the legend
-// and colorbars stay in call order. Part of sextant_layout_test; see layout_test.h.
+// Paint and hover order: (zorder, ObjectId) in 2D, (zorder, depth) in 3D.
+// Legend and colorbars stay in call order. Part of sextant_layout_test; see layout_test.h.
 #include "layout_test.h"
+#include "figure_impl.h"
+#include <cstdlib>
 
 namespace lt {
     using namespace sextant;
@@ -176,8 +178,8 @@ namespace lt {
 
     void test_zorder_api() {
         std::printf("\n[zorder: set_zorder() / zorder(), validation]\n");
-        check(int_zorder_api<Axes> && int_zorder_api<Plane2D> && int_zorder_api<PolarAxes>,
-              "zorder API: Axes, Plane2D and PolarAxes set and read int values");
+        check(int_zorder_api<Axes> && int_zorder_api<Plane2D> && int_zorder_api<PolarAxes> && int_zorder_api<Axes3D>,
+              "zorder API: every axes and Plane2D sets and reads int values");
         check(std::is_same_v<decltype(LineOptions::zorder), int> && std::is_same_v<decltype(Hist2dOptions::zorder), int>,
               "zorder API: both plot and derived options take an int");
         const std::vector<double> x{ 5.0 }, y{ 5.0 }, z{ 0.0 };
@@ -278,6 +280,26 @@ namespace lt {
     void test_zorder_edit() {
         std::printf("\n[zorder: a Data-panel style edit and its stamp]\n");
 
+        {
+            RenderSnapshot3D scene;
+            scene.surfaces.push_back(with_id_z<SurfacePlot>(1, -2));
+            scene.planes.push_back(with_id_z<PlaneSnapshot>(2, 1));
+            AxesEdit3D edit, undo;
+            edit.surfaces.push_back({0, SurfaceOptions{.zorder = 3}});
+            edit.planes.push_back({0, {}, {}, Plane2DOptions{.zorder = -1}});
+            stamp_edit(edit, scene);
+            apply_axes3d_edit(scene, edit, &undo);
+            check(scene.surfaces[0].opts.zorder == 3 && scene.planes[0].opts.zorder == -1,
+                  "3D zorder: Data-panel edits set object and plane groups");
+            apply_axes3d_edit(scene, undo);
+            check(scene.surfaces[0].opts.zorder == -2 && scene.planes[0].opts.zorder == 1,
+                  "3D zorder: undo restores both groups");
+            scene.surfaces[0].zorder_stamp = scene.planes[0].zorder_stamp = 5;
+            apply_axes3d_edit(scene, edit);
+            check(scene.surfaces[0].opts.zorder == -2 && scene.planes[0].opts.zorder == 1,
+                  "3D zorder: a caller's set_zorder wins over a stale panel edit");
+        }
+
         RenderSnapshot s = snap_0_10();
         s.lines.push_back(with_id_z<LinePlot>(1, 0));
         LineOptions styled;
@@ -321,7 +343,190 @@ namespace lt {
               "zorder edit: stamp_edit() records the object's zorder_stamp and visible_stamp");
     }
 
+    namespace {
+        constexpr Color kBlue{0.0f, 0.0f, 1.0f, 1.0f};
+
+        // Looking straight down, every interior ray crosses each sheet once.
+        ObjectId sheet(Axes3D& ax, double z, Color color, float alpha = 1.0f) {
+            const std::vector<double> edge{0.0, 1.0}, h(4, z);
+            ax.surface(PlaneOrientation::XY, edge, edge, h, {.color = color, .alpha = alpha, .shading = 0.0f});
+            return ax.last_object();
+        }
+
+        void test_scene_order() {
+            auto fig = Figure::create({.width = 300, .height = 300});
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_view(0.0, 90.0).set_xlim(0, 1).set_ylim(0, 1).set_zlim(0, 1);
+            const auto far = sheet(*ax, 0.2, kRed);
+            const auto near_id = sheet(*ax, 0.8, kBlue);
+            const RgbaImage before = fig->render_rgba();
+            const std::string original = fig->render_svg().svg;
+            const auto issues = fig->apply_style_yaml(
+                "sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes3d\n    surface:\n"
+                "      - zorder: 1\n        shading: 0\n");
+            check(issues.empty(), "3D zorder: the style file accepts a group");
+            // Check the interiors, not the thin strip where projected edges differ.
+            const auto raised = fig->render_rgba();
+            check(count_rgb(before, 0, 0, 255) > 35000 && reds(raised) > 35000,
+                  "3D zorder: a farther opaque sheet covers a nearer sheet in a lower group");
+            auto centre_hit = [&] {
+                const auto fs = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+                const auto layout = compute_figure_layout(fs, 300, 300);
+                const auto& proj = layout.cells[0].box3d->proj;
+                const auto at = proj.project(0.5, 0.5, 0.5);
+                return find_pick3d(*fs.axes[0].snap3d(), proj, at.x, at.y);
+            };
+            const auto sheet_hit = centre_hit();
+            check(sheet_hit && sheet_hit->kind == PickKind::Surface && sheet_hit->object == 0,
+                  "3D zorder: pick returns the raised sheet");
+            const auto svg = fig->render_svg().svg;
+            const auto red = "rgb(255,0,0)", blue = "rgb(0,0,255)";
+            check(original.find(red) < original.find(blue) && svg.find(blue) < svg.find(red)
+                      && svg.find(red) != std::string::npos,
+                  "3D zorder: vector paint order reverses too");
+            check(ax->zorder(far) == 1 && ax->zorder(near_id) == 0 && ax->set_zorder(far, 0)
+                      && ax->set_zorder(near_id, 0) && same_render(before, fig->render_rgba())
+                      && original == fig->render_svg().svg,
+                  "3D zorder: explicit zero reproduces default pixels and SVG bytes");
+
+            auto pl = ax->plane(PlaneOrientation::XY, 0.0, {.zorder = 4});
+            const auto plane = ax->last_plane();
+            const std::vector<double> mid{0.5};
+            auto square = red_square(48, -8);
+            square.color = Color{0, 1, 0, 1};
+            pl->scatter(mid, mid, square);
+            ax->text("Upper", 0.5, 0.5, 0.5, {.zorder = 2});
+            const auto label = ax->last_object();
+            ax->annotate(0.5, 0.5, 0.5, "Lower", 10, 10, {.zorder = -1});
+            const auto note = ax->last_object();
+            const auto layered = fig->render_svg().svg;
+            const auto marker = layered.find("rgb(0,255,0)");
+            check(ax->zorder(plane) == 4 && count_rgb(fig->render_rgba(), 0, 255, 0) > 500
+                      && layered.find(blue) < marker && marker != std::string::npos,
+                  "3D zorder: a plane rises as a unit despite a negative sheet order");
+            const auto plane_hit = centre_hit();
+            check(plane_hit && plane_hit->kind == PickKind::Scatter && plane_hit->plane == 0,
+                  "3D zorder: pick returns the marker on the raised plane");
+            check(layered.find("Lower") < layered.find("Upper") && layered.find("Upper") != std::string::npos,
+                  "3D zorder: annotations are ordered within the text overlay");
+            const auto yaml = fig->style_yaml();
+            ax->set_zorder(plane, -3);
+            ax->set_zorder(label, 0);
+            ax->set_zorder(note, 0);
+            check(count_rgb(fig->render_rgba(), 0, 255, 0) == 0,
+                  "3D zorder: the plane drops below the opaque sheets");
+            pl->set_zorder(pl->last_object(), 0);
+            check(fig->apply_style_yaml(yaml).empty()
+                      && ax->zorder(plane) == 4 && ax->zorder(label) == 2 && ax->zorder(note) == -1
+                      && pl->zorder(pl->last_object()) == -8,
+                  "3D zorder: style round trip, plane and its contents independent");
+            const auto invalid = fig->apply_style_yaml(
+                "sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes3d\n    surface:\n"
+                "      - zorder: 2.5\n    planes:\n      - options:\n          zorder: 3.5\n"
+                "    text:\n      - text:\n          zorder: -1.5\n");
+            check(invalid.size() == 3 && ax->zorder(far) == 0 && ax->zorder(plane) == 4 && ax->zorder(label) == 2,
+                  "3D zorder: fractional values are reported without replacing the groups");
+            ZMessages messages;
+            ax->remove(near_id);
+            check(!ax->set_zorder(near_id, 2) && !ax->zorder(near_id) && messages.v.size() == 2,
+                  "3D zorder: stale ids warn and fail");
+        }
+
+        void test_crossing_sheet_groups() {
+            // Looking down on two single-cell sheets, the front sheet changes
+            // at x = 0.5, through the interiors of both triangles of each cell.
+            Transform3D tf;
+            tf.xmin = tf.ymin = tf.zmin = 0;
+            tf.xmax = tf.ymax = tf.zmax = 1;
+            const Projector3D proj(tf, {.azimuth = 0, .elevation = 90}, {0, 0, 300, 300}, 0.1f);
+            RenderSnapshot3D scene;
+            SurfacePlot rising;
+            rising.u = rising.v = std::vector<double>{0, 1};
+            rising.heights = std::vector<double>{0.2, 0.2, 0.8, 0.8};
+            rising.opts.alpha = 0.5f;
+            rising.opts.color = kRed;
+            SurfacePlot falling = rising;
+            falling.heights = std::vector<double>{0.8, 0.8, 0.2, 0.2};
+            falling.opts.color = kBlue;
+            scene.surfaces = {rising, falling};
+
+            const auto triangles = plan_surfaces3d(proj, scene.surfaces);
+            auto paint = [&](PaintOrderStats& stats) {
+                return plan_scene3d(proj, {}, triangles, {}, {}, {}, {}, {}, {}, &stats, 0, 0, &scene);
+            };
+            PaintOrderStats together, apart;
+            paint(together);
+            const char* env = std::getenv("SEXTANT_NEWELL");
+            if (!env || std::atoi(env) != 0)
+                check(!together.bailed && together.splits > 0,
+                      "3D zorder SVG: Newell splits crossing sheets in the same group");
+
+            // Raise the first sheet, reversing call order without changing geometry.
+            scene.surfaces[0].opts.zorder = 1;
+            const auto order = paint(apart);
+            check(!apart.bailed && apart.splits == 0,
+                  "3D zorder SVG: crossing sheets in separate groups need no splits");
+            std::vector<std::size_t> plots;
+            for (const auto& item : order) plots.push_back(triangles.at(item.index).plot);
+            check(plots == std::vector<std::size_t>{1, 1, 0, 0},
+                  "3D zorder SVG: both lower triangles precede both upper triangles");
+        }
+
+        void test_group_rays() {
+            auto fig = Figure::create({.width = 300, .height = 300});
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_view(0, 90).set_xlim(0, 1).set_ylim(0, 1).set_zlim(0, 1);
+            // An opaque white backdrop, then two groups of two half-opaque sheets.
+            // Each ray sees blue over red in the lower, green over black in the upper.
+            sheet(*ax, 0.05, Color::White);
+            const auto green = sheet(*ax, 0.4, Color{0, 1, 0, 1}, 0.5f);
+            sheet(*ax, 0.9, kBlue, 0.5f);
+            const auto black = sheet(*ax, 0.2, Color::Black, 0.5f);
+            sheet(*ax, 0.7, kRed, 0.5f);
+            ax->set_zorder(green, 1);
+            ax->set_zorder(black, 1);
+            // Back to front: (1,1,1) -> (1,.5,.5) -> (.5,.25,.75)
+            // -> (.25,.125,.375) -> (.125,.5625,.1875).
+            check(count_rgb(fig->render_rgba({.peel_layers = 2}), 32, 143, 48) > 1000,
+                  "3D zorder: each ray gets a fresh peel budget and depth order in each group");
+
+            RenderSnapshot3D s;
+            Transform3D tf;
+            tf.xmin = tf.ymin = tf.zmin = 0;
+            tf.xmax = tf.ymax = tf.zmax = 1;
+            const Projector3D proj(tf, {.azimuth = 0, .elevation = 90}, {0, 0, 300, 300}, 0.1f);
+            for (const double z : {0.4, 0.9, 0.2}) {
+                Scatter3DPlot p;
+                p.x = p.y = std::vector<double>{0.5};
+                p.z = std::vector<double>{z};
+                p.opts.zorder = z > 0.5 ? -1 : 0;
+                s.scatter3d.push_back(p);
+            }
+            PlaneSnapshot pl;
+            pl.orient = PlaneOrientation::XY;
+            auto hp = heat_0_10(1);
+            hp.xrange = hp.yrange = {0, 1};
+            hp.data = std::vector<float>{0, 1, 0, 1};
+            hp.opts.contours = {0.5};
+            pl.sheet.heatmaps.push_back(hp);
+            std::vector<PlaneSnapshot> planes{pl, pl};
+            planes[0].opts.zorder = 1;
+            auto contours = plan_plane_contours(proj, planes, "", nullptr, 0, 0);
+            check(contours.size() == 2 && contours[0].plane == 1 && contours[1].plane == 0,
+                  "3D zorder: plane contour overlays follow the plane groups");
+
+            const auto at = proj.project(0.5, 0.5, 0.5);
+            const auto hit = find_pick3d(s, proj, at.x, at.y);
+            const auto hint = find_hint3d(s, proj, at.x, at.y);
+            check(hit && hit->object == 0 && hint && hint->text == format_pick3d(s, *hit),
+                  "3D zorder: pick and hover choose the nearest hit in the highest group");
+        }
+    } // namespace
+
     void test_zorder_render() {
+        test_scene_order();
+        test_crossing_sheet_groups();
+        test_group_rays();
         std::printf("\n[zorder: the raster, SVG, plane, hover and twins paint by zorder]\n");
         const std::vector<double> x{ 5.0 }, y{ 5.0 }, z{ 0.0 };
 

@@ -82,6 +82,7 @@ namespace sextant {
         // Hides the drawing only; limits, colorbars and legend keys stay, so
         // toggling a slice off never rescales the box.
         bool visible = true;
+        int zorder = 0; // the whole plane, independent of the order on its sheet
     };
 
     struct Bar3DOptions {
@@ -122,6 +123,7 @@ namespace sextant {
         // Optional hover text per bar, below the default "x=.., y=.., height=.."
         // line. Indexed like `heights`. Empty or out of range = none.
         std::vector<std::string> hint_labels;
+        int zorder = 0; // see Axes3D::set_zorder()
     };
 
     // A surface over the same `u x v` grid as bar3d, with `heights` laid out the
@@ -174,6 +176,7 @@ namespace sextant {
         // "x=.., y=.., z=.." line; indexed like `heights`. The tooltip reports the
         // nearest of a cell's four samples.
         std::vector<std::string> hint_labels;
+        int zorder = 0;
     };
 
     // A sheet on a triangulated mesh, for data without a `u x v` grid.
@@ -228,6 +231,7 @@ namespace sextant {
         // Optional hover text per vertex, index-aligned with x/y/z, below the
         // default "x=.., y=.., z=.." line.
         std::vector<std::string> hint_labels;
+        int zorder = 0;
     };
 
     // Error-bar data in a scene: per-point spans passed to scatter3d()/line3d().
@@ -362,6 +366,7 @@ namespace sextant {
         // Optional hover text per point, index-aligned with x/y/z, below the
         // default "x=.., y=.., z=.." line (plus "c=.." with `colors`).
         std::vector<std::string> hint_labels;
+        int zorder = 0;
     };
 
     // A path through the points in the order given: the 3D line().
@@ -414,6 +419,7 @@ namespace sextant {
 
         // Optional hover text per vertex, index-aligned with x/y/z.
         std::vector<std::string> hint_labels;
+        int zorder = 0;
     };
 
     // An arrow field in the scene: the 3D quiver() (Axes3D::quiver3d()).
@@ -472,6 +478,7 @@ namespace sextant {
         // Optional hover text per arrow, below the default
         // "x=.., y=.., z=..\nu=.., v=.., w=.." (plus ", c=.." with `c`).
         std::vector<std::string> hint_labels;
+        int zorder = 0;
     };
 
     // The box's own furniture; axis annotation is AxesStyle, shared with 2D.
@@ -1081,6 +1088,13 @@ namespace sextant {
         std::optional<ObjectLocation> find_object(ObjectId id) const;
 
         // ----------------------------------------------------------------
+        // Higher groups paint over lower ones, regardless of distance. Within
+        // each group (default 0), depth decides. Accepts last_object() and
+        // last_plane() ids. Text is ordered separately above the scene.
+        // A missing id warns and returns false or nullopt.
+        bool set_zorder(ObjectId id, int zorder);
+        std::optional<int> zorder(ObjectId id) const;
+
         // Text -- as Axes::text(); drawn over the scene at a fixed pixel
         // size whatever the camera, and never hidden behind geometry
         // ----------------------------------------------------------------

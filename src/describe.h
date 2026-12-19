@@ -145,7 +145,7 @@ namespace sextant {
     SEXTANT_DESCRIBE(TextOptions,
                      F(fontsize) F(color) F(alpha) F(font_path) F(ha) F(va) F(rotation) F(dx) F(dy)
                      F(linespacing) F(background) F(edgecolor) F(edge_linewidth) F(pad)
-                     F(clip_to_frame) F(parse_math) F(visible))
+                     F(clip_to_frame) F(parse_math) F(visible) F(zorder))
     SEXTANT_DESCRIBE(ArrowOptions,
                      F(head) F(tail) F(head_length) F(head_width) F(linewidth) F(color) F(linestyle)
                      F(gap_text) F(gap_point) F(arc))
@@ -162,33 +162,33 @@ namespace sextant {
     // axes3d.h
     SEXTANT_DESCRIBE(Camera3D,
                      F(azimuth) F(elevation) F(target) F(zoom) F(projection) F(fov))
-    SEXTANT_DESCRIBE(Plane2DOptions, F(alpha) F(visible))
+    SEXTANT_DESCRIBE(Plane2DOptions, F(alpha) F(visible) F(zorder))
     SEXTANT_DESCRIBE(Bar3DOptions,
                      F(color) F(alpha) F(width) F(depth) F(bottom) F(shading) F(edges)
                      F(edgecolor) F(edge_linewidth) F(name) F(show_legend) F(visible)
-                     F(hint_labels))
+                     F(hint_labels) F(zorder))
     SEXTANT_DESCRIBE(SurfaceOptions,
                      F(color) F(colormap) F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(name)
                      F(show_legend) F(visible) F(alpha) F(shading) F(edges) F(edgecolor)
-                     F(edge_linewidth) F(hint_labels))
+                     F(edge_linewidth) F(hint_labels) F(zorder))
     SEXTANT_DESCRIBE(SurfaceTriOptions,
                      F(color) F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(name) F(show_legend) F(visible) F(alpha)
                      F(shading) F(edges) F(edgecolor) F(edge_linewidth)
-                     F(hint_labels))
+                     F(hint_labels) F(zorder))
     SEXTANT_DESCRIBE(ErrorBar3DOptions,
                      F(color) F(linewidth) F(capsize) F(capstyle) F(boxwidth) F(box_alpha))
     SEXTANT_DESCRIBE(Scatter3DOptions,
                      F(color) F(size) F(sizes) F(marker) F(alpha) F(filled) F(edgecolor)
                      F(edge_linewidth)
                      F(depthshade) F(cmap) F(vmin) F(vmax) F(norm)
-                     F(colorbar) F(name) F(show_legend) F(visible) F(errorbar) F(hint_labels))
+                     F(colorbar) F(name) F(show_legend) F(visible) F(errorbar) F(hint_labels) F(zorder))
     SEXTANT_DESCRIBE(Line3DOptions,
                      F(color) F(linewidth) F(alpha) F(loop) F(depthshade) F(cmap) F(vmin) F(vmax) F(norm)
-                     F(colorbar) F(name) F(show_legend) F(visible) F(errorbar) F(hint_labels))
+                     F(colorbar) F(name) F(show_legend) F(visible) F(errorbar) F(hint_labels) F(zorder))
     SEXTANT_DESCRIBE(Quiver3DOptions,
                      F(color) F(alpha) F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(amp) F(pivot) F(width)
                      F(head_width) F(head_length) F(depthshade) F(name) F(show_legend) F(visible)
-                     F(hint_labels))
+                     F(hint_labels) F(zorder))
     SEXTANT_DESCRIBE(Box3DStyle, F(pane_xy) F(pane_yz) F(pane_zx) F(pane_color) F(pane_edge_color) F(margin))
 
 #undef F

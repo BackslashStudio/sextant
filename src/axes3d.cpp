@@ -526,6 +526,21 @@ namespace sextant {
         return to_location(d->find_object(id));
     }
 
+    bool Axes3D::set_zorder(ObjectId id, int z) {
+        if (const auto i = d->find_plane(id)) {
+            auto& p = d->plane_at(*i);
+            p.opts.zorder = z;
+            p.zorder_stamp = next_snapshot_generation();
+            return true;
+        }
+        return read_back::set_zorder(*d, id, z, "Axes3D::set_zorder");
+    }
+
+    std::optional<int> Axes3D::zorder(ObjectId id) const {
+        if (const auto i = d->find_plane(id)) return d->plane_at(*i).opts.zorder;
+        return read_back::zorder(*d, id, "Axes3D::zorder");
+    }
+
     std::shared_ptr<Plane2D> Axes3D::plane_at(std::size_t i) const {
         if (i >= d->planes.size())
             throw std::out_of_range("Axes3D::plane_at: index " + std::to_string(i) +

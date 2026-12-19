@@ -341,7 +341,9 @@ std::vector<PaintPoly> paint_order(std::vector<PaintPoly> polys,
     // Sorts (depth, index) keys and applies the permutation once, which is far
     // cheaper than moving polygons (the split path re-sorts per split). Ties
     // break on index, so the result equals a stable_sort.
-    struct DepthKey { float dmax; std::uint32_t idx; };
+    // The group is the primary key even on a re-sort after a split. This
+    // keeps one work/split budget per cell, including on early bailout.
+    struct DepthKey { int zorder; float dmax; std::uint32_t idx; };
     std::vector<DepthKey>  keys;
     std::vector<PaintPoly> perm_buf;
     auto sort_by_depth = [&](std::size_t from) {
@@ -349,8 +351,9 @@ std::vector<PaintPoly> paint_order(std::vector<PaintPoly> polys,
         if (m < 2) return;
         keys.resize(m);
         for (std::size_t i = 0; i < m; ++i)
-            keys[i] = { list[from + i].dmax, static_cast<std::uint32_t>(i) };
+            keys[i] = { list[from + i].zorder, list[from + i].dmax, static_cast<std::uint32_t>(i) };
         std::sort(keys.begin(), keys.end(), [](const DepthKey& a, const DepthKey& b) {
+            if (a.zorder != b.zorder) return a.zorder < b.zorder;
             return a.dmax != b.dmax ? a.dmax > b.dmax : a.idx < b.idx;
         });
         // Each slot is emptied before being refilled; scratch buffers are reused.
@@ -478,7 +481,7 @@ std::vector<PaintPoly> paint_order(std::vector<PaintPoly> polys,
 
             // Test 1: depth extents don't overlap. `continue`, not `break`:
             // promotions break the sorted order the early stop would rely on.
-            if (smax[q] <= P.dmin) break;
+            if (Q.zorder != P.zorder || smax[q] <= P.dmin) break;
             if (Q.dmax <= P.dmin) continue;
 
             ++st.tests;
@@ -751,10 +754,34 @@ std::vector<ScenePaint> plan_scene3d(const Projector3D& proj,
                                      const std::vector<Quiver3DPolygon>& quivers,
                                      PaintOrderStats* stats,
                                      std::size_t max_work,
-                                     std::size_t max_splits) {
+                                     std::size_t max_splits,
+                                     const RenderSnapshot3D* scene) {
+    using Kind = ScenePaint::Kind;
+    auto group = [&](Kind kind, std::size_t index) {
+        if (!scene) return 0;
+        switch (kind) {
+            case Kind::Plane:   return scene->planes[index].opts.zorder;
+            case Kind::Bar:     return scene->bars3d[bars[index].plot].opts.zorder;
+            case Kind::Surface: return scene->surfaces[surfaces[index].plot].opts.zorder;
+            case Kind::Mesh:    return scene->surface_tri[meshes[index].plot].opts.zorder;
+            case Kind::Scatter: return scene->scatter3d[markers[index].plot].opts.zorder;
+            case Kind::Line:    return scene->lines3d[segments[index].plot].opts.zorder;
+            case Kind::Quiver:  return scene->quivers3d[quivers[index].plot].opts.zorder;
+            case Kind::ErrorBar: {
+                const auto& e = errbars[index];
+                return e.owner == ErrorBar3DOwner::Scatter ? scene->scatter3d[e.plot].opts.zorder
+                                                          : scene->lines3d[e.plot].opts.zorder;
+            }
+        }
+        return 0;
+    };
     if (!newell_enabled()) {
         if (stats) *stats = PaintOrderStats{};
-        return whole_object_order(bars, surfaces, planes, markers, segments, meshes, errbars, quivers);
+        auto order = whole_object_order(bars, surfaces, planes, markers, segments, meshes, errbars, quivers);
+        std::stable_sort(order.begin(), order.end(), [&](const ScenePaint& a, const ScenePaint& b) {
+            return group(a.kind, a.index) < group(b.kind, b.index);
+        });
+        return order;
     }
 
     std::vector<PaintPoly> soup;
@@ -869,6 +896,7 @@ std::vector<ScenePaint> plan_scene3d(const Projector3D& proj,
         soup.push_back(std::move(p));
     }
 
+    for (auto& p : soup) p.zorder = group(p.kind, p.source);
     const std::vector<PaintPoly> ordered =
         paint_order(std::move(soup), proj, stats, max_work, max_splits);
 
@@ -876,16 +904,7 @@ std::vector<ScenePaint> plan_scene3d(const Projector3D& proj,
     out.reserve(ordered.size());
     for (const PaintPoly& p : ordered) {
         ScenePaint s;
-        switch (p.kind) {
-            case PaintPoly::Kind::Bar:     s.kind = ScenePaint::Kind::Bar;     break;
-            case PaintPoly::Kind::Surface: s.kind = ScenePaint::Kind::Surface; break;
-            case PaintPoly::Kind::Plane:   s.kind = ScenePaint::Kind::Plane;   break;
-            case PaintPoly::Kind::Scatter: s.kind = ScenePaint::Kind::Scatter; break;
-            case PaintPoly::Kind::Line:    s.kind = ScenePaint::Kind::Line;    break;
-            case PaintPoly::Kind::Mesh:    s.kind = ScenePaint::Kind::Mesh;    break;
-            case PaintPoly::Kind::ErrorBar: s.kind = ScenePaint::Kind::ErrorBar; break;
-            case PaintPoly::Kind::Quiver:  s.kind = ScenePaint::Kind::Quiver;  break;
-        }
+        s.kind = p.kind;
         s.index = p.source;
         // Only split pieces carry pixels; unsplit polygons are emitted as
         // planned (so unsplit scenes match the whole-object output).

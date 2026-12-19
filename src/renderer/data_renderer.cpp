@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -3477,32 +3478,13 @@ void main() {
     // So a plane is one depth layer per pixel (enabling the per-pixel composite)
     // and is clipped to the box face.
     //
-    // Called twice per frame (see ScenePass): opaque planes write depth; translucent
-    // ones use composite_planes3d() (per-fragment sort), with whole-object order
-    // only between groups. A translucent plane against a translucent bar has no
-    // exact answer in the fallback path.
+    // In the fallback, consecutive translucent planes still get a per-fragment
+    // sort (composite_planes3d()).
     void DataRenderer::draw_planes3d(const std::vector<PlaneSnapshot>& planes,
                                      const Projector3D& proj, const PlotRect& pr,
                                      float win_w, float win_h, ScenePass pass,
-                                     const std::vector<std::size_t>* explicit_order) {
+                                     std::span<const std::size_t> order) {
         const bool want_translucent = (pass == ScenePass::Translucent);
-
-        // The planes for this pass (plane_drawn(), not "has a heatmap"), far to
-        // near; the order only matters for grouping.
-        std::vector<std::size_t> order;
-        if (explicit_order) {
-            order = *explicit_order; // already filtered and sorted
-        } else {
-            for (std::size_t i = 0; i < planes.size(); ++i)
-                if (plane_translucent(planes[i]) == want_translucent
-                    && plane_drawn(planes[i]))
-                    order.push_back(i);
-            // Nothing to sort under peeling.
-            if (want_translucent && !peel_.active)
-                std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-                    return plane_distance(planes[a], proj) > plane_distance(planes[b], proj);
-                });
-        }
         if (order.empty()) return;
 
         // Render all rasters first (it rebinds framebuffer and viewport). Size cap:
@@ -3611,47 +3593,84 @@ void main() {
     }
 
     // -------------------------------------------------------------------------
-    // The whole 3D scene, in two phases
+    // Two phases per group. Keep the original plot indices: they name the
+    // GPU caches, even when only one plot of a kind is in this group.
     // -------------------------------------------------------------------------
-    // All opaque objects first, then all translucent objects in one order across
-    // kinds (by the comparable eye_coord() distances), so no kind is drawn after
-    // another regardless of the camera.
+    struct DataRenderer::SceneOrder {
+        std::vector<std::size_t> planes, bars, surfaces, meshes, clouds, paths, errors, fields;
+        bool empty() const {
+            return planes.empty() && bars.empty() && surfaces.empty() && meshes.empty()
+                && clouds.empty() && paths.empty() && errors.empty() && fields.empty();
+        }
+    };
+
     void DataRenderer::draw_scene3d(const RenderSnapshot3D& snap, const Projector3D& proj,
                                     const PlotRect& pr, float win_w, float win_h) {
-        // ---- Phase 1: everything opaque, any order (the depth buffer resolves it).
-        draw_planes3d(snap.planes, proj, pr, win_w, win_h, ScenePass::Opaque);
-        draw_bars3d(snap.bars3d, proj, pr, win_w, win_h, ScenePass::Opaque);
-        draw_surfaces3d(snap.surfaces, proj, pr, win_w, win_h, ScenePass::Opaque);
-        draw_surface_tri3d(snap.surface_tri, proj, pr, win_w, win_h, ScenePass::Opaque);
-        draw_scatter3d(snap.scatter3d, proj, pr, win_w, win_h, ScenePass::Opaque);
-        draw_lines3d(snap.lines3d, proj, pr, win_w, win_h, ScenePass::Opaque);
-        draw_errorbars3d(snap, proj, pr, win_w, win_h, ScenePass::Opaque);
-        draw_quivers3d(snap.quivers3d, proj, pr, win_w, win_h, ScenePass::Opaque);
+        struct Group { SceneOrder opaque, translucent; };
+        std::map<int, Group> groups;
+        for (std::size_t i = 0; i < snap.planes.size(); ++i) {
+            const auto& p = snap.planes[i];
+            if (!plane_drawn(p)) continue;
+            Group& g = groups[p.opts.zorder];
+            (plane_translucent(p) ? g.translucent : g.opaque).planes.push_back(i);
+        }
+        auto collect = [&](const auto& plots, auto member, auto translucent) {
+            for (std::size_t i = 0; i < plots.size(); ++i) {
+                const auto& p = plots[i];
+                if (!object_shown(p)) continue;
+                Group& g = groups[p.opts.zorder];
+                SceneOrder& pass = translucent(p) ? g.translucent : g.opaque;
+                (pass.*member).push_back(i);
+            }
+        };
+        collect(snap.bars3d, &SceneOrder::bars, bar3d_translucent);
+        collect(snap.surfaces, &SceneOrder::surfaces, surface_translucent);
+        collect(snap.surface_tri, &SceneOrder::meshes, surface_tri_translucent);
+        collect(snap.scatter3d, &SceneOrder::clouds, scatter3d_translucent);
+        collect(snap.lines3d, &SceneOrder::paths, line3d_translucent);
+        collect(snap.quivers3d, &SceneOrder::fields, quiver3d_translucent);
+        // One series can have both opaque and translucent error pieces.
+        auto errors = [&](const auto& plots, std::size_t base) {
+            for (std::size_t i = 0; i < plots.size(); ++i) {
+                const auto& p = plots[i];
+                if (!object_shown(p) || !errorbar3d_drawn(p.err, p.opts.errorbar)) continue;
+                Group& g = groups[p.opts.zorder];
+                g.opaque.errors.push_back(base + i);
+                if (errorbar3d_translucent(p)) g.translucent.errors.push_back(base + i);
+            }
+        };
+        errors(snap.scatter3d, 0);
+        errors(snap.lines3d, snap.scatter3d.size());
 
-        // ---- Phase 2, first choice: depth peeling (exact per pixel). Declines
-        // only if disabled or its targets can't be built.
-        bool any_translucent = false;
-        for (const PlaneSnapshot& p: snap.planes)
-            any_translucent = any_translucent || (plane_translucent(p) && plane_drawn(p));
-        for (const Bar3DPlot& b: snap.bars3d)
-            any_translucent = any_translucent || (object_shown(b) && bar3d_translucent(b));
-        for (const SurfacePlot& sp: snap.surfaces)
-            any_translucent = any_translucent || (object_shown(sp) && surface_translucent(sp));
-        for (const SurfaceTriPlot& sm: snap.surface_tri)
-            any_translucent = any_translucent || (object_shown(sm) && surface_tri_translucent(sm));
-        for (const Scatter3DPlot& sc: snap.scatter3d)
-            any_translucent = any_translucent || (object_shown(sc) && scatter3d_translucent(sc));
-        for (const Line3DPlot& ln: snap.lines3d)
-            any_translucent = any_translucent || (object_shown(ln) && line3d_translucent(ln));
-        for (const Scatter3DPlot& sc: snap.scatter3d)
-            any_translucent = any_translucent || (object_shown(sc) && errorbar3d_translucent(sc));
-        for (const Line3DPlot& ln: snap.lines3d)
-            any_translucent = any_translucent || (object_shown(ln) && errorbar3d_translucent(ln));
-        for (const Quiver3DPlot& q: snap.quivers3d)
-            any_translucent = any_translucent || (object_shown(q) && quiver3d_translucent(q));
-        if (!any_translucent) return;
-        if (peel_translucent3d(snap, proj, pr, win_w, win_h)) return;
+        for (auto it = groups.begin(); it != groups.end(); ++it) {
+            if (it != groups.begin()) {
+                begin_pass(pr, win_h); // scissor the clear to this cell; keep its colour
+                glDepthMask(GL_TRUE);
+                glClear(GL_DEPTH_BUFFER_BIT);
+                end_pass();
+            }
+            const Group& g = it->second;
+            draw_scene_pass(snap, proj, pr, win_w, win_h, ScenePass::Opaque, g.opaque);
+            if (!g.translucent.empty() && !peel_translucent3d(snap, proj, pr, win_w, win_h, g.translucent))
+                draw_sorted3d(snap, proj, pr, win_w, win_h, g.translucent);
+        }
+    }
 
+    void DataRenderer::draw_scene_pass(const RenderSnapshot3D& snap, const Projector3D& proj,
+                                       const PlotRect& pr, float win_w, float win_h,
+                                       ScenePass pass, const SceneOrder& order) {
+        draw_planes3d(snap.planes, proj, pr, win_w, win_h, pass, order.planes);
+        draw_bars3d(snap.bars3d, proj, pr, win_w, win_h, order.bars);
+        draw_surfaces3d(snap.surfaces, proj, pr, win_w, win_h, order.surfaces);
+        draw_surface_tri3d(snap.surface_tri, proj, pr, win_w, win_h, order.meshes);
+        draw_scatter3d(snap.scatter3d, proj, pr, win_w, win_h, order.clouds);
+        draw_lines3d(snap.lines3d, proj, pr, win_w, win_h, order.paths);
+        draw_errorbars3d(snap, proj, pr, win_w, win_h, pass, order.errors);
+        draw_quivers3d(snap.quivers3d, proj, pr, win_w, win_h, pass, order.fields);
+    }
+
+    void DataRenderer::draw_sorted3d(const RenderSnapshot3D& snap, const Projector3D& proj,
+                                     const PlotRect& pr, float win_w, float win_h, const SceneOrder& order) {
         // ---- Phase 2 fallback: all translucent objects far to near (exact only
         // for objects separated in depth).
         enum class Kind { Plane, Bar, Surface, Mesh, Scatter, Line, ErrorBar, Quiver };
@@ -3662,51 +3681,25 @@ void main() {
         };
         std::vector<Item> list;
 
-        for (std::size_t i = 0; i < snap.planes.size(); ++i)
-            if (plane_translucent(snap.planes[i]) && plane_drawn(snap.planes[i]))
-                list.push_back({Kind::Plane, i, plane_distance(snap.planes[i], proj)});
-        for (std::size_t i = 0; i < snap.bars3d.size(); ++i)
-            if (object_shown(snap.bars3d[i]) && bar3d_translucent(snap.bars3d[i]))
-                list.push_back({Kind::Bar, i, bar3d_plot_distance(snap.bars3d[i], proj)});
-        for (std::size_t i = 0; i < snap.surfaces.size(); ++i)
-            if (object_shown(snap.surfaces[i]) && surface_translucent(snap.surfaces[i]))
-                list.push_back({Kind::Surface, i, surface_plot_distance(snap.surfaces[i], proj)});
-        for (std::size_t i = 0; i < snap.surface_tri.size(); ++i)
-            if (object_shown(snap.surface_tri[i]) && surface_tri_translucent(snap.surface_tri[i]))
-                list.push_back({
-                    Kind::Mesh, i,
-                    surface_tri_plot_distance(snap.surface_tri[i], proj)
-                });
-        for (std::size_t i = 0; i < snap.scatter3d.size(); ++i)
-            if (object_shown(snap.scatter3d[i]) && scatter3d_translucent(snap.scatter3d[i]))
-                list.push_back({
-                    Kind::Scatter, i,
-                    scatter3d_plot_distance(snap.scatter3d[i], proj)
-                });
-        for (std::size_t i = 0; i < snap.lines3d.size(); ++i)
-            if (object_shown(snap.lines3d[i]) && line3d_translucent(snap.lines3d[i]))
-                list.push_back({
-                    Kind::Line, i,
-                    line3d_plot_distance(snap.lines3d[i], proj)
-                });
-        // A series' error bars at the series' distance, after it (drawn over it on
-        // ties).
-        for (std::size_t i = 0; i < snap.scatter3d.size(); ++i)
-            if (object_shown(snap.scatter3d[i]) && errorbar3d_translucent(snap.scatter3d[i]))
-                list.push_back({
-                    Kind::ErrorBar, i,
-                    scatter3d_plot_distance(snap.scatter3d[i], proj)
-                });
-        for (std::size_t i = 0; i < snap.lines3d.size(); ++i)
-            if (object_shown(snap.lines3d[i]) && errorbar3d_translucent(snap.lines3d[i]))
-                list.push_back({
-                    Kind::ErrorBar, snap.scatter3d.size() + i,
-                    line3d_plot_distance(snap.lines3d[i], proj)
-                });
-        for (std::size_t i = 0; i < snap.quivers3d.size(); ++i)
-            if (object_shown(snap.quivers3d[i]) && quiver3d_translucent(snap.quivers3d[i]))
-                list.push_back({Kind::Quiver, i, quiver3d_plot_distance(snap.quivers3d[i], proj)});
-        if (list.empty()) return;
+        for (auto i : order.planes)
+            list.push_back({Kind::Plane, i, plane_distance(snap.planes[i], proj)});
+        for (auto i : order.bars)
+            list.push_back({Kind::Bar, i, bar3d_plot_distance(snap.bars3d[i], proj)});
+        for (auto i : order.surfaces)
+            list.push_back({Kind::Surface, i, surface_plot_distance(snap.surfaces[i], proj)});
+        for (auto i : order.meshes)
+            list.push_back({Kind::Mesh, i, surface_tri_plot_distance(snap.surface_tri[i], proj)});
+        for (auto i : order.clouds)
+            list.push_back({Kind::Scatter, i, scatter3d_plot_distance(snap.scatter3d[i], proj)});
+        for (auto i : order.paths)
+            list.push_back({Kind::Line, i, line3d_plot_distance(snap.lines3d[i], proj)});
+        // At the series' distance, after it on ties.
+        const auto ns = snap.scatter3d.size();
+        for (auto i : order.errors)
+            list.push_back({Kind::ErrorBar, i, i < ns ? scatter3d_plot_distance(snap.scatter3d[i], proj)
+                                                       : line3d_plot_distance(snap.lines3d[i - ns], proj)});
+        for (auto i : order.fields)
+            list.push_back({Kind::Quiver, i, quiver3d_plot_distance(snap.quivers3d[i], proj)});
 
         // Stable, for deterministic frames.
         std::stable_sort(list.begin(), list.end(),
@@ -3721,36 +3714,28 @@ void main() {
             while (i < list.size() && list[i].kind == kind) run.push_back(list[i++].index);
             switch (kind) {
                 case Kind::Plane:
-                    draw_planes3d(snap.planes, proj, pr, win_w, win_h,
-                                  ScenePass::Translucent, &run);
+                    draw_planes3d(snap.planes, proj, pr, win_w, win_h, ScenePass::Translucent, run);
                     break;
                 case Kind::Bar:
-                    draw_bars3d(snap.bars3d, proj, pr, win_w, win_h,
-                                ScenePass::Translucent, &run);
+                    draw_bars3d(snap.bars3d, proj, pr, win_w, win_h, run);
                     break;
                 case Kind::Surface:
-                    draw_surfaces3d(snap.surfaces, proj, pr, win_w, win_h,
-                                    ScenePass::Translucent, &run);
+                    draw_surfaces3d(snap.surfaces, proj, pr, win_w, win_h, run);
                     break;
                 case Kind::Mesh:
-                    draw_surface_tri3d(snap.surface_tri, proj, pr, win_w, win_h,
-                                       ScenePass::Translucent, &run);
+                    draw_surface_tri3d(snap.surface_tri, proj, pr, win_w, win_h, run);
                     break;
                 case Kind::Scatter:
-                    draw_scatter3d(snap.scatter3d, proj, pr, win_w, win_h,
-                                   ScenePass::Translucent, &run);
+                    draw_scatter3d(snap.scatter3d, proj, pr, win_w, win_h, run);
                     break;
                 case Kind::Line:
-                    draw_lines3d(snap.lines3d, proj, pr, win_w, win_h,
-                                 ScenePass::Translucent, &run);
+                    draw_lines3d(snap.lines3d, proj, pr, win_w, win_h, run);
                     break;
                 case Kind::ErrorBar:
-                    draw_errorbars3d(snap, proj, pr, win_w, win_h,
-                                     ScenePass::Translucent, &run);
+                    draw_errorbars3d(snap, proj, pr, win_w, win_h, ScenePass::Translucent, run);
                     break;
                 case Kind::Quiver:
-                    draw_quivers3d(snap.quivers3d, proj, pr, win_w, win_h,
-                                   ScenePass::Translucent, &run);
+                    draw_quivers3d(snap.quivers3d, proj, pr, win_w, win_h, ScenePass::Translucent, run);
                     break;
             }
         }
@@ -3783,10 +3768,9 @@ void main() {
     }
 
     void DataRenderer::prepare_plane_rasters(const std::vector<PlaneSnapshot>& planes,
-                                             const Projector3D& proj) {
-        for (std::size_t pi = 0; pi < planes.size(); ++pi) {
+                                             const Projector3D& proj, std::span<const std::size_t> order) {
+        for (const auto pi : order) {
             const PlaneSnapshot& pl = planes[pi];
-            if (!plane_translucent(pl) || !plane_drawn(pl)) continue;
             const PlaneRaster r = plane_raster(proj, pl.orient, pl.offset);
             const CacheKey key{axes_index_, static_cast<int>(pi), -1};
             render_plane_raster(pl, static_cast<int>(pi), r, plane_raster_cache_[key]);
@@ -3916,7 +3900,7 @@ void main() {
     // off and the depth test keeps one fragment per pixel per pass.
     bool DataRenderer::peel_translucent3d(const RenderSnapshot3D& snap,
                                           const Projector3D& proj, const PlotRect& pr,
-                                          float win_w, float win_h) {
+                                          float win_w, float win_h, const SceneOrder& order) {
         const int layers = peel_layer_count();
         if (layers <= 0) return false;
 
@@ -3938,7 +3922,7 @@ void main() {
         const int fb_h = static_cast<int>(std::lround(win_h * s));
 
         // Plane rasters before the loop (see prepare_plane_rasters()).
-        prepare_plane_rasters(snap.planes, proj);
+        prepare_plane_rasters(snap.planes, proj, order.planes);
 
         // Copy the opaque phase's depth; the peel test uses it for occlusion.
         glDisable(GL_SCISSOR_TEST);
@@ -3990,15 +3974,7 @@ void main() {
 
             peel_.active = true;
             glBeginQuery(GL_ANY_SAMPLES_PASSED, peel_.query);
-            draw_planes3d(snap.planes, proj, pr, win_w, win_h, ScenePass::Translucent);
-            draw_bars3d(snap.bars3d, proj, pr, win_w, win_h, ScenePass::Translucent);
-            draw_surfaces3d(snap.surfaces, proj, pr, win_w, win_h, ScenePass::Translucent);
-            draw_surface_tri3d(snap.surface_tri, proj, pr, win_w, win_h,
-                               ScenePass::Translucent);
-            draw_scatter3d(snap.scatter3d, proj, pr, win_w, win_h, ScenePass::Translucent);
-            draw_lines3d(snap.lines3d, proj, pr, win_w, win_h, ScenePass::Translucent);
-            draw_errorbars3d(snap, proj, pr, win_w, win_h, ScenePass::Translucent);
-            draw_quivers3d(snap.quivers3d, proj, pr, win_w, win_h, ScenePass::Translucent);
+            draw_scene_pass(snap, proj, pr, win_w, win_h, ScenePass::Translucent, order);
             glEndQuery(GL_ANY_SAMPLES_PASSED);
             peel_.active = false;
 
@@ -4232,10 +4208,8 @@ void main() {
     // Opaque first.
     void DataRenderer::draw_bars3d(const std::vector<Bar3DPlot>& bars,
                                    const Projector3D& proj, const PlotRect& pr,
-                                   float win_w, float win_h, ScenePass pass,
-                                   const std::vector<std::size_t>* explicit_order) {
-        if (bars.empty()) return;
-        const bool want_translucent = (pass == ScenePass::Translucent);
+                                   float win_w, float win_h, std::span<const std::size_t> plot_order) {
+        if (plot_order.empty()) return;
 
         begin_pass(pr, win_h);
         glEnable(GL_DEPTH_TEST);
@@ -4243,25 +4217,6 @@ void main() {
         glDepthMask(GL_TRUE);
 
         const std::array<float, 16> clip = proj.clip_matrix(win_w, win_h);
-
-        // This pass's plots, far to near when translucent (or draw_scene3d()'s
-        // explicit order).
-        std::vector<std::size_t> plot_order;
-        if (explicit_order) {
-            plot_order = *explicit_order;
-        } else {
-            plot_order.reserve(bars.size());
-            for (std::size_t i = 0; i < bars.size(); ++i)
-                if (bar3d_translucent(bars[i]) == want_translucent) plot_order.push_back(i);
-            // Nothing to sort under peeling: the depth test decides per pixel.
-            if (want_translucent && !peel_.active)
-                std::stable_sort(plot_order.begin(), plot_order.end(),
-                                 [&](std::size_t a, std::size_t c) {
-                                     return bar3d_plot_distance(bars[a], proj) >
-                                            bar3d_plot_distance(bars[c], proj);
-                                 });
-        }
-        // No early return: the cleanup below must still run.
 
         std::vector<std::size_t> order;
         std::vector<std::uint32_t> indices;
@@ -4505,10 +4460,8 @@ void main() {
     // unordered draw.
     void DataRenderer::draw_surfaces3d(const std::vector<SurfacePlot>& surfaces,
                                        const Projector3D& proj, const PlotRect& pr,
-                                       float win_w, float win_h, ScenePass pass,
-                                       const std::vector<std::size_t>* explicit_order) {
-        if (surfaces.empty()) return;
-        const bool want_translucent = (pass == ScenePass::Translucent);
+                                       float win_w, float win_h, std::span<const std::size_t> plot_order) {
+        if (plot_order.empty()) return;
 
         begin_pass(pr, win_h);
         glEnable(GL_DEPTH_TEST);
@@ -4517,24 +4470,6 @@ void main() {
 
         const std::array<float, 16> clip = proj.clip_matrix(win_w, win_h);
         const Transform3D& tf = proj.transform();
-
-        // This pass's plots, far to near when translucent (or draw_scene3d()'s
-        // explicit order).
-        std::vector<std::size_t> plot_order;
-        if (explicit_order) {
-            plot_order = *explicit_order;
-        } else {
-            plot_order.reserve(surfaces.size());
-            for (std::size_t i = 0; i < surfaces.size(); ++i)
-                if (surface_translucent(surfaces[i]) == want_translucent) plot_order.push_back(i);
-            // Nothing to sort under peeling.
-            if (want_translucent && !peel_.active)
-                std::stable_sort(plot_order.begin(), plot_order.end(),
-                                 [&](std::size_t a, std::size_t b) {
-                                     return surface_plot_distance(surfaces[a], proj) >
-                                            surface_plot_distance(surfaces[b], proj);
-                                 });
-        }
 
         std::vector<std::size_t> order;
         std::vector<std::uint32_t> indices;
@@ -4799,10 +4734,8 @@ void main() {
 
     void DataRenderer::draw_surface_tri3d(const std::vector<SurfaceTriPlot>& meshes,
                                           const Projector3D& proj, const PlotRect& pr,
-                                          float win_w, float win_h, ScenePass pass,
-                                          const std::vector<std::size_t>* explicit_order) {
-        if (meshes.empty()) return;
-        const bool want_translucent = (pass == ScenePass::Translucent);
+                                          float win_w, float win_h, std::span<const std::size_t> plot_order) {
+        if (plot_order.empty()) return;
 
         begin_pass(pr, win_h);
         glEnable(GL_DEPTH_TEST);
@@ -4811,24 +4744,6 @@ void main() {
 
         const std::array<float, 16> clip = proj.clip_matrix(win_w, win_h);
         const Transform3D& tf = proj.transform();
-
-        // This pass's plots, far to near when translucent (or draw_scene3d()'s
-        // explicit order).
-        std::vector<std::size_t> plot_order;
-        if (explicit_order) {
-            plot_order = *explicit_order;
-        } else {
-            plot_order.reserve(meshes.size());
-            for (std::size_t i = 0; i < meshes.size(); ++i)
-                if (surface_tri_translucent(meshes[i]) == want_translucent) plot_order.push_back(i);
-            // Nothing to sort under peeling.
-            if (want_translucent && !peel_.active)
-                std::stable_sort(plot_order.begin(), plot_order.end(),
-                                 [&](std::size_t a, std::size_t b) {
-                                     return surface_tri_plot_distance(meshes[a], proj) >
-                                            surface_tri_plot_distance(meshes[b], proj);
-                                 });
-        }
 
         std::vector<std::size_t> order;
         std::vector<std::uint32_t> indices;
@@ -5079,10 +4994,8 @@ void main() {
 
     void DataRenderer::draw_scatter3d(const std::vector<Scatter3DPlot>& points,
                                       const Projector3D& proj, const PlotRect& pr,
-                                      float win_w, float win_h, ScenePass pass,
-                                      const std::vector<std::size_t>* explicit_order) {
-        if (points.empty()) return;
-        const bool want_translucent = (pass == ScenePass::Translucent);
+                                      float win_w, float win_h, std::span<const std::size_t> plot_order) {
+        if (plot_order.empty()) return;
 
         begin_pass(pr, win_h);
         glEnable(GL_DEPTH_TEST);
@@ -5098,21 +5011,6 @@ void main() {
         float dbase = 0.0f;
         depth_affine(proj, ddir, dbase);
         const float dspan = (dmax - dmin) != 0.0f ? 1.0f / (dmax - dmin) : 0.0f;
-
-        std::vector<std::size_t> plot_order;
-        if (explicit_order) {
-            plot_order = *explicit_order;
-        } else {
-            plot_order.reserve(points.size());
-            for (std::size_t i = 0; i < points.size(); ++i)
-                if (scatter3d_translucent(points[i]) == want_translucent) plot_order.push_back(i);
-            if (want_translucent && !peel_.active)
-                std::stable_sort(plot_order.begin(), plot_order.end(),
-                                 [&](std::size_t a, std::size_t b) {
-                                     return scatter3d_plot_distance(points[a], proj) >
-                                            scatter3d_plot_distance(points[b], proj);
-                                 });
-        }
 
         std::vector<std::size_t> order;
         std::vector<float> sorted;
@@ -5275,10 +5173,9 @@ void main() {
     // Paths: one mitered world-space ribbon per segment. Same cache and fallback
     // scheme as draw_scatter3d(), with each instance carrying its neighbours.
     void DataRenderer::draw_lines3d(const std::vector<Line3DPlot>& lines, const Projector3D& proj,
-                                    const PlotRect& pr, float win_w, float win_h, ScenePass pass,
-                                    const std::vector<std::size_t>* explicit_order) {
-        if (lines.empty()) return;
-        const bool want_translucent = (pass == ScenePass::Translucent);
+                                    const PlotRect& pr, float win_w, float win_h,
+                                    std::span<const std::size_t> plot_order) {
+        if (plot_order.empty()) return;
 
         begin_pass(pr, win_h);
         glEnable(GL_DEPTH_TEST);
@@ -5297,21 +5194,6 @@ void main() {
         // Ribbon half-width in box units, measured at the box centre (see
         // line3d_half_width()); a uniform.
         const Vec3 eye = proj.has_eye_point() ? proj.eye_point() : proj.eye_dir();
-
-        std::vector<std::size_t> plot_order;
-        if (explicit_order) {
-            plot_order = *explicit_order;
-        } else {
-            plot_order.reserve(lines.size());
-            for (std::size_t i = 0; i < lines.size(); ++i)
-                if (line3d_translucent(lines[i]) == want_translucent) plot_order.push_back(i);
-            if (want_translucent && !peel_.active)
-                std::stable_sort(plot_order.begin(), plot_order.end(),
-                                 [&](std::size_t a, std::size_t b) {
-                                     return line3d_plot_distance(lines[a], proj) >
-                                            line3d_plot_distance(lines[b], proj);
-                                 });
-        }
 
         // 22 floats per instance: prev, a, b, next, a color at each end, and the
         // two ends' normalized colormap values.
@@ -5560,47 +5442,10 @@ void main() {
     // view too (see ErrorBar3DCache).
     void DataRenderer::draw_errorbars3d(const RenderSnapshot3D& snap, const Projector3D& proj,
                                         const PlotRect& pr, float win_w, float win_h,
-                                        ScenePass pass,
-                                        const std::vector<std::size_t>* explicit_order) {
-        const std::size_t ns = snap.scatter3d.size();
-        const std::size_t total = ns + snap.lines3d.size();
-        if (total == 0) return;
-        const bool want_translucent = (pass == ScenePass::Translucent);
-
-        // Series k is a cloud for k < ns, else a path.
-        // A hidden series hides its error bars too.
-        auto drawn = [&](std::size_t k) {
-            return k < ns
-                       ? object_shown(snap.scatter3d[k])
-                             && errorbar3d_drawn(snap.scatter3d[k].err, snap.scatter3d[k].opts.errorbar)
-                       : object_shown(snap.lines3d[k - ns])
-                             && errorbar3d_drawn(snap.lines3d[k - ns].err,
-                                                 snap.lines3d[k - ns].opts.errorbar);
-        };
-        auto translucent = [&](std::size_t k) {
-            return k < ns
-                       ? errorbar3d_translucent(snap.scatter3d[k])
-                       : errorbar3d_translucent(snap.lines3d[k - ns]);
-        };
-        auto distance = [&](std::size_t k) {
-            return k < ns
-                       ? scatter3d_plot_distance(snap.scatter3d[k], proj)
-                       : line3d_plot_distance(snap.lines3d[k - ns], proj);
-        };
-
-        std::vector<std::size_t> series;
-        if (explicit_order) {
-            series = *explicit_order;
-        } else {
-            for (std::size_t k = 0; k < total; ++k)
-                if (drawn(k) && (!want_translucent || translucent(k))) series.push_back(k);
-            if (want_translucent && !peel_.active)
-                std::stable_sort(series.begin(), series.end(),
-                                 [&](std::size_t a, std::size_t b) {
-                                     return distance(a) > distance(b);
-                                 });
-        }
+                                        ScenePass pass, std::span<const std::size_t> series) {
         if (series.empty()) return;
+        const std::size_t ns = snap.scatter3d.size();
+        const bool want_translucent = (pass == ScenePass::Translucent);
 
         const std::array<float, 16> clip = proj.clip_matrix(win_w, win_h);
         const Vec3 eye = proj.has_eye_point() ? proj.eye_point() : proj.eye_dir();
@@ -5627,7 +5472,6 @@ void main() {
         std::vector<ErrorBar3DPiece> pieces;
         std::vector<float> opaque, trans;
         for (const std::size_t k: series) {
-            if (k >= total || !drawn(k)) continue;
             const bool is_scatter = k < ns;
             const ErrorBar3DOptions& st = is_scatter
                                               ? snap.scatter3d[k].opts.errorbar
@@ -5755,23 +5599,9 @@ void main() {
     // a translucent field's are sorted far to near by centroid when built.
     void DataRenderer::draw_quivers3d(const std::vector<Quiver3DPlot>& quivers, const Projector3D& proj,
                                       const PlotRect& pr, float win_w, float win_h, ScenePass pass,
-                                      const std::vector<std::size_t>* explicit_order) {
-        if (quivers.empty()) return;
-        const bool want_translucent = (pass == ScenePass::Translucent);
-
-        std::vector<std::size_t> fields;
-        if (explicit_order) {
-            fields = *explicit_order;
-        } else {
-            for (std::size_t k = 0; k < quivers.size(); ++k)
-                if (object_shown(quivers[k]) && quiver3d_translucent(quivers[k]) == want_translucent)
-                    fields.push_back(k);
-            if (want_translucent && !peel_.active)
-                std::stable_sort(fields.begin(), fields.end(), [&](std::size_t a, std::size_t b) {
-                    return quiver3d_plot_distance(quivers[a], proj) > quiver3d_plot_distance(quivers[b], proj);
-                });
-        }
+                                      std::span<const std::size_t> fields) {
         if (fields.empty()) return;
+        const bool want_translucent = (pass == ScenePass::Translucent);
 
         const std::array<float, 16> clip = proj.clip_matrix(win_w, win_h);
         const Vec3 eye = proj.has_eye_point() ? proj.eye_point() : proj.eye_dir();

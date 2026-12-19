@@ -55,10 +55,8 @@ public:
                      std::span<const CoordTransform* const> trs, std::span<const int> keys,
                      unsigned long long data_generation, const PlotRect& pr);
 
-    // The whole 3D scene in two phases: all opaque objects (depth-tested, any
-    // order), then all translucent objects in one back-to-front order across
-    // every kind (by eye_coord() distance; exact unless objects interpenetrate).
-    // The only correct way to sequence the per-kind draws.
+    // One depth clear and peel run per zorder group, in ascending order.
+    // The fallback sorts translucent objects by distance within each group.
     void draw_scene3d(const RenderSnapshot3D& snap, const Projector3D& proj,
                       const PlotRect& pr, float win_w, float win_h);
 
@@ -73,27 +71,28 @@ public:
     ContourCache& contour_cache() { return contour_cache_; }
 
 private:
-    // Which half of the scene a per-kind draw is for: opaque (depth-resolved)
-    // or translucent (depth writes off). Translucent planes are composited per
-    // fragment instead (composite_planes3d()).
+    // Which half of a group a draw is for: opaque or translucent.
     enum class ScenePass { Opaque, Translucent };
+    struct SceneOrder;
+    void draw_scene_pass(const RenderSnapshot3D& snap, const Projector3D& proj,
+                         const PlotRect& pr, float win_w, float win_h,
+                         ScenePass pass, const SceneOrder& order);
+    void draw_sorted3d(const RenderSnapshot3D& snap, const Projector3D& proj,
+                       const PlotRect& pr, float win_w, float win_h, const SceneOrder& order);
 
-    // Per-kind 3D draws, sequenced only by draw_scene3d(). `order` lists the
-    // object indices to draw (filtered to `pass`, sorted); null = all objects of
-    // this pass in the kind's own order.
+    // Per-kind draws take original object indices, already filtered to the
+    // group and pass, sorted only for the fallback.
 
     // 3D bars, depth-tested. Buffers hold data-space corners minus an anchor;
     // the whole projection is one clip_matrix() uniform, so orbits and limit
     // changes invalidate nothing.
     void draw_bars3d(const std::vector<Bar3DPlot>& bars, const Projector3D& proj,
-                     const PlotRect& pr, float win_w, float win_h, ScenePass pass,
-                     const std::vector<std::size_t>* order = nullptr);
+                     const PlotRect& pr, float win_w, float win_h, std::span<const std::size_t> order);
 
     // 3D surfaces, two-sided sheets. Opaque: one unordered draw. Translucent:
     // sorted by the grid, and ordered as a whole object by draw_scene3d().
     void draw_surfaces3d(const std::vector<SurfacePlot>& surfaces, const Projector3D& proj,
-                         const PlotRect& pr, float win_w, float win_h, ScenePass pass,
-                         const std::vector<std::size_t>* order = nullptr);
+                         const PlotRect& pr, float win_w, float win_h, std::span<const std::size_t> order);
 
     // 2D kinds on a plane. Buffers are in data space and the projection is one
     // matrix; the heatmap quad is rebuilt per frame but its texture is cached.
@@ -102,41 +101,38 @@ private:
 
     void draw_planes3d(const std::vector<PlaneSnapshot>& planes, const Projector3D& proj,
                        const PlotRect& pr, float win_w, float win_h, ScenePass pass,
-                       const std::vector<std::size_t>* order = nullptr);
+                       std::span<const std::size_t> order);
 
     // 3D scatter: pixel-sized billboards at the point's depth, so the depth
     // buffer resolves them against geometry. Translucent unpeeled sorting is
     // exact (see scatter3d_draw_order()).
     void draw_scatter3d(const std::vector<Scatter3DPlot>& points, const Projector3D& proj,
-                        const PlotRect& pr, float win_w, float win_h, ScenePass pass,
-                        const std::vector<std::size_t>* order = nullptr);
+                        const PlotRect& pr, float win_w, float win_h, std::span<const std::size_t> order);
 
     // Triangulated meshes: color value per vertex, looked up per fragment.
     // Translucent unpeeled face order is a heuristic.
     void draw_surface_tri3d(const std::vector<SurfaceTriPlot>& meshes,
                             const Projector3D& proj, const PlotRect& pr,
-                            float win_w, float win_h, ScenePass pass,
-                            const std::vector<std::size_t>* order = nullptr);
+                            float win_w, float win_h, std::span<const std::size_t> order);
 
     // Paths as world-space ribbons with mitered joins. Segment order within a
     // translucent path is a heuristic; peeling ignores it.
     void draw_lines3d(const std::vector<Line3DPlot>& lines, const Projector3D& proj,
-                      const PlotRect& pr, float win_w, float win_h, ScenePass pass,
-                      const std::vector<std::size_t>* order = nullptr);
+                      const PlotRect& pr, float win_w, float win_h, std::span<const std::size_t> order);
 
     // scatter3d/line3d error bars as errorbar3d_pieces() triangles. `order`
     // indexes clouds first, then paths (`scatter3d.size() + i`). Opaque pass:
     // opaque pieces; translucent pass: the rest, sorted by piece when unpeeled.
     void draw_errorbars3d(const RenderSnapshot3D& snap, const Projector3D& proj,
                           const PlotRect& pr, float win_w, float win_h, ScenePass pass,
-                          const std::vector<std::size_t>* order = nullptr);
+                          std::span<const std::size_t> order);
 
     // 3D quivers as quiver3d_arrows() triangles, through the error-bar
     // programs. Opaque pass: opaque fields; translucent pass: the rest, arrows
     // far to near when unpeeled.
     void draw_quivers3d(const std::vector<Quiver3DPlot>& quivers, const Projector3D& proj,
                         const PlotRect& pr, float win_w, float win_h, ScenePass pass,
-                        const std::vector<std::size_t>* order = nullptr);
+                        std::span<const std::size_t> order);
 
     // Common per-draw GL state for the data pass (see begin_pass() in the .cpp).
     void begin_pass(const PlotRect& pr, float win_h) const;
@@ -161,7 +157,7 @@ private:
     // Render all translucent plane rasters before peeling, so the occlusion
     // query in each pass counts only that pass's peel.
     void prepare_plane_rasters(const std::vector<PlaneSnapshot>& planes,
-                               const Projector3D& proj);
+                               const Projector3D& proj, std::span<const std::size_t> order);
 
     // ---- Depth peeling ----------------------------------------------------
     // Pass 0 keeps the nearest translucent depth; pass n discards fragments at
@@ -170,7 +166,7 @@ private:
     // alpha; an occlusion query stops early when a pass peels nothing.
     // Returns false when targets can't be built (fall back to object order).
     bool peel_translucent3d(const RenderSnapshot3D& snap, const Projector3D& proj,
-                            const PlotRect& pr, float win_w, float win_h);
+                            const PlotRect& pr, float win_w, float win_h, const SceneOrder& order);
 
     // A textured NDC quad for the peel composites; `flip_alpha` converts the
     // accumulated transmittance to coverage.

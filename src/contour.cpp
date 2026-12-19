@@ -321,6 +321,11 @@ std::vector<PlaneContourDraw> plan_plane_contours(
             out.push_back(std::move(d));
         }
     }
+    // Screen-space strokes and labels stay over the scene. Preserve the
+    // original plane order within a group and its indices in the cache.
+    std::stable_sort(out.begin(), out.end(), [&](const PlaneContourDraw& a, const PlaneContourDraw& b) {
+        return planes[a.plane].opts.zorder < planes[b.plane].opts.zorder;
+    });
     return out;
 }
 

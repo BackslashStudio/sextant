@@ -99,6 +99,7 @@ inline void stamp_edit(AxesEdit3D& e, const RenderSnapshot3D& s) {
     for (auto& pe : e.planes)
         if (const PlaneSnapshot* p = plane(pe.plane_index)) {
             pe.seen = p->placement_stamp;
+            pe.zorder_seen = p->zorder_stamp;
             if (pe.id == 0) pe.id = p->id;
         } else if (pe.id == 0) {
             pe.id = kNoObject;
@@ -120,6 +121,7 @@ inline void stamp_edit(AxesEdit3D& e, const RenderSnapshot3D& s) {
         for (auto& o : edits) {
             fill_id(o.id, s, kind, o.plot_index);
             o.visible_seen = visible_stamp_at(s, kind, o.plot_index);
+            o.zorder_seen = zorder_stamp_at(s, kind, o.plot_index);
             o.opts_seen = opts_stamp_at(s, kind, o.plot_index);
         }
     };

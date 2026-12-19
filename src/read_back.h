@@ -47,17 +47,18 @@ namespace sextant::read_back {
 
     // The per-kind work of zorder()/set_zorder(), outside any lambda (Clang 18 crashes on
     // `if constexpr (requires ...)` inside a capturing generic lambda). A kind without a
-    // zorder (a text) gives nothing / false.
-    template <class V>
+    // zorder (a 2D text) gives nothing / false.
+    template <class H, class V>
     std::optional<int> zorder_at(const V& v, std::size_t i) {
-        if constexpr (requires { v[0].opts.zorder; }) return v[i].opts.zorder;
+        if constexpr (requires { v[0].opts.zorder; } || requires(H& h) { h.bars3d; })
+            return zorder_field(v[i].opts);
         else return std::nullopt;
     }
 
-    template <class V>
+    template <class H, class V>
     bool store_zorder(V& v, std::size_t i, int z) {
-        if constexpr (requires { v[0].opts.zorder; }) {
-            v[i].opts.zorder = z;
+        if constexpr (requires { v[0].opts.zorder; } || requires(H& h) { h.bars3d; }) {
+            zorder_field(v[i].opts) = z;
             v[i].zorder_stamp = next_snapshot_generation();
             return true;
         } else {
@@ -65,15 +66,14 @@ namespace sextant::read_back {
         }
     }
 
-    // Axes::set_zorder() / Plane2D::set_zorder(): the object by id, with a fresh
+    // set_zorder(): the object by id, with a fresh
     // zorder_stamp so a Data-panel style edit made before it keeps it
-    // (assign_plot_opts()). A text, an unknown id or a stale one warns and gives
-    // false. `H` is Axes::Impl or a plane's sheet.
+    // (assign_plot_opts()). A 2D text, an unknown id or a stale one warns and gives false.
     template <class H>
     bool set_zorder(H& holder, ObjectId id, int z, const char* who) {
         const auto at = holder.find_object(id);
         const bool done = at && with_kind(holder, at->kind, [index = at->index, z](auto& v) {
-            return store_zorder(v, index, z);
+            return store_zorder<H>(v, index, z);
         }, false);
         if (!done) object_remove::warn_missing(who, "object", id);
         return done;
@@ -85,7 +85,7 @@ namespace sextant::read_back {
         std::optional<int> z;
         if (at)
             z = with_kind(holder, at->kind, [index = at->index](const auto& v) {
-                return zorder_at(v, index);
+                return zorder_at<H>(v, index);
             }, std::optional<int>{});
         if (!z) object_remove::warn_missing(who, "object", id);
         return z;

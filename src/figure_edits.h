@@ -496,6 +496,7 @@ struct AxesEdit3D {
         unsigned long long seen = ~0ull;
         // The plane's id (see ObjectId); filled in by FigureEditBox.
         ObjectId id = 0;
+        unsigned long long zorder_seen = ~0ull;
     };
     std::vector<PlaneEdit> planes;
 
@@ -508,6 +509,7 @@ struct AxesEdit3D {
         ObjectId id = 0;
         unsigned long long visible_seen = ~0ull;   // see PlotStyleEdit
         unsigned long long opts_seen = ~0ull;      // see PlotStyleEdit
+        unsigned long long zorder_seen = ~0ull;    // see PlotStyleEdit
     };
     using Bar3DEdit      = ObjectEdit<Bar3DOptions>;
     using SurfaceEdit    = ObjectEdit<SurfaceOptions>;
@@ -1636,10 +1638,9 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
     // The program's `visible`, if it set one since the panel drew.
     const std::optional<bool> kept = p->visible_stamp > visible_seen
                                          ? std::optional(visible_flag(p->opts)) : std::nullopt;
-    // The program's `zorder`, likewise (3D kinds and texts have none).
+    // The program's `zorder`, likewise.
     std::optional<int> kept_z;
-    if constexpr (requires { p->zorder_stamp; p->opts.zorder; })
-        if (p->zorder_stamp > zorder_seen) kept_z = p->opts.zorder;
+    if (p->zorder_stamp > zorder_seen) kept_z = zorder_field(p->opts);
     if constexpr (!requires { p->opts.hint_labels; }) {
         // A text, a reference line or span, a fill: nothing in its style is
         // data (a fill's mask moved out at the call). An unset `color` keeps
@@ -1649,8 +1650,7 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
         if constexpr (requires { p->opts.color.has_value(); })
             if (!p->opts.color) p->opts.color = r.old.color;
         if (kept) visible_flag(p->opts) = *kept;
-        if constexpr (requires { p->opts.zorder; })
-            if (kept_z) p->opts.zorder = *kept_z;
+        if (kept_z) zorder_field(p->opts) = *kept_z;
         // A contour's drawing data follows its options (levels, norm, filled);
         // a stack's too, its colors kept unless one per layer comes.
         if constexpr (std::is_same_v<std::decay_t<decltype(*p)>, ContourPlot>) contour_rebuild(*p);
@@ -1674,8 +1674,7 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
         if constexpr (requires { p->opts.amp.has_value(); })
             if (!p->opts.amp) p->opts.amp = r.old.amp;
         if (kept) visible_flag(p->opts) = *kept;
-        if constexpr (requires { p->opts.zorder; })
-            if (kept_z) p->opts.zorder = *kept_z;
+        if (kept_z) zorder_field(p->opts) = *kept_z;
         // A bar stack's bars follow its options, as a stack's (its bottom is
         // data, moved out at the call).
         if constexpr (std::is_same_v<std::decay_t<decltype(*p)>, BarStackPlot>) {
@@ -1937,7 +1936,11 @@ void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr,
         undo.id = p->id;
         if (pe.orient) { undo.orient = p->orient; p->orient = *pe.orient; }
         if (pe.offset) { undo.offset = p->offset; p->offset = *pe.offset; }
-        if (pe.opts)   { undo.opts   = p->opts;   p->opts   = *pe.opts; }
+        if (pe.opts) {
+            undo.opts = p->opts;
+            p->opts = *pe.opts;
+            if (p->zorder_stamp > pe.zorder_seen) p->opts.zorder = undo.opts->zorder;
+        }
         if (inv) edits_detail::prepend(&inv->planes, undo);
     }
 
@@ -1945,7 +1948,7 @@ void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr,
     auto objects = [](auto& plots, const auto& edits, auto* undo) {
         for (const auto& oe : edits) {
             if (!oe.opts) continue;
-            auto r = assign_plot_opts(plots, oe.plot_index, oe.id, *oe.opts, oe.visible_seen, ~0ull,
+            auto r = assign_plot_opts(plots, oe.plot_index, oe.id, *oe.opts, oe.visible_seen, oe.zorder_seen,
                                       oe.opts_seen);
             if (!r || !undo) continue;
             auto u = oe;
@@ -2055,7 +2058,10 @@ void merge_style_edits(E& dst, const E& src) {
             if (it == dst.planes.end()) { dst.planes.push_back(pe); continue; }
             if (pe.orient) it->orient = pe.orient;
             if (pe.offset) it->offset = pe.offset;
-            if (pe.opts)   it->opts   = pe.opts;
+            if (pe.opts) {
+                it->opts = pe.opts;
+                it->zorder_seen = pe.zorder_seen;
+            }
             it->seen = pe.seen;
             it->plane_index = pe.plane_index;   // the latest position of the same plane
         }

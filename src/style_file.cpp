@@ -152,6 +152,8 @@ struct Obj {
         if (!c) return;
         T fresh{};
         keep_data(fresh, cur);
+        if constexpr (std::is_same_v<T, Plane2DOptions>)
+            if (c->find("zorder")) fresh.zorder = cur.zorder;
         read_opts(*c, fresh, is, sub(k));
         dst = std::move(fresh);
     }
@@ -421,6 +423,10 @@ void objects_read(const Node& n, const Vec& cur, std::vector<Edit>& out, Issues&
         using O = std::remove_cvref_t<decltype(cur[i].opts)>;
         O fresh{};
         keep_data(fresh, cur[i].opts);
+        // As in 2D, an invalid zorder keeps the old value, an omitted one resets it.
+        const Node* fields = &n.seq[i];
+        if constexpr (std::is_same_v<O, TextStyle>) fields = fields->find("text");
+        if (fields && fields->find("zorder")) zorder_field(fresh) = zorder_field(cur[i].opts);
         read_opts(n.seq[i], fresh, is, at_index(at, i));
         Edit e;
         e.plot_index = static_cast<int>(i);

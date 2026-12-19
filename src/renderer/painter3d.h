@@ -57,6 +57,7 @@ namespace sextant {
         // Stable name assigned by paint_order(), used by the screen-space bucket
         // grid (list positions change on promotion and split).
         std::uint32_t id = 0;
+        int zorder = 0; // splits inherit the group; never compare across groups
     };
 
     // What one ordering run did.
@@ -107,7 +108,7 @@ namespace sextant {
     // a projector, so it happens here in the plan layer; the SVG writer receives an
     // order plus the pixels of split pieces.
     struct ScenePaint {
-        enum class Kind { Bar, Surface, Plane, Scatter, Line, Mesh, ErrorBar, Quiver };
+        using Kind = PaintPoly::Kind;
 
         Kind kind = Kind::Bar;
 
@@ -133,5 +134,6 @@ namespace sextant {
                                          const std::vector<Quiver3DPolygon>& quivers,
                                          PaintOrderStats* stats = nullptr,
                                          std::size_t max_work = 0,
-                                         std::size_t max_splits = 0);
+                                         std::size_t max_splits = 0,
+                                         const RenderSnapshot3D* scene = nullptr);
 } // namespace sextant

@@ -965,11 +965,11 @@ std::optional<HintResult> find_hint(const RenderSnapshotPolar& snap, const HintP
 std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector3D& proj,
                                    float cursor_x, float cursor_y,
                                    HintIndexCache* index, float radius) {
-    // Nearest surface first, by the depth of the cursor ray's own hit; misses
+    // Highest group first, then nearest by the cursor ray's own hit; misses
     // drop out here. `what` says which vector `object` indexes; `element` is
     // the bar index or nearest surface sample (unused for planes).
     enum class What { Plane, Bar, Surface, Mesh, Marker, Vertex, Arrow };
-    struct Candidate { What what; std::size_t object, element; float depth; };
+    struct Candidate { What what; std::size_t object, element; float depth; int zorder; };
     std::vector<Candidate> hits;
 
     for (std::size_t i = 0; i < snap.planes.size(); ++i) {
@@ -980,7 +980,7 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
         float  depth = 0.0f;
         if (!plane_ray_hit(proj, pl.orient, plane_offset(proj.transform(), pl.orient, pl.offset), cursor_x, cursor_y, u, v, depth))
             continue;
-        hits.push_back({ What::Plane, i, 0, depth });
+        hits.push_back({ What::Plane, i, 0, depth, pl.opts.zorder });
     }
 
     // Every bar, tested individually (cheap slab tests; no index).
@@ -990,7 +990,7 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
         for (std::size_t k = 0; k < b.count(); ++k) {
             float depth = 0.0f;
             if (bar3d_ray_hit(b, k, proj, cursor_x, cursor_y, depth))
-                hits.push_back({ What::Bar, o, k, depth });
+                hits.push_back({ What::Bar, o, k, depth, b.opts.zorder });
         }
     }
 
@@ -1004,7 +1004,7 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
             float depth = 0.0f;
             std::size_t sample = 0;
             if (surface_ray_hit(s, k, proj, cursor_x, cursor_y, depth, sample, &vc))
-                hits.push_back({ What::Surface, o, sample, depth });
+                hits.push_back({ What::Surface, o, sample, depth, s.opts.zorder });
         }
     }
 
@@ -1017,7 +1017,7 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
             float depth = 0.0f;
             std::size_t vertex = 0;
             if (surface_tri_ray_hit(s, f, proj, cursor_x, cursor_y, depth, vertex, &vc))
-                hits.push_back({ What::Mesh, o, vertex, depth });
+                hits.push_back({ What::Mesh, o, vertex, depth, s.opts.zorder });
         }
     }
 
@@ -1039,7 +1039,7 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
             const Px3 q = proj.project_box(b);
             const float dx = q.x - cursor_x, dy = q.y - cursor_y;
             if (dx * dx + dy * dy > r * r) continue;
-            hits.push_back({ What::Marker, o, i, q.depth });
+            hits.push_back({ What::Marker, o, i, q.depth, s.opts.zorder });
         }
     }
 
@@ -1060,7 +1060,7 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
             const Px3 q = proj.project_box(b);
             const float dx = q.x - cursor_x, dy = q.y - cursor_y;
             if (dx * dx + dy * dy > r * r) continue;
-            hits.push_back({ What::Vertex, o, i, q.depth });
+            hits.push_back({ What::Vertex, o, i, q.depth, l.opts.zorder });
         }
     }
 
@@ -1079,14 +1079,16 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
             const Px3 q = proj.project_box(b);
             const float dx = q.x - cursor_x, dy = q.y - cursor_y;
             if (dx * dx + dy * dy > r * r) return;
-            hits.push_back({ What::Arrow, o, i, q.depth });
+            hits.push_back({ What::Arrow, o, i, q.depth, qp.opts.zorder });
         });
     }
 
     std::stable_sort(hits.begin(), hits.end(),
-                     [](const Candidate& a, const Candidate& b) { return a.depth < b.depth; });
+                     [](const Candidate& a, const Candidate& b) {
+                         return a.zorder != b.zorder ? a.zorder > b.zorder : a.depth < b.depth;
+                     });
 
-    // First answer wins (nearest = drawn on top). Bars and surfaces answer by
+    // First answer wins (topmost group, then nearest). Bars and surfaces answer by
     // being hit; a plane may decline if nothing is near the cursor.
     for (const Candidate& c : hits) {
         if (c.what != What::Plane) {

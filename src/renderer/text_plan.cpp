@@ -281,9 +281,15 @@ std::vector<TextDraw> plan_texts3d(const std::vector<TextPlot>& texts, const Pro
                                    const PlotRect& frame) {
     std::vector<TextDraw> out;
     const Transform3D& tf = proj.transform();
-    for (const TextPlot& p : texts) {
+    std::vector<const TextPlot*> ordered;
+    for (const TextPlot& p : texts)
+        if (object_shown(p)) ordered.push_back(&p);
+    std::stable_sort(ordered.begin(), ordered.end(), [](const TextPlot* a, const TextPlot* b) {
+        return a->opts.text.zorder < b->opts.text.zorder;
+    });
+    for (const TextPlot* item : ordered) {
+        const TextPlot& p = *item;
         const TextContent& c = p.content;
-        if (!object_shown(p)) continue;
         TextDraw d;
         if (c.x.space != Coords::Data && !c.arrow) {
             // text2d(): the frame, whatever the camera does.

@@ -675,6 +675,9 @@ namespace sextant {
         // scratch copies and publish on the AxesEdit3D appearance lane;
         // pull_data_panel() keeps the copies current.
 
+        template<class Opts, class Push>
+        void zorder_row(Opts& o, Push&& push);
+
         // A plane's tab: placement and visibility (its objects have their own tabs).
         void draw_plane_tab(DataPanelState& st, const RenderSnapshot3D& sn, FigureEditBox& edit_box,
                             int idx, int pi, int objects) {
@@ -702,6 +705,7 @@ namespace sextant {
             ImGui::Separator();
 
             if (ImGui::Checkbox("Visible", &p.opts.visible)) push_plane();
+            zorder_row(p.opts, push_plane);
             if (begin_field_table("plane")) {
                 field_row("Facing");
                 static const char* kOrients[] = {"XY", "YZ", "ZX"};
@@ -759,7 +763,7 @@ namespace sextant {
         }
 
         // The object's `zorder`, beside Visible: higher paints over lower, equal
-        // ones in call order. A text has none.
+        // ones in call order (2D) or depth order (3D).
         template<class Opts, class Push>
         void zorder_row(Opts& o, Push&& push) {
             if constexpr (requires { o.zorder; }) {
@@ -1783,6 +1787,7 @@ namespace sextant {
                 });
             };
             visible_toggle(o.visible, push_bar);
+            zorder_row(o, push_bar);
             if (begin_field_table("bar3dname")) {
                 field_row("Name");
                 if (text_field("##b3dname", o.name, st.name_buf, sizeof st.name_buf)) push_bar();
@@ -1845,6 +1850,7 @@ namespace sextant {
                 });
             };
             visible_toggle(o.visible, push_surf);
+            zorder_row(o, push_surf);
             // One name: the colorbar title with `colormap`, else the legend key.
             if (begin_field_table("surfname")) {
                 field_row("Name");
@@ -1914,6 +1920,7 @@ namespace sextant {
                 });
             };
             visible_toggle(o.visible, push_cloud);
+            zorder_row(o, push_cloud);
             // One name for the colorbar and the legend key.
             if (begin_field_table("cloudname")) {
                 field_row("Name");
@@ -1979,6 +1986,7 @@ namespace sextant {
                 });
             };
             visible_toggle(o.visible, push_path);
+            zorder_row(o, push_path);
             if (begin_field_table("pathname")) {
                 field_row("Name");
                 if (text_field("##pathname", o.name, st.name_buf, sizeof st.name_buf))
@@ -2041,6 +2049,7 @@ namespace sextant {
                 });
             };
             visible_toggle(o.visible, push_field);
+            zorder_row(o, push_field);
             quiver_style(st, o, *p, push_field);
             if (begin_field_table("quiver3d")) {
                 field_row("Depth shade");
@@ -2072,6 +2081,7 @@ namespace sextant {
                 });
             };
             visible_toggle(o.visible, push_mesh);
+            zorder_row(o, push_mesh);
             // One name: the colorbar title when colormapped, else the legend key.
             if (begin_field_table("meshname")) {
                 field_row("Name");
@@ -2523,6 +2533,7 @@ namespace sextant {
             static const char* kVAligns[] = {"Top", "Center", "Baseline", "Bottom"};
             TextOptions& o = s.text;
             if (ImGui::Checkbox("Visible##textvis", &o.visible)) push_style();
+            if (is3d) zorder_row(o, push_style);
             if (begin_field_table("textstyle")) {
                 field_row("Font");
                 ImGui::SetNextItemWidth(-FLT_MIN);

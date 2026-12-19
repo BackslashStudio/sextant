@@ -15,6 +15,7 @@ namespace sextant {
         double offset = 0.0;
         Plane2DOptions opts;
         unsigned long long placement_stamp = 0;   // see PlaneSnapshot
+        unsigned long long zorder_stamp = 0;
         ObjectId id = next_object_id();           // see ObjectId
 
         PlaneSnapshot build_snapshot() const {
@@ -23,6 +24,7 @@ namespace sextant {
             p.offset = offset;
             p.opts = opts;
             p.placement_stamp = placement_stamp;
+            p.zorder_stamp = zorder_stamp;
             p.id = id;
             p.sheet = sheet.build_snapshot();
             return p;

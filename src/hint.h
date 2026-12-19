@@ -172,7 +172,7 @@ std::optional<PickHit> find_pick_layers(const CellLayers& l, float cursor_x, flo
                                         unsigned long long data_generation = 0,
                                         float radius = kHintHitRadiusPx);
 
-// 3D: the nearest thing the cursor ray meets, as find_hint3d() searches it.
+// 3D: the nearest hit in the highest zorder group under the cursor.
 // `radius`: the least a marker or path vertex is hit within, and the radius of
 // the 2D search on a plane.
 std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector3D& proj,
@@ -203,8 +203,8 @@ std::optional<HintResult> find_hint(const RenderSnapshotPolar& snap,
                                     float cursor_x, float cursor_y,
                                     float radius = kHintHitRadiusPx);
 
-// 3D: casts the cursor ray against planes and bars, nearest first. A bar
-// answers by being hit; a plane via find_hint(). `index`, if given, must have
+// 3D: formats find_pick3d()'s hit. A plane with no hit on its sheet lets
+// the search continue behind it. `index`, if given, must have
 // set_frame_key() called for this snapshot and axes.
 std::optional<HintResult> find_hint3d(const RenderSnapshot3D& snap,
                                       const Projector3D& proj,

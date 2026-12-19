@@ -411,6 +411,7 @@ struct Bar3DPlot {
     double h_hi(std::size_t k) const { return std::max(bottom_at(k), bottom_at(k) + height_at(k)); }
 
     unsigned long long visible_stamp = 0;
+    unsigned long long zorder_stamp = 0;
 };
 
 // A surface over a u x v grid, laid out like Bar3DPlot. Draws the
@@ -433,6 +434,7 @@ struct SurfacePlot {
     std::size_t cell_count() const { return cell_rows() * cell_cols(); }
 
     unsigned long long visible_stamp = 0;
+    unsigned long long zorder_stamp = 0;
     unsigned long long opts_stamp = 0;
 };
 
@@ -539,6 +541,7 @@ struct SurfaceTriPlot {
     }
 
     unsigned long long visible_stamp = 0;
+    unsigned long long zorder_stamp = 0;
     unsigned long long opts_stamp = 0;
 };
 
@@ -571,6 +574,7 @@ struct Scatter3DPlot {
     double color_at(std::size_t i) const { return i < colors.size() ? colors[i] : 0.0; }
 
     unsigned long long visible_stamp = 0;
+    unsigned long long zorder_stamp = 0;
     unsigned long long opts_stamp = 0;
 };
 
@@ -622,6 +626,7 @@ struct Line3DPlot {
     }
 
     unsigned long long visible_stamp = 0;
+    unsigned long long zorder_stamp = 0;
     unsigned long long opts_stamp = 0;
 };
 
@@ -675,6 +680,7 @@ struct Quiver3DPlot {
     double color_at(std::size_t i) const { return i < c.size() ? c[i] : 0.0; }
 
     unsigned long long visible_stamp = 0;
+    unsigned long long zorder_stamp = 0;
 };
 
 // Colormap range for a quiver3d's `c` under options `o` (the panel passes its
@@ -731,6 +737,7 @@ struct TextPlot {
     ObjectId id = 0;
 
     unsigned long long visible_stamp = 0;
+    unsigned long long zorder_stamp = 0; // Axes3D text only
 };
 
 // Axes::axline(): `value` on the axis the orientation names (y for Horizontal).
@@ -1229,6 +1236,7 @@ struct PlaneSnapshot {
     // Set when the plane is made and by set_offset()/set_alpha(); a plane edit
     // records it (as StyleStamps).
     unsigned long long placement_stamp = 0;
+    unsigned long long zorder_stamp = 0;
     // The plane's identity (see ObjectId); plane-addressed edits carry it.
     ObjectId id = 0;
     // Bumped when a Data-panel style edit patches `sheet` on the render thread
@@ -1464,7 +1472,7 @@ unsigned long long opts_stamp_at(const S& s, PlotKind kind, int index) {
 }
 
 // The zorder_stamp of the object at (kind, index); ~0 if there is none, or the
-// kind has no zorder (a text).
+// kind has no zorder.
 template <class S>
 unsigned long long zorder_stamp_at(const S& s, PlotKind kind, int index) {
     return with_kind(s, kind, [index](const auto& v) {
@@ -1566,11 +1574,16 @@ std::optional<std::size_t> move_object_in(S& s, const PlotKind (&kinds)[N], Obje
 template <class P> bool object_shown(const P& p) { return p.opts.visible; }
 inline bool object_shown(const TextPlot& t) { return t.opts.text.visible; }
 
-// The paint-order key of an object: its options' `zorder` (3D kinds and texts have
-// none, so 0; only the 2D order functions read it).
+// The paint-order key for data objects. Text is a separate overlay.
 template <class P> int object_zorder(const P& p) {
     if constexpr (requires { p.opts.zorder; }) return p.opts.zorder;
     else return 0;
+}
+
+// On Axes3D a text also has a zorder, nested like its visibility.
+template <class O> auto& zorder_field(O& o) {
+    if constexpr (requires { o.text.zorder; }) return o.text.zorder;
+    else return o.zorder;
 }
 
 // The `visible` field of an object's options (a text's is in its TextOptions).

@@ -1162,6 +1162,9 @@ namespace sextant {
         // false hides the text, an annotate()'s arrow with it: not drawn or
         // exported. Axes::set_text_visible() changes it after the call.
         bool visible = true;
+
+        // Axes3D only: higher draws over lower within the text overlay.
+        int zorder = 0;
     };
 
     // The arrow annotate() draws from its text to the point.

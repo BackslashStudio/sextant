@@ -160,7 +160,7 @@ std::string render_figure_svg(const FigureSnapshot& fsnap,
                                               sd.planes3d, sd.markers3d, sd.lines3d,
                                               sd.meshes3d, sd.errbars3d, sd.quivers3d,
                                               &paint_stats,
-                                              opts.max_tests, opts.max_splits);
+                                              opts.max_tests, opts.max_splits, s3);
             // Bounds are per cell; report the worst cell's counts.
             if (report) {
                 report->splits = std::max(report->splits, paint_stats.splits);
