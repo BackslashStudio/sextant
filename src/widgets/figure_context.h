@@ -42,8 +42,9 @@ namespace sextant {
     // before anything writes, whichever panels are drawn.
     SlotViewState& slot_view(FigureContext& ctx);
 
-    // The Data inspector's pull: re-seeds its per-object scratch when the
-    // selection has moved, or when the slot's object counts changed.
+    // The Data inspector's pull: refresh scratch on selection or identity
+    // changes, program setters, style imports and undo/redo, keeping other
+    // drags intact.
     void pull_data_panel(DataPanelState& st, const Selection& sel, const FigureAxesSnapshot& fa);
 
     // The measurements a plot view laid out with (`view`, from its last frame), or

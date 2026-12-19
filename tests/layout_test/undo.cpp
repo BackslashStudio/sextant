@@ -313,6 +313,7 @@ namespace lt {
         fi.apply_edits_and_publish();
         check(a2->move_object(b, 0) == std::optional<std::size_t>(1) && a2->lines[0].id == b,
               "reorder: move_object() returns where the object was");
+        ax->set_line_options(0, width(5));   // the old index still exists, with an older stamp
         fi.apply_edits_and_publish();
         fi.host_frame();
         fi.apply_edits(inv);
@@ -320,6 +321,44 @@ namespace lt {
         check(a2->lines[0].id == b && a2->lines[0].opts.linewidth == 1.5f
               && a2->lines[1].opts.linewidth == 1.5f,
               "reorder: the undo finds its object at its new index");
+
+        // Removing a predecessor leaves the recorded index out of range.
+        // Undo wins over setters published before it, including on a moved sheet.
+        Scene sc;
+        auto second = sc.ax3->plane(PlaneOrientation::XY, 0.25);
+        const std::vector<double> x{0, 1}, z{0, 1, 1, 2};
+        sc.ax->contour(x, x, z).contour(x, x, z, {.levels = {1}});
+        second->contour(x, x, z, {.levels = {1}});
+        sc.fi->host_frame();
+        sc.fi->edit_box.update(1, [](AxesEdit& e) {
+            e.plot_styles.push_back({1, -1, ContourOptions{.levels = {0.75}}});
+        });
+        sc.fi->edit_box.update3d(2, [](AxesEdit3D& e) {
+            e.planes.push_back({1, {}, 0.75, {}});
+            e.plot_styles.push_back({0, 1, ContourOptions{.levels = {0.75}}});
+        });
+        FigureEdits back;
+        sc.fi->host_frame(&back);
+        sc.fi->apply_edits_and_publish();
+        sc.a2()->remove_object(sc.a2()->contours[0].id);
+        sc.a3()->remove_plane(sc.a3()->plane_at(0).id);
+        const ContourData bands{x, x, z, {0.5, 1.5}, true};
+        sc.ax->set_contour_data(0, bands);
+        second->set_contour_data(0, bands).set_offset(0.9);
+        sc.fi->apply_edits_and_publish();
+        sc.fi->apply_edits(back);
+        const auto patch = sc.snap();
+        const auto& plane = patch->find3d(2)->planes[0];
+        sc.fi->apply_edits_and_publish();
+        const auto& live = sc.a3()->plane_at(0);
+        check(sc.ax->contour_options(0).levels == std::vector<double>{1} && !sc.ax->contour_options(0).filled,
+              "reorder: undo stamps the surviving contour's published bands by id");
+        check(plane.offset == 0.25 && live.offset == 0.25 && plane.refresh_stamp != 0
+              && live.refresh_stamp == plane.refresh_stamp,
+              "reorder: a moved plane's undo refreshes once across patch and replay");
+        check(second->contour_options(0).levels == std::vector<double>{1} && !second->contour_options(0).filled
+              && live.sheet.contours[0].refresh_stamp == plane.sheet.contours[0].refresh_stamp,
+              "reorder: undo stamps the sheet on the surviving plane");
     }
 
     // remove_object()/remove_plane() hand back what restore_*() puts back,

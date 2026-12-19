@@ -3,6 +3,7 @@
 #include "panel_state.h"
 #include "figure_context.h"
 #include "panel_widgets.h"
+#include "../describe.h"
 #include "../figure_edits.h"
 #include "../edit_box.h"
 #include "../plot_objects.h"
@@ -26,6 +27,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace sextant {
 
@@ -37,74 +39,82 @@ std::shared_ptr<const FigureMeasure> on_screen_measure(const PlotViewInfo* view,
 
 namespace {
 
-// The ids of a holder's objects of `kinds`, kind by kind: what a scratch list is
-// seeded from, and compared against to tell when to re-seed.
-template <class S, std::size_t N>
-std::vector<ObjectId> object_ids(const S& s, const PlotKind (&kinds)[N]) {
-    std::vector<ObjectId> ids;
-    for (PlotKind k : kinds)
-        with_kind(s, k, [&ids](const auto& v) {
-            for (const auto& p : v) ids.push_back(p.id);
-            return 0;
-        }, 0);
-    return ids;
+// Never copy the per-point labels, even temporarily. The snapshot is shared
+// and immutable, so visit the corresponding fields without moving anything out.
+template <class O>
+void copy_appearance(O& dst, const O& src) {
+    if constexpr (requires { src.hint_labels; }) {
+        auto copy = [](std::string_view name, auto& to, const auto& from) {
+            if (name != "hint_labels") to = from;
+        };
+        describe(copy, dst, src);
+    } else {
+        dst = src;
+    }
 }
 
-// The same comparison without building the list, for every frame.
-template <class S, std::size_t N>
-bool same_objects(const std::vector<ObjectId>& ids, const S& s, const PlotKind (&kinds)[N]) {
+// Walk the scratch and its seeds in the same order. The snapshot can lag a
+// drag by a frame: refresh only the object (or single field) the program set.
+struct SyncAppearance {
+    std::vector<DataPanelState::Seed>& seeds;
+    bool reset;
     std::size_t at = 0;
-    bool same = true;
-    for (PlotKind k : kinds)
-        with_kind(s, k, [&](const auto& v) {
-            for (const auto& p : v) {
-                if (at >= ids.size() || ids[at] != p.id) same = false;
-                ++at;
-            }
-            return 0;
-        }, 0);
-    return same && at == ids.size();
-}
 
-std::vector<ObjectId> plane_ids_of(const RenderSnapshot3D& sn) {
-    std::vector<ObjectId> ids;
-    ids.reserve(sn.planes.size());
-    for (const auto& p : sn.planes) ids.push_back(p.id);
-    return ids;
-}
-
-bool same_planes(const std::vector<ObjectId>& ids, const RenderSnapshot3D& sn) {
-    if (ids.size() != sn.planes.size()) return false;
-    for (std::size_t i = 0; i < ids.size(); ++i)
-        if (ids[i] != sn.planes[i].id) return false;
-    return true;
-}
-
-// A sheet's 2D appearance scratch, without hint_labels.
-void sync_sheet(DataPanelState::SheetStyles& dst, const RenderSnapshot& sn) {
-    auto copy = [](auto& out, const auto& plots) {
-        out.clear();
-        out.reserve(plots.size());
-        for (const auto& p : plots) {
-            out.push_back(p.opts);
-            if constexpr (requires { out.back().hint_labels; }) out.back().hint_labels.clear();
+    template <class O, class P>
+    void operator()(std::vector<O>& out, const std::vector<P>& plots) {
+        // Keep later kinds aligned when this list changes size. Without ids
+        // (a synthetic snapshot), a count change invalidates the whole kind.
+        const auto old_size = out.size();
+        out.resize(plots.size());
+        if (old_size != plots.size()) {
+            const auto end = seeds.begin() + static_cast<std::ptrdiff_t>(at + old_size);
+            if (old_size < plots.size()) seeds.insert(end, plots.size() - old_size, {});
+            else seeds.erase(end - static_cast<std::ptrdiff_t>(old_size - plots.size()), end);
         }
-    };
+        for (std::size_t i = 0; i < plots.size(); ++i) {
+            const auto& p = plots[i];
+            auto& seed = seeds[at++];
+            // An import can reach the window before an older data setter is published.
+            unsigned long long data_style = 0;
+            if constexpr (requires { p.bands_stamp; }) data_style = p.bands_stamp;
+            if constexpr (requires { p.layers_stamp; }) data_style = p.layers_stamp;
+            if (reset || seed.id != p.id || (!p.id && old_size != plots.size())
+                || seed.opts != p.opts_stamp || seed.refresh != p.refresh_stamp) {
+                copy_appearance(out[i], p.opts);
+            } else {
+                // A data setter replaced only the fields it derives (a contour's
+                // bands, a stack's per-layer styles): re-read just those, so a
+                // panel edit the journal has not replayed yet is not lost.
+                if (seed.data_style != data_style) {
+                    if constexpr (requires { p.bands_stamp; }) {
+                        out[i].levels = p.opts.levels;
+                        out[i].filled = p.opts.filled;
+                    }
+                    if constexpr (requires { p.layers_stamp; }) {
+                        out[i].colors = p.opts.colors;
+                        out[i].names = p.opts.names;
+                    }
+                }
+                if (seed.visible != p.visible_stamp) visible_flag(out[i]) = object_shown(p);
+                if (seed.zorder != p.zorder_stamp) zorder_field(out[i]) = zorder_field(p.opts);
+            }
+            seed = {p.id, p.opts_stamp, p.refresh_stamp, p.visible_stamp, p.zorder_stamp, data_style};
+        }
+    }
+};
+
+void sync_sheet(DataPanelState::SheetStyles& dst, const RenderSnapshot& sn, bool reset) {
+    SyncAppearance copy{dst.seeds, reset};
     copy(dst.lines, sn.lines);
     copy(dst.scatters, sn.scatters);
     copy(dst.bars, sn.bars);
     copy(dst.heatmaps, sn.heatmaps);
     copy(dst.scatter_z, sn.scatter_z);
-    dst.texts.clear();
-    for (const auto& t : sn.texts) dst.texts.push_back(t.opts);
-    dst.axlines.clear();
-    for (const auto& a : sn.axlines) dst.axlines.push_back(a.opts);
-    dst.axspans.clear();
-    for (const auto& a : sn.axspans) dst.axspans.push_back(a.opts);
-    dst.fills.clear();
-    for (const auto& f : sn.fills) dst.fills.push_back(f.opts);
-    dst.quivers.clear();
-    for (const auto& q : sn.quivers) dst.quivers.push_back(q.opts);
+    copy(dst.texts, sn.texts);
+    copy(dst.axlines, sn.axlines);
+    copy(dst.axspans, sn.axspans);
+    copy(dst.fills, sn.fills);
+    copy(dst.quivers, sn.quivers);
     copy(dst.polys, sn.polys);
     copy(dst.circles, sn.circles);
     copy(dst.wedges, sn.wedges);
@@ -113,13 +123,6 @@ void sync_sheet(DataPanelState::SheetStyles& dst, const RenderSnapshot& sn) {
     copy(dst.pies, sn.pies);
     copy(dst.stacks, sn.stacks);
     copy(dst.bar_stacks, sn.bar_stacks);
-    dst.ids = object_ids(sn, kPlotKinds2D);
-}
-
-// Whether the sheet holds other objects than the scratch was seeded from (one
-// added, removed or moved), so the positional lists no longer line up.
-bool sheet_objects_differ(const DataPanelState::SheetStyles& s, const RenderSnapshot& sn) {
-    return !same_objects(s.ids, sn, kPlotKinds2D);
 }
 
 // Ticks & labels' look, 2D and 3D: the shared fields under Both, each axis'
@@ -321,53 +324,33 @@ void seed_slot_view(SlotViewState& v, const RenderSnapshot3D& sn) {
     v.camera_stamp_local = sn.camera_stamp;
 }
 
-// The planes' scratch copy, also re-seeded when the planes are no longer the
-// ones it was seeded from (indices shift, so the whole list is re-read).
-void sync_planes(DataPanelState& d, const RenderSnapshot3D& sn) {
-    d.planes_local.clear();
-    d.planes_local.reserve(sn.planes.size());
-    for (const auto& p : sn.planes)
-        d.planes_local.push_back({ p.orient, p.offset, p.opts });
-    d.plane_ids = plane_ids_of(sn);
-}
-
-// Every plane's sheet, re-seeded as one list (like sync_planes()).
-void sync_plane_sheets(DataPanelState& d, const RenderSnapshot3D& sn) {
+void sync_scene(DataPanelState& d, const RenderSnapshot3D& sn, bool reset) {
+    const auto old_size = d.planes_local.size();
+    d.planes_local.resize(sn.planes.size());
     d.plane_sheets_local.resize(sn.planes.size());
-    for (std::size_t p = 0; p < sn.planes.size(); ++p)
-        sync_sheet(d.plane_sheets_local[p], sn.planes[p].sheet);
-}
+    for (std::size_t i = 0; i < sn.planes.size(); ++i) {
+        const auto& p = sn.planes[i];
+        auto& local = d.planes_local[i];
+        const bool changed = reset || local.seed.id != p.id || (!p.id && old_size != sn.planes.size());
+        if (changed || local.seed.opts != p.placement_stamp || local.seed.refresh != p.refresh_stamp) {
+            local.orient = p.orient;
+            local.offset = p.offset;
+            local.opts = p.opts;
+        } else if (local.seed.zorder != p.zorder_stamp) {
+            local.opts.zorder = p.opts.zorder;
+        }
+        local.seed = {p.id, p.placement_stamp, p.refresh_stamp, 0, p.zorder_stamp};
+        sync_sheet(d.plane_sheets_local[i], p.sheet, changed);
+    }
 
-bool plane_sheets_differ(const DataPanelState& d, const RenderSnapshot3D& sn) {
-    if (d.plane_sheets_local.size() != sn.planes.size()) return true;
-    for (std::size_t p = 0; p < sn.planes.size(); ++p)
-        if (sheet_objects_differ(d.plane_sheets_local[p], sn.planes[p].sheet)) return true;
-    return false;
-}
-
-// The 3D kinds' appearance, on the same rule.
-void sync_scene_objects(DataPanelState& d, const RenderSnapshot3D& sn) {
-    d.bars3d_local.clear();
-    d.bars3d_local.reserve(sn.bars3d.size());
-    for (const auto& b : sn.bars3d) d.bars3d_local.push_back(b.opts);
-    d.surfaces_local.clear();
-    d.surfaces_local.reserve(sn.surfaces.size());
-    for (const auto& s : sn.surfaces) d.surfaces_local.push_back(s.opts);
-    d.scatter3d_local.clear();
-    d.scatter3d_local.reserve(sn.scatter3d.size());
-    for (const auto& c : sn.scatter3d) d.scatter3d_local.push_back(c.opts);
-    d.line3d_local.clear();
-    d.line3d_local.reserve(sn.lines3d.size());
-    for (const auto& l : sn.lines3d) d.line3d_local.push_back(l.opts);
-    d.surface_tri_local.clear();
-    d.surface_tri_local.reserve(sn.surface_tri.size());
-    for (const auto& m : sn.surface_tri) d.surface_tri_local.push_back(m.opts);
-    d.texts_local.clear();
-    for (const auto& t : sn.texts) d.texts_local.push_back(t.opts);
-    d.quiver3d_local.clear();
-    d.quiver3d_local.reserve(sn.quivers3d.size());
-    for (const auto& q : sn.quivers3d) d.quiver3d_local.push_back(q.opts);
-    d.scene_ids = object_ids(sn, kPlotKinds3D);
+    SyncAppearance copy{d.scene_seeds, reset};
+    copy(d.bars3d_local, sn.bars3d);
+    copy(d.surfaces_local, sn.surfaces);
+    copy(d.scatter3d_local, sn.scatter3d);
+    copy(d.line3d_local, sn.lines3d);
+    copy(d.surface_tri_local, sn.surface_tri);
+    copy(d.texts_local, sn.texts);
+    copy(d.quiver3d_local, sn.quivers3d);
 }
 
 // For axes on "auto", the limit fields track the resolved limits every frame
@@ -1234,28 +1217,10 @@ SlotViewState& slot_view(FigureContext& ctx) {
 }
 
 void pull_data_panel(DataPanelState& d, const Selection& sel, const FigureAxesSnapshot& fa) {
-    if (d.synced_generation != sel.generation) {
-        if (const RenderSnapshot3D* sn = fa.snap3d()) {
-            sync_planes(d, *sn);
-            sync_plane_sheets(d, *sn);
-            sync_scene_objects(d, *sn);
-        } else if (const RenderSnapshot* sn2 = selected_layer(sel, fa)) {
-            sync_sheet(d.sheet_local, *sn2);
-        }
-        d.synced_generation = sel.generation;
-        return;
-    }
-    // Objects added, removed or moved: re-seed the lists (indices shifted).
-    if (const RenderSnapshot3D* sn = fa.snap3d()) {
-        if (!same_planes(d.plane_ids, *sn))
-            sync_planes(d, *sn);
-        if (plane_sheets_differ(d, *sn))
-            sync_plane_sheets(d, *sn);
-        if (!same_objects(d.scene_ids, *sn, kPlotKinds3D))
-            sync_scene_objects(d, *sn);
-    } else if (const RenderSnapshot* sn2 = selected_layer(sel, fa)) {
-        if (sheet_objects_differ(d.sheet_local, *sn2)) sync_sheet(d.sheet_local, *sn2);
-    }
+    const bool reset = d.synced_generation != sel.generation;
+    if (const RenderSnapshot3D* sn = fa.snap3d()) sync_scene(d, *sn, reset);
+    else if (const RenderSnapshot* sn2 = selected_layer(sel, fa)) sync_sheet(d.sheet_local, *sn2, reset);
+    d.synced_generation = sel.generation;
 }
 
 void push_figure_id(std::uint64_t figure_id) {

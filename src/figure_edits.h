@@ -62,6 +62,31 @@ struct PlotRowEdit {
     std::optional<Restore> restore;
 };
 
+// Only a program import acts as a setter. Window imports and undo/redo
+// refresh scratch without rejecting pending edits. Ordinary forward edits
+// carry neither stamp: scratch can already be one drag delta ahead.
+struct AppearanceRevision {
+    unsigned long long stamp = 0;
+    bool refresh_only = false;
+
+    // Date an inverse when submitted, not when recorded. The snapshot and
+    // journal use the same stamp.
+    static AppearanceRevision inverse() { return {0, true}; }
+
+    void stamp_refresh() {
+        if (refresh_only && !stamp) stamp = next_snapshot_generation();
+    }
+
+    void apply(unsigned long long& setter, unsigned long long& refresh) const {
+        if (refresh_only) {
+            // An inverse applied directly, without an edit box, has no stamp.
+            refresh = stamp ? std::max(refresh, stamp) : next_snapshot_generation();
+        } else if (stamp) {
+            setter = stamp;
+        }
+    }
+};
+
 // Appearance of one 2D plot object, from its Data-panel tab. Addressed like a
 // PlotDataOp; the variant alternative is the kind. Carries the whole options
 // struct (a text's TextOptions and ArrowOptions together).
@@ -81,6 +106,9 @@ struct PlotStyleEdit {
     unsigned long long zorder_seen = ~0ull;
     // And its opts_stamp: a set_<kind>_options() since drops the edit.
     unsigned long long opts_seen = ~0ull;
+    AppearanceRevision revision{};
+    // A ContourData replacement since the tab drew keeps its levels and filling.
+    unsigned long long bands_seen = ~0ull;
 };
 
 // Insert or remove a whole row/column of a heatmap (or a bar3d/surface grid,
@@ -497,6 +525,7 @@ struct AxesEdit3D {
         // The plane's id (see ObjectId); filled in by FigureEditBox.
         ObjectId id = 0;
         unsigned long long zorder_seen = ~0ull;
+        AppearanceRevision revision{};
     };
     std::vector<PlaneEdit> planes;
 
@@ -510,6 +539,7 @@ struct AxesEdit3D {
         unsigned long long visible_seen = ~0ull;   // see PlotStyleEdit
         unsigned long long opts_seen = ~0ull;      // see PlotStyleEdit
         unsigned long long zorder_seen = ~0ull;    // see PlotStyleEdit
+        AppearanceRevision revision{};
     };
     using Bar3DEdit      = ObjectEdit<Bar3DOptions>;
     using SurfaceEdit    = ObjectEdit<SurfaceOptions>;
@@ -1629,12 +1659,14 @@ template <class Vec, class Opts>
 std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id, const Opts& o,
                                                    unsigned long long visible_seen = ~0ull,
                                                    unsigned long long zorder_seen = ~0ull,
-                                                   unsigned long long opts_seen = ~0ull) {
+                                                   unsigned long long opts_seen = ~0ull,
+                                                   AppearanceRevision revision = {},
+                                                   unsigned long long bands_seen = ~0ull) {
     auto* p = edits_detail::find_object(v, idx, id);
     if (!p) return std::nullopt;
     // The program replaced the options since the panel drew: its call wins.
-    if constexpr (requires { p->opts_stamp; })
-        if (p->opts_stamp > opts_seen) return std::nullopt;
+    if (p->opts_stamp > opts_seen) return std::nullopt;
+    revision.apply(p->opts_stamp, p->refresh_stamp);
     // The program's `visible`, if it set one since the panel drew.
     const std::optional<bool> kept = p->visible_stamp > visible_seen
                                          ? std::optional(visible_flag(p->opts)) : std::nullopt;
@@ -1653,7 +1685,13 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
         if (kept_z) zorder_field(p->opts) = *kept_z;
         // A contour's drawing data follows its options (levels, norm, filled);
         // a stack's too, its colors kept unless one per layer comes.
-        if constexpr (std::is_same_v<std::decay_t<decltype(*p)>, ContourPlot>) contour_rebuild(*p);
+        if constexpr (std::is_same_v<std::decay_t<decltype(*p)>, ContourPlot>) {
+            if (p->bands_stamp > bands_seen) {
+                p->opts.levels = r.old.levels;
+                p->opts.filled = r.old.filled;
+            }
+            contour_rebuild(*p);
+        }
         if constexpr (std::is_same_v<std::decay_t<decltype(*p)>, StackPlot>) {
             if (p->opts.colors.size() != p->ys.size()) p->opts.colors = r.old.colors;
             if (!p->opts.names.empty() && p->opts.names.size() != p->ys.size()) p->opts.names = r.old.names;
@@ -1728,9 +1766,10 @@ std::optional<PlotStyleEdit> apply_plot_style_edit(T& t, const PlotStyleEdit& e)
     return std::visit([&](const auto& o) -> std::optional<PlotStyleEdit> {
         using O = std::decay_t<decltype(o)>;
         auto r = assign_plot_opts(edits_detail::styled_vector<O>(t), e.plot_index, e.id, o,
-                                  e.visible_seen, e.zorder_seen, e.opts_seen);
+                                  e.visible_seen, e.zorder_seen, e.opts_seen, e.revision, e.bands_seen);
         if (!r) return std::nullopt;
         PlotStyleEdit inv = e;
+        inv.revision = AppearanceRevision::inverse();
         inv.plot_index = r->index;
         inv.id = r->id;
         inv.opts = std::move(r->old);
@@ -1931,7 +1970,9 @@ void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr,
         if (!p) continue;
         // A setter since the panel drew wins.
         if (p->placement_stamp > pe.seen) continue;
+        pe.revision.apply(p->placement_stamp, p->refresh_stamp);
         AxesEdit3D::PlaneEdit undo;
+        if (inv) undo.revision = AppearanceRevision::inverse();
         undo.plane_index = edits_detail::plane_index_of(dst, p);
         undo.id = p->id;
         if (pe.orient) { undo.orient = p->orient; p->orient = *pe.orient; }
@@ -1949,9 +1990,10 @@ void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr,
         for (const auto& oe : edits) {
             if (!oe.opts) continue;
             auto r = assign_plot_opts(plots, oe.plot_index, oe.id, *oe.opts, oe.visible_seen, oe.zorder_seen,
-                                      oe.opts_seen);
+                                      oe.opts_seen, oe.revision);
             if (!r || !undo) continue;
             auto u = oe;
+            u.revision = AppearanceRevision::inverse();
             u.plot_index = r->index;
             u.id = r->id;
             u.opts = std::move(r->old);
@@ -2007,7 +2049,15 @@ void take_latest(std::optional<V>& d, const std::optional<V>& s,
 template <class Vec, class Key>
 void upsert(Vec& dst, const typename Vec::value_type& v, Key key) {
     for (auto& d : dst)
-        if (key(d) == key(v)) { d = v; return; }
+        if (key(d) == key(v)) {
+            // Keep an earlier refresh across a drag, but not across an
+            // options setter that could have rejected the earlier edit.
+            const bool keep = d.revision.refresh_only && d.opts_seen == v.opts_seen && !v.revision.stamp;
+            const auto revision = d.revision;
+            d = v;
+            if (keep) d.revision = revision;
+            return;
+        }
     dst.push_back(v);
 }
 
@@ -2050,19 +2100,24 @@ void merge_style_edits(E& dst, const E& src) {
         });
     if constexpr (requires { src.box_style; }) {
         for (const auto& pe : src.planes) {
-            auto it = std::find_if(dst.planes.begin(), dst.planes.end(),
+            // Only the last entry for this plane can absorb a partial edit.
+            // Never carry older fields across a placement setter.
+            auto it = std::find_if(dst.planes.rbegin(), dst.planes.rend(),
                                    [&](const auto& d) {
                                        return edits_detail::object_key(-1, d.plane_index, d.id)
                                               == edits_detail::object_key(-1, pe.plane_index, pe.id);
                                    });
-            if (it == dst.planes.end()) { dst.planes.push_back(pe); continue; }
+            if (it == dst.planes.rend() || it->seen != pe.seen) {
+                dst.planes.push_back(pe);
+                continue;
+            }
+            if (pe.revision.stamp) it->revision = pe.revision;
             if (pe.orient) it->orient = pe.orient;
             if (pe.offset) it->offset = pe.offset;
             if (pe.opts) {
                 it->opts = pe.opts;
                 it->zorder_seen = pe.zorder_seen;
             }
-            it->seen = pe.seen;
             it->plane_index = pe.plane_index;   // the latest position of the same plane
         }
         auto by_object = [](const auto& o) { return edits_detail::object_key(-1, o.plot_index, o.id); };

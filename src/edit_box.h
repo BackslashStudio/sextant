@@ -63,6 +63,24 @@ inline PlotKind style_kind(const PlotStyleEdit& p) {
     }
 }
 
+// An undo can outlive a reorder or removal. Read stamps from the same
+// object that apply will find, not the current occupant of its old index.
+template <class Edit, class Snap>
+void stamp_appearance(Edit& e, const Snap& s, PlotKind kind) {
+    e.revision.stamp_refresh();
+    const int i = with_kind(s, kind, [&](const auto& v) {
+        const auto* p = edits_detail::find_object(v, e.plot_index, e.id);
+        return p ? static_cast<int>(p - v.data()) : -1;
+    }, -1);
+    e.visible_seen = visible_stamp_at(s, kind, i);
+    e.zorder_seen = zorder_stamp_at(s, kind, i);
+    e.opts_seen = opts_stamp_at(s, kind, i);
+    if constexpr (std::is_same_v<Edit, PlotStyleEdit>) {
+        if (kind == PlotKind::Contour && i >= 0)
+            e.bands_seen = s.contours[static_cast<std::size_t>(i)].bands_stamp;
+    }
+}
+
 } // namespace stamp_detail
 
 inline void stamp_edit(AxesEdit& e, const RenderSnapshot& s) {
@@ -71,10 +89,9 @@ inline void stamp_edit(AxesEdit& e, const RenderSnapshot& s) {
     for (PlotDataOp& op : e.plot_ops)
         std::visit([&s](auto& o) { fill_id(o.id, s, o.kind, o.plot_index); }, op);
     for (PlotStyleEdit& p : e.plot_styles) {
-        fill_id(p.id, s, stamp_detail::style_kind(p), p.plot_index);
-        p.visible_seen = visible_stamp_at(s, stamp_detail::style_kind(p), p.plot_index);
-        p.zorder_seen = zorder_stamp_at(s, stamp_detail::style_kind(p), p.plot_index);
-        p.opts_seen = opts_stamp_at(s, stamp_detail::style_kind(p), p.plot_index);
+        const auto kind = stamp_detail::style_kind(p);
+        fill_id(p.id, s, kind, p.plot_index);
+        stamp_detail::stamp_appearance(p, s, kind);
     }
 }
 
@@ -84,33 +101,30 @@ inline void stamp_polar(AxesEdit& e, const RenderSnapshotPolar& s) { e.polar_see
 inline void stamp_edit(AxesEdit3D& e, const RenderSnapshot3D& s) {
     using stamp_detail::fill_id;
     e.style_seen = s.style_stamps;
-    const auto plane = [&s](int pi) -> const PlaneSnapshot* {
-        return pi >= 0 && static_cast<std::size_t>(pi) < s.planes.size()
-                   ? &s.planes[static_cast<std::size_t>(pi)] : nullptr;
-    };
     // An entry on a plane: the plane's id, then the object's on its sheet.
-    const auto on_plane = [&plane](ObjectId& id, ObjectId& plane_id, int pi,
-                                   PlotKind kind, int index) {
-        const PlaneSnapshot* p = plane(pi);
+    const auto on_plane = [&s](ObjectId& id, ObjectId& plane_id, int pi,
+                               PlotKind kind, int index) {
+        const PlaneSnapshot* p = edits_detail::find_plane(s, pi, plane_id);
         if (plane_id == 0) plane_id = p ? p->id : kNoObject;
         if (p) fill_id(id, p->sheet, kind, index);
         else if (id == 0) id = kNoObject;
+        return p;
     };
-    for (auto& pe : e.planes)
-        if (const PlaneSnapshot* p = plane(pe.plane_index)) {
+    for (auto& pe : e.planes) {
+        pe.revision.stamp_refresh();
+        if (const PlaneSnapshot* p = edits_detail::find_plane(s, pe.plane_index, pe.id)) {
             pe.seen = p->placement_stamp;
             pe.zorder_seen = p->zorder_stamp;
             if (pe.id == 0) pe.id = p->id;
         } else if (pe.id == 0) {
             pe.id = kNoObject;
         }
+    }
     for (PlotStyleEdit& ps : e.plot_styles) {
-        on_plane(ps.id, ps.plane_id, ps.plane_index, stamp_detail::style_kind(ps), ps.plot_index);
-        if (const PlaneSnapshot* p = plane(ps.plane_index)) {
-            ps.visible_seen = visible_stamp_at(p->sheet, stamp_detail::style_kind(ps), ps.plot_index);
-            ps.zorder_seen = zorder_stamp_at(p->sheet, stamp_detail::style_kind(ps), ps.plot_index);
-            ps.opts_seen = opts_stamp_at(p->sheet, stamp_detail::style_kind(ps), ps.plot_index);
-        }
+        const auto kind = stamp_detail::style_kind(ps);
+        if (const auto* p = on_plane(ps.id, ps.plane_id, ps.plane_index, kind, ps.plot_index))
+            stamp_detail::stamp_appearance(ps, p->sheet, kind);
+        else ps.revision.stamp_refresh();
     }
     for (PlotDataOp& op : e.plot_ops)
         std::visit([&](auto& o) {
@@ -120,9 +134,7 @@ inline void stamp_edit(AxesEdit3D& e, const RenderSnapshot3D& s) {
     const auto objects = [&s](auto& edits, PlotKind kind) {
         for (auto& o : edits) {
             fill_id(o.id, s, kind, o.plot_index);
-            o.visible_seen = visible_stamp_at(s, kind, o.plot_index);
-            o.zorder_seen = zorder_stamp_at(s, kind, o.plot_index);
-            o.opts_seen = opts_stamp_at(s, kind, o.plot_index);
+            stamp_detail::stamp_appearance(o, s, kind);
         }
     };
     objects(e.bars3d, PlotKind::Bar3D);

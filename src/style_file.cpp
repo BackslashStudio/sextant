@@ -395,6 +395,7 @@ void plots_read(const Node& n, const D& cur, int plane, std::vector<PlotStyleEdi
             pe.plot_index = static_cast<int>(i);
             pe.plane_index = plane;
             pe.opts = fresh;
+            pe.revision = {next_snapshot_generation(), std::is_same_v<D, RenderSnapshot>};
             out.push_back(std::move(pe));
         }
     });
@@ -409,7 +410,8 @@ Node objects_node(const Vec& v) {
 }
 
 template <class Vec, class Edit>
-void objects_read(const Node& n, const Vec& cur, std::vector<Edit>& out, Issues& is, const std::string& at) {
+void objects_read(const Node& n, const Vec& cur, std::vector<Edit>& out, Issues& is, const std::string& at,
+                  AppearanceRevision revision) {
     if (!n.is_seq()) {
         is.add(at + ": expected a list, got " + dt::got(n));
         return;
@@ -431,6 +433,7 @@ void objects_read(const Node& n, const Vec& cur, std::vector<Edit>& out, Issues&
         Edit e;
         e.plot_index = static_cast<int>(i);
         e.opts = fresh;
+        e.revision = revision;
         out.push_back(std::move(e));
     }
 }
@@ -697,6 +700,7 @@ void axes3d_read(Obj& o, const A3& cur, AxesEdit3D& e) {
     format_read(o, "ytick_format", e.ytick_format);
     format_read(o, "ztick_format", e.ztick_format);
 
+    const AppearanceRevision revision{next_snapshot_generation(), std::is_same_v<A3, RenderSnapshot3D>};
     if (const Node* pn = o.at("planes")) {
         const std::string here = o.sub("planes");
         if (!pn->is_seq()) {
@@ -718,12 +722,15 @@ void axes3d_read(Obj& o, const A3& cur, AxesEdit3D& e) {
                 po.section("options", pl.opts, pe.opts);
                 if (const Node* p = po.at("plots")) plots_read(*p, pl.sheet, static_cast<int>(i), e.plot_styles, o.is, po.sub("plots"));
                 po.finish();
-                e.planes.push_back(pe);
+                if (pe.orient || pe.offset || pe.opts) {
+                    pe.revision = revision;
+                    e.planes.push_back(pe);
+                }
             }
         }
     }
     const auto list = [&](const char* name, const auto& cur_v, auto& out) {
-        if (const Node* n = o.at(name)) objects_read(*n, cur_v, out, o.is, o.sub(name));
+        if (const Node* n = o.at(name)) objects_read(*n, cur_v, out, o.is, o.sub(name), revision);
     };
     list("bar3d", cur.bars3d, e.bars3d);
     list("surface", cur.surfaces, e.surfaces);

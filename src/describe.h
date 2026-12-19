@@ -6,7 +6,8 @@
 //     describe(v, opts);   // calls v("color", opts.color), v("linewidth", ...)
 //
 // One describe() per struct, taking the struct or its const, so one visitor
-// can read and another write. Fields come in declaration order under their
+// can read and another write. Pass a second instance to visit corresponding
+// fields together. Fields come in declaration order under their
 // member names. A nested struct (`errorbar`, `margins`, `Camera3D::target`)
 // is handed over as a field; a visitor that wants its fields recurses when
 // `described<F>` holds, or uses for_each_leaf(), which does that for it.
@@ -39,10 +40,11 @@
 namespace sextant {
 
 #define SEXTANT_DESCRIBE(T, ...)                                              \
-    template <class V, class O>                                               \
+    template <class V, class O, class... Other>                               \
         requires std::same_as<std::remove_const_t<O>, T>                      \
-    void describe(V& v, O& o) { __VA_ARGS__ }
-#define F(f) v(#f, o.f);
+              && (std::same_as<std::remove_const_t<Other>, T> && ...)         \
+    void describe(V& v, O& o, Other&... other) { __VA_ARGS__ }
+#define F(f) v(#f, o.f, other.f...);
 
     SEXTANT_DESCRIBE(Vec3, F(x) F(y) F(z))
     SEXTANT_DESCRIBE(BoxAspect, F(x) F(y) F(z))

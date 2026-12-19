@@ -868,6 +868,7 @@ void Axes::Impl::set_stack_data(std::size_t i, std::span<const double> x,
     StackPlot& p = read_back::at(stacks, i, who);
     check_stack_layers(x.size(), ys, who);
     const std::size_t m = ys.size();
+    if (m != p.layer_count()) p.layers_stamp = next_snapshot_generation();
     while (p.opts.colors.size() < m) {
         std::optional<Color> c;
         cycle->resolve(c);
@@ -932,6 +933,7 @@ void Axes::Impl::set_bar_stack_data(std::size_t i, std::span<const double> x,
     check_stack_layers(x.size(), heights, who);
     std::vector<double> bases;
     if (bottom) bases = read_back::take_bottom(*bottom, x.size(), who);
+    if (heights.size() != p.layer_count()) p.layers_stamp = next_snapshot_generation();
     fit_layer_styles(p.opts, heights.size(), *cycle);
     read_back::keep_aligned(p, x.size() == p.x.size());
     p.x = read_back::own(x);
@@ -1690,6 +1692,9 @@ void Axes::Impl::set_contour_data(std::size_t i, std::span<const double> x, std:
     p.z = read_back::own(z);
     p.opts = std::move(o);
     p.data_stamp = next_snapshot_generation();
+    if (levels || filled) {
+        p.bands_stamp = p.data_stamp;
+    }
     contour_rebuild(p);
 }
 

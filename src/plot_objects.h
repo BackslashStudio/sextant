@@ -149,9 +149,10 @@ struct LinePlot {
     // leave it 0.
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
-    // set_<kind>_options()'s next_snapshot_generation(), 0 = never called; a
-    // panel style edit made over an older one is dropped (assign_plot_opts()).
-    unsigned long long opts_stamp = 0;
+    // A program replacement (including a style import) drops older edits.
+    // refresh_stamp changes what the panel must re-read, but never makes
+    // a pending panel edit lose (data changes, window imports, undo/redo).
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 struct ScatterPlot {
@@ -166,7 +167,7 @@ struct ScatterPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
-    unsigned long long opts_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // bar_width is in data units, already resolved (spacing x width fraction for
@@ -189,7 +190,7 @@ struct BarPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
-    unsigned long long opts_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // The bars' tips (base + height), as a column: `heights` itself without bases.
@@ -270,7 +271,7 @@ struct HeatmapPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
-    unsigned long long opts_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 
     // 1: `data` is rows x cols values through opts.cmap. 3 or 4: an
     // imshow_rgb() image, rows x cols x channels colours in [0, 1]; the
@@ -313,7 +314,7 @@ struct ScatterZPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
-    unsigned long long opts_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // True when scatter_z point i has no colour under its norm (z <= 0 under
@@ -412,6 +413,7 @@ struct Bar3DPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // A surface over a u x v grid, laid out like Bar3DPlot. Draws the
@@ -435,7 +437,7 @@ struct SurfacePlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
-    unsigned long long opts_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // A 3D colormapped kind's colormap range under options `o` (the panel passes
@@ -542,7 +544,7 @@ struct SurfaceTriPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
-    unsigned long long opts_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // Colormap range for a mesh's `colors`, as surface_value_range().
@@ -575,7 +577,7 @@ struct Scatter3DPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
-    unsigned long long opts_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // Colormap range for a scatter3d's `colors`, as surface_value_range().
@@ -627,7 +629,7 @@ struct Line3DPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
-    unsigned long long opts_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // Colormap range for a line3d's `colors`, as surface_value_range().
@@ -681,6 +683,7 @@ struct Quiver3DPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // Colormap range for a quiver3d's `c` under options `o` (the panel passes its
@@ -738,6 +741,7 @@ struct TextPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0; // Axes3D text only
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // Axes::axline(): `value` on the axis the orientation names (y for Horizontal).
@@ -752,6 +756,7 @@ struct AxLinePlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 
     // A sloped line (mode != Value): `value`, `orientation`, `from` and `to` are
     // unused. PointSlope reads x, y and slope; TwoPoints x, y, x2 and y2.
@@ -772,6 +777,7 @@ struct AxSpanPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // A polar fill or polygon as the SVG writer draws it (polar_geometry.h, set
@@ -807,6 +813,7 @@ struct FillPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
     // Polar SVG only: the area as drawn, which the writer takes instead of the points.
     std::shared_ptr<const PolarArea> polar_area;
 };
@@ -831,6 +838,7 @@ struct StackPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0, layers_stamp = 0;
 };
 
 // Derives `p.layers` from its data and options (stack_plot.cpp).
@@ -865,6 +873,7 @@ struct BarStackPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0, layers_stamp = 0;
 };
 
 // Derives `p.layers` from its data and options (stack_plot.cpp).
@@ -892,6 +901,7 @@ struct QuiverPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // Axes::shape_poly(): the vertices in `opts.space`; shape_geometry.h turns it
@@ -915,6 +925,7 @@ struct PolyPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
     std::shared_ptr<PolyTriCache> tri = std::make_shared<PolyTriCache>();
 };
 
@@ -927,6 +938,7 @@ struct CirclePlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // Axes::shape_wedge(): a circle's numbers, the sweep (degrees, counter-clockwise
@@ -940,6 +952,7 @@ struct WedgePlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // Axes::pie(): the slices' values, labels and explodes (each empty or one per
@@ -955,6 +968,7 @@ struct PiePlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
 // Axes::heatmap_tri(): one value per vertex over triangles (three vertex
@@ -968,7 +982,7 @@ struct HeatmapTriPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
-    unsigned long long opts_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
 
     // Under a boundary norm, each band's colormap position instead of the
     // norm's own spread (NaN: the band is not drawn). Set only on a contourf's
@@ -991,7 +1005,9 @@ struct ContourPlot {
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
-    unsigned long long opts_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
+    // Only the ContourData overload sets the levels and filled flag together.
+    unsigned long long bands_stamp = 0;
 
     std::shared_ptr<const ContourGeometry> geom;
 
@@ -1237,6 +1253,7 @@ struct PlaneSnapshot {
     // records it (as StyleStamps).
     unsigned long long placement_stamp = 0;
     unsigned long long zorder_stamp = 0;
+    unsigned long long refresh_stamp = 0;
     // The plane's identity (see ObjectId); plane-addressed edits carry it.
     ObjectId id = 0;
     // Bumped when a Data-panel style edit patches `sheet` on the render thread
@@ -1462,8 +1479,7 @@ unsigned long long opts_stamp_of(const V& v, int index) {
 }
 } // namespace objects_detail
 
-// The opts_stamp of the object at (kind, index); ~0 if there is none, or the
-// kind has no set_<kind>_options().
+// The opts_stamp of the object at (kind, index); ~0 if there is none.
 template <class S>
 unsigned long long opts_stamp_at(const S& s, PlotKind kind, int index) {
     return with_kind(s, kind, [index](const auto& v) {

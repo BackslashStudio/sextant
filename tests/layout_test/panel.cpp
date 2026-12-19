@@ -4,6 +4,7 @@
 #include "window_link.h"
 #include "figure_impl.h"
 #include "widgets/panel_widgets.h"
+#include "style_file.h"
 
 namespace lt {
     // The Cosmetic panel in a null-backend ImGui frame: a 3D slot must seed the
@@ -894,6 +895,332 @@ namespace lt {
         check(!normalize_selection(st2.selection, FigureSnapshot{}), "select: and no axes is no slot");
     }
 
+    // Keep the same tabs open across program changes. Like the widgets, push
+    // whole options from scratch, stamped over the snapshot *now* on screen.
+    static void test_data_panel_resync() {
+        using namespace sextant;
+        auto fig = Figure::create();
+        auto ax = fig->add_subplot(1, 2, 1);
+        auto scene = fig->add_subplot3d(1, 2, 2);
+        auto plane = scene->plane(PlaneOrientation::XY, 0.5);
+        const std::vector<double> x{0, 1};
+        ax->line(x, x, {.hint_labels = {"left", "right"}});
+        plane->line(x, x);
+        scene->line3d(x, x, x, {.hint_labels = {"near", "far"}});
+        const auto line = ax->last_object();
+        ax->line(x, x);   // a different tab with an edit in flight
+        auto& fi = detail::FigureAccess::impl(*fig);
+        DataPanelState a, b;
+        Selection sel;
+        auto draw = [&] {
+            const auto snap = fi.snapshot_box.load();
+            fi.edit_box.set_drawn(snap);
+            pull_data_panel(a, sel, snap->axes[0]);
+            pull_data_panel(b, sel, snap->axes[1]);
+        };
+        auto pull = [&] {
+            fi.apply_edits_and_publish();
+            draw();
+        };
+        pull();
+        // clear() after a deep copy would retain the allocation for every point.
+        check(a.sheet_local.lines[0].hint_labels.capacity() == 0 && b.line3d_local[0].hint_labels.capacity() == 0
+              && fi.snapshot_box.load()->find2d(1)->lines[0].opts.hint_labels == std::vector<std::string>{"left", "right"}
+              && fi.snapshot_box.load()->find3d(2)->lines3d[0].opts.hint_labels == std::vector<std::string>{"near", "far"},
+              "Data: seeding 2D and 3D appearance never allocates for the snapshot's labels");
+        auto edit = [&](float red) {
+            const Color color{red, 0, 0, 1};
+            a.sheet_local.lines[0].color = color;
+            b.plane_sheets_local[0].lines[0].color = color;
+            b.line3d_local[0].color = color;
+            fi.edit_box.update(1, [&](AxesEdit& e) {
+                e.plot_styles.push_back({0, -1, a.sheet_local.lines[0]});
+            });
+            fi.edit_box.update3d(2, [&](AxesEdit3D& e) {
+                e.plot_styles.push_back({0, 0, b.plane_sheets_local[0].lines[0]});
+                e.lines3d.push_back({0, b.line3d_local[0]});
+                auto& p = b.planes_local[0];
+                p.opts.visible = !p.opts.visible;
+                e.planes.push_back({0, p.orient, p.offset, p.opts});
+            });
+            pull();
+        };
+        a.sheet_local.lines[1].linewidth = 12;
+        a.sheet_local.lines[0].linewidth = 6;   // one drag delta ahead of the snapshot
+        ax->set_zorder(line, -4);
+        plane->set_zorder(plane->last_object(), 7);
+        scene->set_zorder(scene->last_object(), -9);
+        scene->set_zorder(scene->last_plane(), 11);
+        pull();
+        check(a.sheet_local.lines[0].zorder == -4 && b.plane_sheets_local[0].lines[0].zorder == 7
+              && b.line3d_local[0].zorder == -9 && b.planes_local[0].opts.zorder == 11,
+              "Data: zorder follows the program on axes, sheet, scene and plane");
+        edit(0.25f);
+        check(ax->zorder(line) == -4 && plane->zorder(plane->last_object()) == 7
+              && scene->zorder(scene->last_object()) == -9 && scene->zorder(scene->last_plane()) == 11
+              && ax->line_options(0).linewidth == 6 && a.sheet_local.lines[1].linewidth == 12,
+              "Data: colour keeps each zorder and a drag on that tab or another");
+
+        ax->set_line_visible(0, false);
+        plane->set_line_visible(0, false).set_alpha(0.5f).set_offset(0.75);
+        scene->set_line3d_visible(0, false);
+        pull();
+        check(!a.sheet_local.lines[0].visible && !b.plane_sheets_local[0].lines[0].visible
+              && !b.line3d_local[0].visible && b.planes_local[0].offset == 0.75 && b.planes_local[0].opts.alpha == 0.5f,
+              "Data: tabs show setter visibility and plane placement");
+        edit(0.5f);
+        check(!ax->line_visible(0) && !plane->line_visible(0) && !scene->line3d_visible(0)
+              && plane->offset() == 0.75 && fi.snapshot_box.load()->find3d(2)->planes[0].opts.alpha == 0.5f,
+              "Data: a later edit keeps visibility and plane placement");
+
+        auto widths = [&](float w) {
+            return a.sheet_local.lines[0].linewidth == w && b.plane_sheets_local[0].lines[0].linewidth == w + 1
+                && b.line3d_local[0].linewidth == w + 2;
+        };
+        ax->set_line_options(0, {.linewidth = 3});
+        plane->set_line_options(0, {.linewidth = 4});
+        scene->set_line3d_options(0, {.linewidth = 5});
+        pull();
+        check(widths(3), "Data: whole-options setters refresh all three tabs");
+        const std::string style = "sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes\n"
+            "    plots:\n      line:\n        - linewidth: 7\n  - cell: 2\n    kind: axes3d\n"
+            "    planes:\n      - offset: 0.25\n        plots:\n          line:\n            - linewidth: 8\n"
+            "    line3d:\n      - linewidth: 9\n";
+        // An edit already made on the older snapshot must not undo the import either.
+        fi.edit_box.update(1, [&](AxesEdit& e) {
+            e.plot_styles.push_back({0, -1, a.sheet_local.lines[0]});
+        });
+        const auto issues = fig->apply_style_yaml(style);
+        pull();
+        check(issues.empty() && widths(7) && b.planes_local[0].offset == 0.25,
+              "Data: imported widths and offset reach the open tabs");
+        edit(0.75f);
+        auto kept = [&] {
+            return ax->line_options(0).linewidth == 7 && plane->line_options(0).linewidth == 8
+                && scene->line3d_options(0).linewidth == 9 && plane->offset() == 0.25;
+        };
+        check(kept() && ax->line_options(0).color->r == 0.75f && plane->line_options(0).color->r == 0.75f
+              && scene->line3d_options(0).color->r == 0.75f,
+              "Data: colour applies without reverting an import");
+
+        ax->set_line_options(0, {.linewidth = 3});
+        plane->set_line_options(0, {.linewidth = 4}).set_offset(0);
+        scene->set_line3d_options(0, {.linewidth = 5});
+        pull();
+        auto file = snapshot_style_edits(style, *fi.snapshot_box.load());
+        fi.edit_box.push(std::move(file.edits));
+        FigureEdits undo;
+        fi.apply_panel_edits_to_snapshot(&undo);
+        draw();
+        check(widths(7) && b.planes_local[0].offset == 0.25, "Data: window import refreshes scratch before replay");
+        const auto redo = fi.apply_edits(undo);
+        draw();
+        const bool restored = widths(3) && b.planes_local[0].offset == 0;
+        fi.apply_edits(redo);
+        draw();
+        check(restored && widths(7) && b.planes_local[0].offset == 0.25, "Data: tabs follow import undo and redo");
+        edit(1);
+        check(kept() && scene->line3d_options(0).color->r == 1, "Data: colour keeps a window import");
+
+        // Ordinary forward edits stay one drag delta behind the tab. Their
+        // inverses (including redo) must instead pull the host's value back.
+        a.sheet_local.lines[0].linewidth = 10;
+        b.plane_sheets_local[0].lines[0].linewidth = 11;
+        b.line3d_local[0].linewidth = 12;
+        b.planes_local[0].offset = 0.5;
+        fi.edit_box.update(1, [&](AxesEdit& e) {
+            e.plot_styles.push_back({0, -1, a.sheet_local.lines[0]});
+        });
+        fi.edit_box.update3d(2, [&](AxesEdit3D& e) {
+            e.plot_styles.push_back({0, 0, b.plane_sheets_local[0].lines[0]});
+            e.lines3d.push_back({0, b.line3d_local[0]});
+            e.planes.push_back({0, {}, 0.5, {}});
+        });
+        FigureEdits back;
+        fi.apply_panel_edits_to_snapshot(&back);
+        a.sheet_local.lines[0].linewidth = 13;
+        draw();
+        check(a.sheet_local.lines[0].linewidth == 13, "Data: a forward patch leaves the next drag delta intact");
+        const auto again = fi.apply_edits(back);
+        draw();
+        check(widths(7) && b.planes_local[0].offset == 0.25, "Data: ordinary undo refreshes all four tabs");
+        edit(0.5f);
+        check(kept() && ax->line_options(0).color->r == 0.5f, "Data: an unrelated edit keeps an ordinary undo");
+        fi.apply_edits(again);
+        draw();
+        check(widths(10) && b.planes_local[0].offset == 0.5, "Data: ordinary redo refreshes all four tabs");
+        pull();
+
+        const std::vector<std::vector<double>> layers{x, x};
+        const std::vector<double> z{0, 1, 1, 2};
+        ax->stack(x, layers).contour(x, x, z);
+        plane->bar_stack(x, layers);
+        pull();
+        a.sheet_local.stacks[0].alpha = 0.5f;
+        a.sheet_local.contours[0].linewidth = 4;
+        b.plane_sheets_local[0].bar_stacks[0].alpha = 0.25f;
+        fi.edit_box.update(1, [&](AxesEdit& e) {
+            e.plot_styles.push_back({0, -1, a.sheet_local.stacks[0]});
+            e.plot_styles.push_back({0, -1, a.sheet_local.contours[0]});
+        });
+        fi.edit_box.update3d(2, [&](AxesEdit3D& e) {
+            e.plot_styles.push_back({0, 0, b.plane_sheets_local[0].bar_stacks[0]});
+        });
+        FigureEdits undo_layers;
+        fi.apply_panel_edits_to_snapshot(&undo_layers);
+        ax->set_stack_data(0, x, std::vector{x, x, x});
+        plane->set_bar_stack_data(0, x, std::vector<std::vector<double>>{x});
+        ax->set_contour_data(0, ContourData{x, x, z, {0.5, 1.5}, true});
+        pull();
+        check(a.sheet_local.stacks[0].colors.size() == 3 && b.plane_sheets_local[0].bar_stacks[0].colors.size() == 1,
+              "Data: layer-count changes refresh the per-layer styles");
+        check(a.sheet_local.contours[0].filled && a.sheet_local.contours[0].levels == std::vector<double>{0.5, 1.5},
+              "Data: a new contour grid can also replace levels and filling");
+        const auto snap = fi.snapshot_box.load();
+        check(snap->find2d(1)->stacks[0].opts.alpha == 0.5f, "Data: adding a layer keeps a pending stack alpha");
+        check(snap->find3d(2)->planes[0].sheet.bar_stacks[0].opts.alpha == 0.25f,
+              "Data: dropping a layer keeps a pending bar stack alpha");
+        check(ax->contour_options(0).linewidth == 4, "Data: new levels keep a pending contour width");
+
+        auto change_bands = [&] {
+            auto& opts = a.sheet_local.contours[0];
+            opts.filled = false;
+            opts.levels = {1};
+            opts.linewidth = 6;
+            fi.edit_box.update(1, [&](AxesEdit& e) { e.plot_styles.push_back({0, -1, opts}); });
+            fi.apply_panel_edits_to_snapshot();
+        };
+        change_bands();
+        ax->set_contour_data(0, ContourData{x, x, z, {0.5, 1.5}, true});
+        pull();
+        const auto bands = ax->contour_options(0);
+        check(bands.filled && bands.levels == std::vector<double>{0.5, 1.5} && bands.linewidth == 6
+              && a.sheet_local.contours[0].filled && a.sheet_local.contours[0].levels == bands.levels,
+              "Data: explicitly repeating the live bands overrides only the pending bands and refreshes the tab");
+        change_bands();
+        a.sheet_local.contours[0].linewidth = 8;
+        ax->set_contour_data(0, x, x, z);
+        pull();
+        check(!ax->contour_options(0).filled && ax->contour_options(0).levels == std::vector<double>{1}
+              && a.sheet_local.contours[0].linewidth == 8, "Data: grid alone keeps pending bands and a drag");
+        // New bands re-read only the bands: a width the journal has not
+        // replayed yet stays in the tab, or the next edit would undo it.
+        a.sheet_local.contours[0].linewidth = 9;
+        ax->set_contour_data(0, ContourData{x, x, z, {0.25, 1.25}, true});
+        pull();
+        check(a.sheet_local.contours[0].levels == std::vector<double>{0.25, 1.25}
+              && a.sheet_local.contours[0].filled && a.sheet_local.contours[0].linewidth == 9,
+              "Data: new bands refresh only the bands in the tab");
+
+        // The undo is older than the first layer-count change. Applying it
+        // must refresh once, but replay must not mask a second data change.
+        fi.apply_edits(undo_layers);
+        draw();
+        check(a.sheet_local.stacks[0].alpha == 1 && a.sheet_local.stacks[0].colors.size() == 3,
+              "Data: undo after a layer change restores alpha, not the old layer count");
+        ax->set_stack_data(0, x, layers);
+        pull();
+        check(a.sheet_local.stacks[0].colors.size() == 2 && a.sheet_local.stacks[0].alpha == 1,
+              "Data: replaying an undo cannot hide a newer layer-count refresh");
+        a.sheet_local.stacks[0].alpha = 0.75f;
+        ax->set_stack_data(0, x, std::vector{x, x, x, x});
+        pull();
+        check(a.sheet_local.stacks[0].colors.size() == 4 && a.sheet_local.stacks[0].alpha == 0.75f,
+              "Data: a layer-count change refreshes only the per-layer styles in the tab");
+    }
+
+    static void test_import_over_unpublished_data(bool data_first) {
+        using namespace sextant;
+        auto fig = Figure::create();
+        auto ax = fig->add_subplot(1, 1, 1);
+        const std::vector<double> x{0, 1}, z{0, 1, 1, 2};
+        const std::vector<std::vector<double>> layers{x, x};
+        ax->contour(x, x, z).stack(x, layers).bar_stack(x, layers);
+        auto& fi = detail::FigureAccess::impl(*fig);
+        DataPanelState panel;
+        Selection sel;
+        auto draw = [&] {
+            auto snap = fi.snapshot_box.load();
+            fi.edit_box.set_drawn(snap);
+            pull_data_panel(panel, sel, snap->axes[0]);
+        };
+        fi.apply_edits_and_publish();
+        draw();
+        auto replace = [&] {
+            ax->set_contour_data(0, ContourData{x, x, z, {0.5, 1.5}, true});
+            ax->set_stack_data(0, x, std::vector{x, x, x});
+            ax->set_bar_stack_data(0, x, std::vector{x, x, x});
+        };
+        if (data_first) replace();
+        auto file = snapshot_style_edits("sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes\n    plots:\n"
+            "      contour:\n        - linewidth: 7\n      stack:\n        - alpha: 0.5\n"
+            "      bar_stack:\n        - alpha: 0.25\n", *fi.snapshot_box.load());
+        fi.edit_box.push(std::move(file.edits));
+        fi.apply_panel_edits_to_snapshot();
+        draw();
+        auto& sheet = panel.sheet_local;
+        auto& opts = sheet.contours[0];
+        check(opts.linewidth == 7 && !opts.filled && sheet.stacks[0].alpha == 0.5f
+              && sheet.bar_stacks[0].alpha == 0.25f, "Data: the import reaches scratch before caller replay");
+        if (!data_first) replace();
+        fi.apply_edits_and_publish();
+        draw();
+        check(opts.filled && opts.levels == std::vector<double>{0.5, 1.5} && opts.linewidth == 7
+              && sheet.stacks[0].colors.size() == 3 && sheet.bar_stacks[0].colors.size() == 3,
+              data_first ? "Data: a later import cannot mask unpublished bands or layer counts"
+                         : "Data: new bands and layer counts reach scratch after an earlier import");
+        opts.linewidth = 9;
+        fi.edit_box.update(1, [&](AxesEdit& e) { e.plot_styles.push_back({0, -1, opts}); });
+        fi.apply_edits_and_publish();
+        const auto live = ax->contour_options(0);
+        check(live.filled && live.levels == std::vector<double>{0.5, 1.5} && live.linewidth == 9,
+              "Data: a width edit after import preserves the caller's bands");
+    }
+
+    static void test_import_drag_merge() {
+        using namespace sextant;
+        for (const bool rejected : {false, true}) {
+            RenderSnapshot sequential;
+            auto& line = sequential.lines.emplace_back();
+            line.opts_stamp = 2;
+            line.refresh_stamp = 1;
+            auto merged = sequential;
+            AxesEdit file, drag;
+            auto& entry = file.plot_styles.emplace_back(PlotStyleEdit{0, -1, LineOptions{.linewidth = 7}});
+            entry.opts_seen = rejected ? 1 : 2;
+            entry.revision = {3, true};
+            drag.plot_styles.push_back({0, -1, LineOptions{.linewidth = 9}});
+            drag.plot_styles[0].opts_seen = 2;
+            apply_axes_edit(sequential, file);
+            apply_axes_edit(sequential, drag);
+            merge_style_edits(file, drag);
+            apply_axes_edit(merged, file);
+            check(line.opts.linewidth == 9 && merged.lines[0].opts.linewidth == line.opts.linewidth
+                  && line.refresh_stamp == (rejected ? 1ull : 3ull) && merged.lines[0].refresh_stamp == line.refresh_stamp,
+                  rejected ? "Data: a rejected import cannot donate a refresh to a later drag"
+                           : "Data: merging a drag keeps an accepted import's refresh");
+        }
+    }
+
+    static void test_plane_placement_merge() {
+        using namespace sextant;
+        RenderSnapshot3D sequential;
+        auto& plane = sequential.planes.emplace_back();
+        plane.opts.alpha = 0.5f;
+        plane.placement_stamp = 2;
+        auto merged = sequential;
+        AxesEdit3D stale, partial;
+        stale.planes.push_back({0, {}, {}, Plane2DOptions{.alpha = 0.8f}, 1});
+        partial.planes.push_back({0, {}, 0.75, {}, 2});
+        apply_axes3d_edit(sequential, stale);
+        apply_axes3d_edit(sequential, partial);
+        merge_style_edits(stale, partial);
+        apply_axes3d_edit(merged, stale);
+        check(plane.opts.alpha == 0.5f && plane.offset == 0.75 && merged.planes[0].opts.alpha == plane.opts.alpha
+              && merged.planes[0].offset == plane.offset,
+              "Data: merging a later offset must not revive alpha rejected by a placement setter");
+    }
+
     // A 3D object's controls live in its Data-panel tab: every plane gets a tab
     // (even empty, in order), each tab's edit reaches the right lane and index,
     // and scratch copies re-seed on an object-count change without the Cosmetic
@@ -902,6 +1229,12 @@ namespace lt {
         std::printf("\n[Data panel: a 3D object's controls are in its own tab]\n");
 
         using namespace sextant;
+
+        test_data_panel_resync();
+        test_import_over_unpublished_data(true);
+        test_import_over_unpublished_data(false);
+        test_import_drag_merge();
+        test_plane_placement_merge();
 
         // ---- The tab list: a bar grid on the axes, nothing on plane 0, two
         // objects on plane 1, nothing on plane 2.

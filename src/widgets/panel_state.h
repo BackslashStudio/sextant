@@ -322,17 +322,22 @@ namespace sextant {
         // text_field() re-seeds it while inactive.
         char name_buf[128]{};
 
-        // One plane's Data-panel tab. Scratch copies keep drag values stable across
-        // a gesture; positional, re-seeded on a slot change or when the planes
-        // (their ids, in order) are no longer the ones seeded from.
+        // What each appearance copy was seeded from. Separate field stamps let
+        // a drag stay ahead of the snapshot when only visible or zorder moved.
+        struct Seed {
+            ObjectId id = 0;
+            unsigned long long opts = 0, refresh = 0, visible = 0, zorder = 0, data_style = 0;
+        };
+
+        // One plane's Data-panel tab. Placement takes the place of opts.
         struct PlaneUi {
             PlaneOrientation orient = PlaneOrientation::XY;
             double offset = 0.0;
             Plane2DOptions opts;
+            Seed seed;
         };
 
         std::vector<PlaneUi> planes_local;
-        std::vector<ObjectId> plane_ids;   // what planes_local was seeded from
 
         // The 3D kinds' appearance, scratch for the same reason; re-seeded in
         // pull_data_panel() on the same rule (a remove and an add leave the
@@ -344,7 +349,7 @@ namespace sextant {
         std::vector<SurfaceTriOptions> surface_tri_local;
         std::vector<TextStyle> texts_local;
         std::vector<Quiver3DOptions> quiver3d_local;
-        std::vector<ObjectId> scene_ids;   // seeded from, kind by kind
+        std::vector<Seed> scene_seeds;   // kind by kind
 
         // The 2D kinds' appearance, for a 2D axes' own sheet and for each plane's
         // sheet in 3D; same rule. hint_labels are dropped (an edit keeps the
@@ -368,7 +373,7 @@ namespace sextant {
             std::vector<PieOptions> pies;
             std::vector<StackOptions> stacks;
             std::vector<BarStackOptions> bar_stacks;
-            std::vector<ObjectId> ids;   // seeded from, kind by kind
+            std::vector<Seed> seeds;   // kind by kind
         };
 
         SheetStyles sheet_local;
