@@ -336,12 +336,12 @@ namespace lt {
                 const auto small = image(96), large = image(192);
                 std::printf("  visible triangle grid: %dx%d at 96 dpi, %dx%d at 192 dpi\n",
                             small.width, small.height, large.width, large.height);
-                const auto projected_size = [&](const RgbaImage& img, double x, double y, double dx, double dy) {
+                const auto projected_size = [&](const RgbaImage& img, double px, double py, double dx, double dy) {
                     const auto layout = compute_figure_layout(fs, 400, 400);
                     const auto& camera = layout.cells[0].box3d->proj;
-                    const auto a = camera.project(x, y, plane.offset);
-                    const auto b = camera.project(x + dx, y, plane.offset);
-                    const auto c = camera.project(x, y + dy, plane.offset);
+                    const auto a = camera.project(px, py, plane.offset);
+                    const auto b = camera.project(px + dx, py, plane.offset);
+                    const auto c = camera.project(px, py + dy, plane.offset);
                     return std::abs(std::hypot(b.x - a.x, b.y - a.y) - img.width) <= 1 &&
                            std::abs(std::hypot(c.x - a.x, c.y - a.y) - img.height) <= 1;
                 };
