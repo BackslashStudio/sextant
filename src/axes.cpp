@@ -1684,15 +1684,15 @@ void Axes::Impl::set_contour_data(std::size_t i, std::span<const double> x, std:
                                   const char* who) {
     ContourPlot& p = read_back::at(contours, i, who);
     ContourOptions o = p.opts;
-    if (levels) o.levels = *levels;
-    if (filled) o.filled = *filled;
+    if (levels != nullptr) o.levels = *levels;
+    if (filled != nullptr) o.filled = *filled;
     check_contour(x, y, z, o, who);
     p.x = read_back::own(x);
     p.y = read_back::own(y);
     p.z = read_back::own(z);
     p.opts = std::move(o);
     p.data_stamp = next_snapshot_generation();
-    if (levels || filled) {
+    if (levels != nullptr || filled != nullptr) {
         p.bands_stamp = p.data_stamp;
     }
     contour_rebuild(p);
