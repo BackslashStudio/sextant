@@ -122,6 +122,10 @@ namespace lt {
                 for (std::size_t k = 0; k < 4; ++k)
                     m = std::max(m, std::abs(int(pa[4 * i + k]) - int(pb[4 * i + k])));
                 if (m) {
+                    if (d.px == 0) {
+                        d.first_x = static_cast<int>(i % static_cast<std::size_t>(aw));
+                        d.first_y = static_cast<int>(i / static_cast<std::size_t>(aw));
+                    }
                     ++d.px;
                     d.worst = std::max(d.worst, m);
                 }
@@ -174,12 +178,19 @@ namespace lt {
         };
         const std::string a = slurp(a_png);
         if (!a.empty() && a == slurp(b_png)) return true;
-        if (renderer_repeats_exactly()) return false;
+        // Printed on exact renderers too: a failure then names the pixel.
         const PixelDiff d = png_pixel_diff(a_png, b_png);
-        if (d.px < 0) return false;
+        if (d.px < 0) {
+            std::printf("    %s vs %s: missing or different sizes\n", a_png.c_str(), b_png.c_str());
+            return false;
+        }
         if (d.px) {
-            std::printf("    %s vs %s: %d px differ, worst delta %d (%s)\n", a_png.c_str(),
-                        b_png.c_str(), d.px, d.worst, gl_renderer().c_str());
+            std::printf("    %s vs %s: %d px differ, worst delta %d, first at (%d,%d) (%s)\n", a_png.c_str(),
+                        b_png.c_str(), d.px, d.worst, d.first_x, d.first_y, gl_renderer().c_str());
+        }
+        if (renderer_repeats_exactly()) {
+            if (d.px == 0) std::printf("    %s vs %s: same pixels, different bytes\n", a_png.c_str(), b_png.c_str());
+            return false;
         }
         return d.px * 1000 <= d.w * d.h && d.worst <= 8;
     }

@@ -6,6 +6,7 @@
 // sextant_layout_test; see layout_test.h.
 #include "layout_test.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -96,13 +97,57 @@ namespace lt {
                     tris[k].push_back({b[0], b[2], b[3]});
                 }
         }
-        auto crossings = [&](int k, float x, float y) {
+        // Every query lies inside pixel (floor(x), floor(y)), so each pixel lists
+        // the triangles whose projected bounds, padded by a pixel, cover it.
+        // Testing all 51,200 per query took over 30 minutes in Debug.
+        std::array<std::vector<std::vector<int>>, 2> bins;
+        for (int k = 0; k < 2; ++k) {
+            bins[k].assign(static_cast<std::size_t>(W) * H, {});
+            for (std::size_t n = 0; n < tris[k].size(); ++n) {
+                float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+                for (const Vec3& v: tris[k][n]) {
+                    const Px3 q = proj.project_box(v);
+                    x0 = std::min(x0, q.x); x1 = std::max(x1, q.x);
+                    y0 = std::min(y0, q.y); y1 = std::max(y1, q.y);
+                }
+                const int ix0 = std::max(0, static_cast<int>(std::floor(x0)) - 1);
+                const int ix1 = std::min(W - 1, static_cast<int>(std::floor(x1)) + 1);
+                const int iy0 = std::max(0, static_cast<int>(std::floor(y0)) - 1);
+                const int iy1 = std::min(H - 1, static_cast<int>(std::floor(y1)) + 1);
+                for (int y = iy0; y <= iy1; ++y)
+                    for (int x = ix0; x <= ix1; ++x)
+                        bins[k][static_cast<std::size_t>(y) * W + x].push_back(static_cast<int>(n));
+            }
+        }
+        auto crossings_all = [&](int k, float x, float y) {
             const Projector3D::Ray3 r = proj.ray_from_pixel(x, y);
             int hits = 0;
             for (const auto& t: tris[k])
                 if (tri_ray_t(r, t[0], t[1], t[2]) != kTriRayMiss) ++hits;
             return hits;
         };
+        auto crossings = [&](int k, float x, float y) {
+            const Projector3D::Ray3 r = proj.ray_from_pixel(x, y);
+            const int px = std::clamp(static_cast<int>(std::floor(x)), 0, W - 1);
+            const int py = std::clamp(static_cast<int>(std::floor(y)), 0, H - 1);
+            int hits = 0;
+            for (const int n: bins[k][static_cast<std::size_t>(py) * W + px]) {
+                const auto& t = tris[k][static_cast<std::size_t>(n)];
+                if (tri_ray_t(r, t[0], t[1], t[2]) != kTriRayMiss) ++hits;
+            }
+            return hits;
+        };
+        // The bins against the exhaustive count on a spread of pixels.
+        int sampled = 0, bin_misses = 0;
+        for (int p = 0; p < W * H; p += 397) {
+            const float cx = (p % W) + 0.5f, cy = (p / W) + 0.5f;
+            for (int k = 0; k < 2; ++k) {
+                ++sampled;
+                if (crossings(k, cx, cy) != crossings_all(k, cx, cy)) ++bin_misses;
+            }
+        }
+        check(sampled > 400 && bin_misses == 0,
+              "transparent layers: binned ray counts match the exhaustive count on sampled pixels");
         auto stable = [&](int k, float cx, float cy, int c0) {
             return crossings(k, cx - 0.45f, cy) == c0 && crossings(k, cx + 0.45f, cy) == c0 &&
                    crossings(k, cx, cy - 0.45f) == c0 && crossings(k, cx, cy + 0.45f) == c0;

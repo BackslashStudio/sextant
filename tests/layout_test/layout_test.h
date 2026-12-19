@@ -133,6 +133,7 @@ namespace lt {
     // among them; px is -1 if either is unreadable or the sizes differ.
     struct PixelDiff {
         int px = -1, worst = 0, w = 0, h = 0;
+        int first_x = -1, first_y = -1; // first differing pixel, row-major
     };
     PixelDiff png_pixel_diff(const std::string& a_png, const std::string& b_png);
 
