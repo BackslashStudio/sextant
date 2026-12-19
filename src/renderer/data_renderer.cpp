@@ -3702,6 +3702,8 @@ void main() {
             double distance;
         };
         std::vector<Item> list;
+        list.reserve(order.planes.size() + order.bars.size() + order.surfaces.size() + order.meshes.size() +
+                     order.clouds.size() + order.paths.size() + order.errors.size() + order.fields.size());
 
         for (auto i : order.planes)
             list.push_back({Kind::Plane, i, plane_distance(snap.planes[i], proj)});

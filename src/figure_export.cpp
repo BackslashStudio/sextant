@@ -159,7 +159,7 @@ std::optional<RenderSnapshot3D> rasterize_groups(const RenderSnapshot3D& scene, 
             unavailable = true;
             return std::nullopt;
         }
-        sd.raster3d.emplace(z, write_png_to_memory(img.width, img.height, img.pixels));
+        sd.raster3d.emplace_back(z, write_png_to_memory(img.width, img.height, img.pixels));
     }
     RenderSnapshot3D vectors;
     visit([&](auto member) {

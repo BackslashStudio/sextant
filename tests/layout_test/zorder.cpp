@@ -180,8 +180,9 @@ namespace lt {
         std::printf("\n[zorder: set_zorder() / zorder(), validation]\n");
         check(int_zorder_api<Axes> && int_zorder_api<Plane2D> && int_zorder_api<PolarAxes> && int_zorder_api<Axes3D>,
               "zorder API: every axes and Plane2D sets and reads int values");
-        check(std::is_same_v<decltype(LineOptions::zorder), int> && std::is_same_v<decltype(Hist2dOptions::zorder), int>,
-              "zorder API: both plot and derived options take an int");
+        constexpr bool plot_int = std::is_same_v<decltype(LineOptions::zorder), int>;
+        constexpr bool derived_int = std::is_same_v<decltype(Hist2dOptions::zorder), int>;
+        check(plot_int && derived_int, "zorder API: both plot and derived options take an int");
         const std::vector<double> x{ 5.0 }, y{ 5.0 }, z{ 0.0 };
 
         {

@@ -284,7 +284,8 @@ std::vector<TextDraw> plan_texts3d(const std::vector<TextPlot>& texts, const Pro
     std::vector<const TextPlot*> ordered;
     for (const TextPlot& p : texts)
         if (object_shown(p)) ordered.push_back(&p);
-    std::stable_sort(ordered.begin(), ordered.end(), [](const TextPlot* a, const TextPlot* b) {
+    // Sorted by zorder, not by address; stable, so call order holds within a zorder.
+    std::stable_sort(ordered.begin(), ordered.end(), [](const TextPlot* a, const TextPlot* b) { // NOLINT(bugprone-nondeterministic-pointer-iteration-order)
         return a->opts.text.zorder < b->opts.text.zorder;
     });
     for (const TextPlot* item : ordered) {

@@ -793,7 +793,7 @@ std::vector<std::uint8_t> Figure::render_png(PngExportOptions opts, int w, int h
     return write_png_to_memory(img.width, img.height, img.pixels);
 }
 
-SvgRender Figure::render_svg(SvgExportOptions opts, int w, int h) {
+SvgRender Figure::render_svg(const SvgExportOptions& opts, int w, int h) {
     d->default_size(w, h);
     SvgRender r = d->render_svg(opts, w, h);
     warn_if_inexact("render_svg", r.report);
@@ -804,7 +804,7 @@ void Figure::savefig_png(std::string_view path, PngExportOptions opts, int w, in
     write_file(path, render_png(opts, w, h), "savefig_png");
 }
 
-SvgSaveReport Figure::savefig_svg(std::string_view path, SvgExportOptions opts,
+SvgSaveReport Figure::savefig_svg(std::string_view path, const SvgExportOptions& opts,
                                   int w, int h) {
     d->default_size(w, h);
     SvgRender r = d->render_svg(opts, w, h);
@@ -824,7 +824,7 @@ void Figure::savefig_png_live(std::string_view path, PngExportOptions opts,
     write_png(path, img.width, img.height, img.pixels);
 }
 
-SvgSaveReport Figure::savefig_svg_live(std::string_view path, SvgExportOptions opts,
+SvgSaveReport Figure::savefig_svg_live(std::string_view path, const SvgExportOptions& opts,
                                        int w, int h) {
     d->ensure_any_axes();
     d->resolve_live_save_size(*this, w, h);

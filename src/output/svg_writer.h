@@ -12,10 +12,10 @@
 #include "../renderer/text_plan.h"
 #include "../coord_transform.h"
 #include "sextant/style.h"
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace sextant {
@@ -87,8 +87,9 @@ namespace sextant {
         // Emission order from Newell's algorithm, plus the pixels of split
         // polygons. Empty = fall back to the whole-object depth interleave.
         std::vector<ScenePaint> scene3d;
-        // One transparent PNG covering layout.frame per raster zorder group.
-        std::map<int, std::vector<std::uint8_t>> raster3d;
+        // One transparent PNG covering layout.frame per raster zorder group, in
+        // ascending zorder (a vector: MSVC's std::map move constructor can throw).
+        std::vector<std::pair<int, std::vector<std::uint8_t>>> raster3d;
         // Set when the painter hit its bound (the tail is plain depth order);
         // written into the file as an XML comment.
         std::string scene3d_warning;

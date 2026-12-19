@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace sextant {
@@ -167,7 +168,7 @@ namespace sextant {
             return dpi;
         }
         SvgExportOptions& add(std::optional<std::weak_ptr<Axes3D>> ax, std::optional<int> z, float dpi) {
-            rules.push_back({ax, z, dpi});
+            rules.push_back({std::move(ax), z, dpi});
             return *this;
         }
     };
@@ -363,7 +364,7 @@ namespace sextant {
         void savefig(std::string_view path);
 
         // Per-format output with options. width/height <= 0 use the Figure's size.
-        SvgSaveReport savefig_svg(std::string_view path, SvgExportOptions opts = {},
+        SvgSaveReport savefig_svg(std::string_view path, const SvgExportOptions& opts = {},
                                   int width = 0, int height = 0);
 
         void savefig_png(std::string_view path, PngExportOptions opts = {},
@@ -378,7 +379,7 @@ namespace sextant {
         std::vector<std::uint8_t> render_png(PngExportOptions opts = {},
                                              int width = 0, int height = 0);
 
-        SvgRender render_svg(SvgExportOptions opts = {}, int width = 0, int height = 0);
+        SvgRender render_svg(const SvgExportOptions& opts = {}, int width = 0, int height = 0);
 
         RgbaImage render_rgba(PngExportOptions opts = {}, int width = 0, int height = 0);
 
@@ -475,7 +476,7 @@ namespace sextant {
         void savefig_png_live(std::string_view path, PngExportOptions opts = {},
                               int width = 0, int height = 0);
 
-        SvgSaveReport savefig_svg_live(std::string_view path, SvgExportOptions opts = {},
+        SvgSaveReport savefig_svg_live(std::string_view path, const SvgExportOptions& opts = {},
                                        int width = 0, int height = 0);
     };
 } // namespace sextant
