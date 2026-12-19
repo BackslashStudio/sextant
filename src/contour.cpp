@@ -1,4 +1,5 @@
 #include "contour.h"
+#include "renderer/plane2d.h"
 #include "text_metrics.h"
 #include <algorithm>
 #include <cmath>
@@ -298,6 +299,9 @@ std::vector<PlaneContourDraw> plan_plane_contours(
         const PlaneSnapshot& pl = planes[pi];
         // Hidden planes have no contours.
         if (!plane_drawn(pl)) continue;
+        // Contours can extend beyond the bounded sheet, even past the eye.
+        if (proj.is_perspective() && !pl.sheet.heatmaps.empty() &&
+            !plane_front_corners(proj, plane_raster(proj, pl.orient, pl.offset).p)) continue;
         for (std::size_t hi = 0; hi < pl.sheet.heatmaps.size(); ++hi) {
             const HeatmapPlot& hp = pl.sheet.heatmaps[hi];
             if (!object_shown(hp) || hp.opts.contours.empty() || hp.rows <= 0 || hp.cols <= 0) continue;

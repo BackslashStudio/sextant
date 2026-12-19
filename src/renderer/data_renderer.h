@@ -75,8 +75,9 @@ public:
     ContourCache& contour_cache() { return contour_cache_; }
 
 private:
-    // Which half of a group a draw is for: opaque or translucent.
-    enum class ScenePass { Opaque, Translucent };
+    // Partial: a lone alpha-1 plane's partial texels. SortedOpaque uses
+    // the same ray sampler as the sorted fallback's translucent pass.
+    enum class ScenePass { Opaque, SortedOpaque, Translucent, Partial };
     struct SceneOrder;
     void draw_scene_pass(const RenderSnapshot3D& snap, const Projector3D& proj,
                          const PlotRect& pr, float win_w, float win_h,
@@ -148,7 +149,7 @@ private:
     void render_plane_raster(const PlaneSnapshot& pl, int plane_index,
                              const PlaneRaster& raster, PlaneRasterCache& c);
 
-    // Composite one group of translucent planes exactly, per pixel: for each
+    // Composite one group of planes exactly, per pixel: for each
     // slot, far to near, the shader ray-casts all planes, sorts the hits and
     // emits the slot-th with gl_FragDepth, so opaque occlusion and blend order
     // are both right. Every plane in `group` needs a valid raster.
@@ -156,7 +157,7 @@ private:
                             const std::vector<PlaneRaster>& rasters,
                             const std::vector<std::size_t>& group,
                             const Projector3D& proj, const PlotRect& pr,
-                            float win_w, float win_h);
+                            float win_w, float win_h, bool opaque);
 
     // Render all translucent plane rasters before peeling, so the occlusion
     // query in each pass counts only that pass's peel.
@@ -168,10 +169,10 @@ private:
     // or nearer than pass n-1's, so layers arrive front to back with no sorting
     // (exact even for cyclic overlap). 8 layers leave < ~1% transmittance at any
     // alpha; an occlusion query stops early when a pass peels nothing.
-    // Returns false when targets can't be built (fall back to object order).
-    bool peel_translucent3d(const RenderSnapshot3D& snap, const Projector3D& proj,
+    // Targets are prepared before the opaque pass, at framebuffer origin (ox, oy).
+    void peel_translucent3d(const RenderSnapshot3D& snap, const Projector3D& proj,
                             const PlotRect& pr, float win_w, float win_h, const SceneOrder& order,
-                            int layers);
+                            int layers, int ox, int oy);
 
     // A textured NDC quad for the peel composites; `flip_alpha` converts the
     // accumulated transmittance to coverage.
@@ -621,7 +622,7 @@ private:
     std::optional<Colormap> surface_tri_cmap_in_tex_;
 
     struct Plane3DUniforms { int clip = -1, tex = -1, alpha = -1,
-                                 box_scale = -1, box_offset = -1; };
+                                 box_scale = -1, box_offset = -1, partial = -1; };
     Plane3DUniforms plane3d_u_{};
     unsigned int plane3d_program_ = 0;
     unsigned int plane3d_vao_     = 0;
@@ -634,7 +635,7 @@ private:
 
     struct PlaneCompositeUniforms {
         int clip = -1, count = -1, slot = -1;
-        int origin = -1, du = -1, dv = -1, axis = -1, alpha = -1;
+        int origin = -1, du = -1, dv = -1, axis = -1, alpha = -1, opaque = -1;
     };
     PlaneCompositeUniforms plane_comp_u_{};
     unsigned int plane_comp_program_ = 0;

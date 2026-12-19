@@ -368,7 +368,7 @@ void main() {
         if (p < 0.0) discard;
     }
     float t = uNorm == 3 ? p : uCyclic != 0 ? fract(p) : clamp(p, 0.0, 1.0);
-    FragColor = vec4(texture(uCmap, vec2((t * 255.0 + 0.5) / 256.0, 0.5)).rgb, 1.0);
+    FragColor = texture(uCmap, vec2((t * 255.0 + 0.5) / 256.0, 0.5));
 }
 )";
 
@@ -389,21 +389,19 @@ void main() {
 }
 )";
 
-    // The plane raster composited into the scene. The texture is premultiplied
-    // (see begin_pass()), so uAlpha scales color and coverage and the blend is
-    // GL_ONE.
+    // The direct and peeled paths use the same projected quad in both passes.
+    // Switching UV sources can round a partial texel to opaque and leave a hole.
+    // The raster is premultiplied, so the blend is GL_ONE.
     static constexpr char k_plane3d_frag[] = R"(
 #version 410 core
 in vec2 vTC;
 uniform sampler2D uTex;
-uniform float uAlpha;
+uniform bool uPartial;
 out vec4 FragColor;
 void main() {
     vec4 c = texture(uTex, vTC);
-    // Empty texels aren't part of the plane: discard them so an opaque plane's
-    // transparent margin doesn't write depth.
-    if (c.a <= 0.0) discard;
-    FragColor = c * uAlpha;
+    if (c.a <= 0.0 || (c.a < 1.0) != uPartial) discard;
+    FragColor = c;
 }
 )";
 
@@ -441,6 +439,7 @@ in vec3 vDir;
 uniform mat4      uClip;
 uniform int       uCount;
 uniform int       uSlot;
+uniform bool      uOpaque;
 uniform vec3      uOrigin[KMAX];   // the plane's p0 corner, box space
 uniform vec3      uDU[KMAX];       // p1 - p0, so s = dot(d,du)/dot(du,du)
 uniform vec3      uDV[KMAX];       // p3 - p0
@@ -475,11 +474,11 @@ void main() {
         float z = (cl.z / cl.w) * 0.5 + 0.5;
         if (z < 0.0 || z > 1.0) continue;        // what GL's clip would drop
 
-        // Empty texels are excluded, so a margin can't occupy a slot.
-        vec4 c = texture(uTex[i], vec2(su, sv));
-        if (c.a <= 0.0) continue;
+        // The same ray and texture coordinates classify both passes.
+        vec4 c = texture(uTex[i], vec2(su, sv)) * uAlpha[i];
+        if (c.a <= 0.0 || (c.a >= 1.0) != uOpaque) continue;
 
-        col[n] = c * uAlpha[i];
+        col[n] = c;
         dep[n] = z;
         ++n;
     }
@@ -897,6 +896,7 @@ layout(location = 0) out vec4 FragColor;
 PEEL
 void main() {
     vec4 c = texture(uTex, vTC);
+    if (c.a * uAlpha >= 1.0) discard;
     peel_or_discard(gl_FragCoord.z, c.a * uAlpha);
     FragColor = c * uAlpha;
 }
@@ -1562,14 +1562,15 @@ void main() {
                       loc(heattri_program_, "uNB")};
         plane3d_u_ = {
             loc(plane3d_program_, "uClip"), loc(plane3d_program_, "uTex"),
-            loc(plane3d_program_, "uAlpha"), loc(plane3d_program_, "uBoxScale"),
-            loc(plane3d_program_, "uBoxOffset")
+            -1, loc(plane3d_program_, "uBoxScale"), loc(plane3d_program_, "uBoxOffset"),
+            loc(plane3d_program_, "uPartial")
         };
         plane_comp_u_ = {
             loc(plane_comp_program_, "uClip"), loc(plane_comp_program_, "uCount"),
             loc(plane_comp_program_, "uSlot"), loc(plane_comp_program_, "uOrigin[0]"),
             loc(plane_comp_program_, "uDU[0]"), loc(plane_comp_program_, "uDV[0]"),
-            loc(plane_comp_program_, "uAxis[0]"), loc(plane_comp_program_, "uAlpha[0]")
+            loc(plane_comp_program_, "uAxis[0]"), loc(plane_comp_program_, "uAlpha[0]"),
+            loc(plane_comp_program_, "uOpaque")
         };
         surface_u_ = {
             loc(surface_program_, "uClip"), loc(surface_program_, "uBoxScale"),
@@ -3498,7 +3499,6 @@ void main() {
                                      const Projector3D& proj, const PlotRect& pr,
                                      float win_w, float win_h, ScenePass pass,
                                      std::span<const std::size_t> order) {
-        const bool want_translucent = (pass == ScenePass::Translucent);
         if (order.empty()) return;
 
         // Render all rasters first (it rebinds framebuffer and viewport). Size cap:
@@ -3508,7 +3508,7 @@ void main() {
         for (const std::size_t pi: order) {
             const PlaneSnapshot& pl = planes[pi];
             rasters[pi] = plane_raster(proj, pl.orient, pl.offset);
-            if (peel_.active) continue;
+            if (peel_.active || pass == ScenePass::Partial) continue; // already prepared
             const CacheKey key{axes_index_, static_cast<int>(pi), -1};
             render_plane_raster(pl, static_cast<int>(pi), rasters[pi],
                                 plane_raster_cache_[key]);
@@ -3526,20 +3526,19 @@ void main() {
         begin_pass(pr, win_h);
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
-        glDepthMask(want_translucent && !peel_.active ? GL_FALSE : GL_TRUE);
+        const bool opaque = pass == ScenePass::Opaque || pass == ScenePass::SortedOpaque;
+        glDepthMask(opaque || peel_.active ? GL_TRUE : GL_FALSE);
         // Premultiplied blending (rasters are premultiplied).
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-        // Under peeling translucent planes take the opaque quad path; the composite
-        // is the fallback when peeling is unavailable.
-        if (want_translucent && !peel_.active) {
+        if (pass == ScenePass::SortedOpaque || (pass == ScenePass::Translucent && !peel_.active)) {
             // Groups of kMaxCompositePlanes, far to near: exact within a group.
             for (std::size_t g = 0; g < drawn.size(); g += kMaxCompositePlanes) {
                 const std::size_t hi =
                         std::min(drawn.size(), g + static_cast<std::size_t>(kMaxCompositePlanes));
                 const std::vector<std::size_t> group(drawn.begin() + static_cast<std::ptrdiff_t>(g),
                                                      drawn.begin() + static_cast<std::ptrdiff_t>(hi));
-                composite_planes3d(planes, rasters, group, proj, pr, win_w, win_h);
+                composite_planes3d(planes, rasters, group, proj, pr, win_w, win_h, opaque);
             }
             // Restore begin_pass()'s blend state (not plain glBlendFunc()).
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
@@ -3556,6 +3555,7 @@ void main() {
         glUseProgram(peel_.active ? peel_plane3d_program_ : plane3d_program_);
         glUniformMatrix4fv(pu.clip, 1, GL_FALSE, clip.data());
         glUniform1i(pu.tex, 0);
+        if (!peel_.active) glUniform1i(pu.partial, pass == ScenePass::Partial);
         glBindVertexArray(plane3d_vao_);
         glBindBuffer(GL_ARRAY_BUFFER, plane3d_vbo_);
         glActiveTexture(GL_TEXTURE0);
@@ -3565,7 +3565,7 @@ void main() {
             const PlaneRasterCache& c = plane_raster_cache_[key];
 
             // Whole-plane alpha as a uniform.
-            glUniform1f(pu.alpha, std::clamp(planes[pi].opts.alpha, 0.0f, 1.0f));
+            if (peel_.active) glUniform1f(pu.alpha, std::clamp(planes[pi].opts.alpha, 0.0f, 1.0f));
             glBindTexture(GL_TEXTURE_2D, c.tex);
 
             // Rebuilt per draw (four corners, in scale space); anchored at the quad's
@@ -3612,8 +3612,8 @@ void main() {
     // -------------------------------------------------------------------------
     struct DataRenderer::SceneOrder {
         std::vector<std::size_t> planes, bars, surfaces, meshes, clouds, paths, errors, fields;
-        bool empty() const {
-            return planes.empty() && bars.empty() && surfaces.empty() && meshes.empty()
+        bool planes_only() const {
+            return bars.empty() && surfaces.empty() && meshes.empty()
                 && clouds.empty() && paths.empty() && errors.empty() && fields.empty();
         }
     };
@@ -3627,7 +3627,9 @@ void main() {
             const auto& p = snap.planes[i];
             if (!plane_drawn(p)) continue;
             Group& g = groups[p.opts.zorder];
-            (plane_translucent(p) ? g.translucent : g.opaque).planes.push_back(i);
+            // The filtered raster can have both opaque and translucent samples.
+            if (p.opts.alpha >= 1.0f) g.opaque.planes.push_back(i);
+            g.translucent.planes.push_back(i);
         }
         auto collect = [&](const auto& plots, auto member, auto translucent) {
             for (std::size_t i = 0; i < plots.size(); ++i) {
@@ -3657,6 +3659,12 @@ void main() {
         errors(snap.scatter3d, 0);
         errors(snap.lines3d, snap.scatter3d.size());
 
+        // Plot rect in framebuffer pixels, rounded as begin_pass()'s scissor.
+        const float s = pixel_ratio_;
+        const int ox = static_cast<int>(std::floor(pr.x * s));
+        const int oy = static_cast<int>(std::floor((win_h - pr.y - pr.h) * s));
+        const int px1 = cell_w_ ? cell_w_ : static_cast<int>(std::ceil((pr.x + pr.w) * s));
+        const int py1 = cell_h_ ? cell_h_ : static_cast<int>(std::ceil((win_h - pr.y) * s));
         const int layers = peel_layer_count();
         bool peel_ok = true;
         for (auto it = groups.begin(); it != groups.end(); ++it) {
@@ -3667,13 +3675,22 @@ void main() {
                 end_pass();
             }
             const Group& g = it->second;
-            draw_scene_pass(snap, proj, pr, win_w, win_h, ScenePass::Opaque, g.opaque);
-            if (g.translucent.empty()) continue;
-            if (layers > 0 && peel_ok)
-                peel_ok = peel_translucent3d(snap, proj, pr, win_w, win_h, g.translucent, layers);
-            // Keep drawing the window on allocation failure, but tell SVG it
-            // did not get the requested peeling. Zero layers is intentional.
-            if (layers == 0 || !peel_ok) draw_sorted3d(snap, proj, pr, win_w, win_h, g.translucent);
+            // Only a lone alpha-1 sheet can blend directly against opaque
+            // depth. Two sheets can cross, even if only their texels have alpha.
+            const bool direct = g.translucent.planes_only() && g.translucent.planes.size() <= 1 &&
+                                g.translucent.planes.size() == g.opaque.planes.size();
+            // Decide before drawing opaque texels: on allocation failure the
+            // fallback needs to sample both passes with the ray compositor.
+            if (!direct && layers > 0 && peel_ok) peel_ok = ensure_peel_targets(px1 - ox, py1 - oy);
+            const bool sorted = !direct && (layers == 0 || !peel_ok);
+            draw_scene_pass(snap, proj, pr, win_w, win_h,
+                            sorted ? ScenePass::SortedOpaque : ScenePass::Opaque, g.opaque);
+            if (direct)
+                draw_planes3d(snap.planes, proj, pr, win_w, win_h, ScenePass::Partial, g.opaque.planes);
+            else if (sorted)
+                draw_sorted3d(snap, proj, pr, win_w, win_h, g.translucent);
+            else
+                peel_translucent3d(snap, proj, pr, win_w, win_h, g.translucent, layers, ox, oy);
         }
         return peel_ok && !plane_failed_;
     }
@@ -3693,7 +3710,7 @@ void main() {
 
     void DataRenderer::draw_sorted3d(const RenderSnapshot3D& snap, const Projector3D& proj,
                                      const PlotRect& pr, float win_w, float win_h, const SceneOrder& order) {
-        // ---- Phase 2 fallback: all translucent objects far to near (exact only
+        // ---- Phase 2: all translucent objects far to near (exact only
         // for objects separated in depth).
         enum class Kind { Plane, Bar, Surface, Mesh, Scatter, Line, ErrorBar, Quiver };
         struct Item {
@@ -3926,18 +3943,11 @@ void main() {
 
     // Phase 2 via peeling. The per-kind draw sequence doesn't matter: blending is
     // off and the depth test keeps one fragment per pixel per pass.
-    bool DataRenderer::peel_translucent3d(const RenderSnapshot3D& snap,
+    void DataRenderer::peel_translucent3d(const RenderSnapshot3D& snap,
                                           const Projector3D& proj, const PlotRect& pr,
                                           float win_w, float win_h, const SceneOrder& order,
-                                          int layers) {
-        // The plot rect in framebuffer pixels, rounded as begin_pass()'s scissor.
-        const float s = pixel_ratio_;
-        const int ox = static_cast<int>(std::floor(pr.x * s));
-        const int oy = static_cast<int>(std::floor((win_h - pr.y - pr.h) * s));
-        const int px1 = cell_w_ ? cell_w_ : static_cast<int>(std::ceil((pr.x + pr.w) * s));
-        const int py1 = cell_h_ ? cell_h_ : static_cast<int>(std::ceil((win_h - pr.y) * s));
-        const int w = px1 - ox, h = py1 - oy;
-        if (!ensure_peel_targets(w, h)) return false;
+                                          int layers, int ox, int oy) {
+        const int w = peel_.w, h = peel_.h;
 
         int prev_fbo = 0, prev_vp[4] = {0, 0, 0, 0};
         float prev_clear[4] = {0, 0, 0, 0};
@@ -4053,20 +4063,19 @@ void main() {
                             GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_TRUE);
         glDisable(GL_DEPTH_TEST);
-        return true;
     }
 
     // -------------------------------------------------------------------------
-    // K translucent planes, composited exactly
+    // K planes, composited exactly
     // -------------------------------------------------------------------------
     // Each plane goes to the shader as a box-space corner, two edges and an axis.
     // Expects (and preserves) the pass state: scissor to `pr`, depth test on with
-    // writes off, premultiplied blending.
+    // writes only for opaque samples, premultiplied blending.
     void DataRenderer::composite_planes3d(const std::vector<PlaneSnapshot>& planes,
                                           const std::vector<PlaneRaster>& rasters,
                                           const std::vector<std::size_t>& group,
                                           const Projector3D& proj, const PlotRect& pr,
-                                          float win_w, float win_h) {
+                                          float win_w, float win_h, bool opaque) {
         const int n = static_cast<int>(group.size());
         if (n <= 0) return;
 
@@ -4108,6 +4117,7 @@ void main() {
         glUseProgram(plane_comp_program_);
         glUniformMatrix4fv(plane_comp_u_.clip, 1, GL_FALSE, clip.data());
         glUniform1i(plane_comp_u_.count, n);
+        glUniform1i(plane_comp_u_.opaque, opaque);
         glUniform3fv(plane_comp_u_.origin, n, origin);
         glUniform3fv(plane_comp_u_.du, n, du);
         glUniform3fv(plane_comp_u_.dv, n, dv);

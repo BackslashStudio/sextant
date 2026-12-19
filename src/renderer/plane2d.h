@@ -133,8 +133,8 @@ namespace sextant {
     // comparable with bar3d_plot_distance().
     double plane_distance(const PlaneSnapshot& p, const Projector3D& proj);
 
-    // True when the plane must be drawn back to front.
-    bool plane_translucent(const PlaneSnapshot& p);
+    // Number of sheet or image corners in front of the near plane.
+    int plane_front_corners(const Projector3D& proj, const Vec3 (&corners)[4]);
 
     // ---------------------------------------------------------------------------
     // SVG: the warp problem
@@ -199,7 +199,7 @@ namespace sextant {
         // of a plane's items, so a stable sort keeps them together.
         float depth = 0.0f;
 
-        // Provenance (plane, plot object), so the order can be checked.
+        // Provenance (plane, plot object); a warped run names its first plot.
         std::size_t plane = 0, plot = 0;
 
         // The plane's quad in box space, which the painter orders and splits the

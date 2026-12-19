@@ -315,6 +315,68 @@ namespace lt {
             check(g.rows == 8 && g.cols == 8 && std::abs(g.data[0] - 1.0f / 16.0f) < 1e-5f,
                   "plane: the even resampling takes each cell centre's value");
 
+            // A disconnected triangle must not use up the visible square's
+            // samples. Only a quarter by a half of the sheet carries ink.
+            {
+                auto fs = make_snapshot3d(1, 1, 1);
+                auto& s = *fs.axes[0].snap3d();
+                s.xmin = s.ymin = s.zmin = 0;
+                s.xmax = s.ymax = s.zmax = 1;
+                s.xlim_auto = s.ylim_auto = s.zlim_auto = false;
+                s.camera.elevation = 70;
+                auto& plane = s.planes.emplace_back();
+                plane.offset = 0.5;
+                // The third triangle touches the right edge but has no area inside.
+                plane.sheet.heatmap_tris.push_back(tri_plot({0.25, 0.5, 0.5, 0.25, 2048, 2049, 2048, 1, 1},
+                    {0.25, 0.25, 0.75, 0.75, 0, 0, 1, 0, 1}, {0, 1, 1, 0, 0, 1, 1, 0, 1},
+                    {0, 1, 2, 0, 2, 3, 4, 5, 6, 7, 4, 8}));
+                const auto image = [&](float dpi) {
+                    return svg_image(render_figure_svg(fs, 400, 400, SvgExportOptions{}.raster_res(dpi).vectorize()));
+                };
+                const auto small = image(96), large = image(192);
+                std::printf("  visible triangle grid: %dx%d at 96 dpi, %dx%d at 192 dpi\n",
+                            small.width, small.height, large.width, large.height);
+                const auto projected_size = [&](const RgbaImage& img, double x, double y, double dx, double dy) {
+                    const auto layout = compute_figure_layout(fs, 400, 400);
+                    const auto& camera = layout.cells[0].box3d->proj;
+                    const auto a = camera.project(x, y, plane.offset);
+                    const auto b = camera.project(x + dx, y, plane.offset);
+                    const auto c = camera.project(x, y + dy, plane.offset);
+                    return std::abs(std::hypot(b.x - a.x, b.y - a.y) - img.width) <= 1 &&
+                           std::abs(std::hypot(c.x - a.x, c.y - a.y) - img.height) <= 1;
+                };
+                check(small.width > 0 && projected_size(small, 0.25, 0.25, 0.25, 0.5) &&
+                      std::abs(large.width - 2 * small.width) <= 2 && std::abs(large.height - 2 * small.height) <= 2,
+                      "plane SVG: triangle grid covers only the drawn area at the requested pixel density");
+                s.camera.projection = Projection::Perspective;
+                check(plane_image_matches(fs, 480, 480),
+                      "plane SVG: a distant disconnected triangle cannot erase the visible square in the warp");
+                plane.sheet.heatmap_tris.clear();
+                auto& fill = plane.sheet.contours.emplace_back();
+                fill.x = std::vector<double>{0.25, 0.5};
+                fill.y = std::vector<double>{0.25, 0.75};
+                fill.z = std::vector<double>{0, 1, 0, 1};
+                fill.opts.filled = true;
+                fill.opts.levels = {0, 0.5, 1};
+                contour_rebuild(fill);
+                s.camera.projection = Projection::Orthographic;
+                const auto bands = image(192);
+                check(bands.width == large.width && bands.height == large.height && bands.width > 0 &&
+                      bands.width < bands.height,
+                      "plane SVG: contourf uses the same visible grid and dpi as heatmap_tri");
+
+                plane.sheet.contours.clear();
+                plane.sheet.heatmap_tris.push_back(tri_plot({0.495, 0.505, 0.495}, {0.495, 0.495, 0.505},
+                                                          {0, 1, 0}, {0, 1, 2}));
+                s.camera.zoom = 40;
+                s.camera.elevation = 30;
+                s.camera.azimuth = 0;
+                const auto zoomed = image(96);
+                std::printf("  1%% triangle grid at 40x: %dx%d\n", zoomed.width, zoomed.height);
+                check(std::max(zoomed.width, zoomed.height) > 60 && projected_size(zoomed, 0.495, 0.495, 0.01, 0.01),
+                      "plane SVG: a zoomed mesh samples both projected axes, including foreshortening");
+            }
+
             for (const bool persp : {false, true}) {
                 FigureSnapshot fs = make_snapshot3d(1, 1, 1);
                 RenderSnapshot3D* s = fs.axes[0].snap3d();

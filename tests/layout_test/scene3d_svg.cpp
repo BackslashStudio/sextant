@@ -680,6 +680,12 @@ namespace lt {
         if (img.pixels.empty() || svg.find("<image ") != svg.rfind("<image ")) return false;
         premultiply(img);
         const auto tag = svg.substr(svg.find("<image "), 200);
+        const auto opacity = tag.find(" opacity=\"");
+        if (opacity != std::string::npos) {
+            double alpha = 0;
+            if (!(std::istringstream(tag.substr(opacity + 10)) >> alpha) || alpha < 0 || alpha > 1) return false;
+            for (auto& byte : img.pixels) byte = static_cast<unsigned char>(std::lround(alpha * byte));
+        }
         double a = 0, b = 0, c = 0, d = 0, e = 0, f = 0;
         if (warp) {
             auto attr = [&](const std::string& key, double& value) {
@@ -911,6 +917,15 @@ namespace lt {
                 return render_svg_group(renderer, group, proj, dpi, 2);
             };
             const auto rule = SvgExportOptions{}.vectorize(left).raster_res(120);
+            {
+                // A fresh renderer: cached peel targets cannot mask an allocation.
+                const TargetFault fault(Fault::Peel);
+                SvgSaveReport opaque;
+                const auto normal = SvgExportOptions{}.vectorize(left).raster_res(96);
+                const auto doc = render_figure_svg(fs, 500, 200, normal, &opaque, nullptr, provider);
+                check(!opaque.raster_fallback && peel_checks == 0 && svg_image(doc).width == 240,
+                      "SVG: an opaque plane allocates no peel targets even for its filtered edges");
+            }
             for (auto kind : {Fault::TextureLimit, Fault::Plane}) {
                 // Output width 600 fits; ceil(2.5) * 240 = 720 does not.
                 SvgSaveReport failure;

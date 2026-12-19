@@ -1819,7 +1819,7 @@ static void emit_box3d_labels(std::ostringstream& o,
 }
 
 // One layer of one plane, from plan_planes3d(), already in pixels.
-static void emit_plane3d(std::ostringstream& o, const PlanePlanItem& p, const std::string& image_id = {}) {
+static void emit_plane3d(std::ostringstream& o, const PlanePlanItem& p, float alpha, const std::string& image_id = {}) {
     if (!p.warning.empty())
         o << "  <!-- sextant: " << xml_escape(p.warning) << " -->\n";
 
@@ -1830,16 +1830,18 @@ static void emit_plane3d(std::ostringstream& o, const PlanePlanItem& p, const st
         if (!p.outline.empty()) {
             o << "  <image id=\"" << image_id << "\" x=\"" << p.rect.x << "\" y=\"" << p.rect.y
               << "\" width=\"" << p.rect.w << "\" height=\"" << p.rect.h << "\" preserveAspectRatio=\"none\"";
-            if (p.alpha < 1.0f) o << " opacity=\"" << p.alpha << "\"";
+            if (alpha < 1.0f) o << " opacity=\"" << alpha << "\"";
             o << " xlink:href=\"data:image/png;base64," << b64 << "\"/>\n";
             return;
         }
-        o << "  <image x=\"0\" y=\"0\" width=\"1\" height=\"1\""
+        o << "  <image";
+        if (!image_id.empty()) o << " id=\"" << image_id << "\"";
+        o << " x=\"0\" y=\"0\" width=\"1\" height=\"1\""
           << " preserveAspectRatio=\"none\""
           << " transform=\"matrix(" << p.matrix[0] << ' ' << p.matrix[1] << ' '
           <<                           p.matrix[2] << ' ' << p.matrix[3] << ' '
           <<                           p.matrix[4] << ' ' << p.matrix[5] << ")\"";
-        if (p.alpha < 1.0f) o << " opacity=\"" << p.alpha << "\"";
+        if (alpha < 1.0f) o << " opacity=\"" << alpha << "\"";
         // Nearest-neighbour, as for the 2D <image>.
         o << " style=\"image-rendering: optimizeSpeed;"
           <<        " image-rendering: -moz-crisp-edges;"
@@ -1855,7 +1857,7 @@ static void emit_plane3d(std::ostringstream& o, const PlanePlanItem& p, const st
 
     // Whole-plane opacity on the group; it multiplies per-primitive alpha.
     o << "  <g";
-    if (p.alpha < 1.0f) o << " opacity=\"" << p.alpha << "\"";
+    if (alpha < 1.0f) o << " opacity=\"" << alpha << "\"";
     o << ">\n";
 
     // Filled areas, each stroked in its
@@ -1951,18 +1953,31 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
         o << "\"/></clipPath>\n";
         o << "  <g clip-path=\"url(#" << clip << ")\">\n";
     };
-    const auto plane_layer = [&](std::size_t i, bool split) {
+    const auto plane_layer = [&](std::size_t i, bool split, float alpha) {
         const auto& p = d.planes3d[i];
-        if (p.outline.empty()) {
-            emit_plane3d(o, p);
+        if (p.form != PlanePlanItem::Form::Image || (!split && p.outline.empty())) {
+            emit_plane3d(o, p, alpha);
         } else {
             if (!split) begin_plane_clip(p.outline);
             const auto id = "planeImage" + std::to_string(idx) + "_" + std::to_string(i);
             if (plane_done[i]) o << "  <use xlink:href=\"#" << id << "\"/>\n";
-            else emit_plane3d(o, p, id);
+            else emit_plane3d(o, p, alpha, id);
             if (!split) o << "  </g>\n";
         }
         plane_done[i] = 1;
+    };
+    // Each plane's layers are contiguous (same depth, stable order). Apply
+    // opacity to their composite once, including on each clipped Newell piece.
+    const auto plane_piece = [&](std::size_t first, bool split) {
+        const auto& p = d.planes3d[first];
+        auto end = first + 1;
+        while (end < d.planes3d.size() && d.planes3d[end].plane == p.plane) ++end;
+        // A split image is referenced again: its opacity belongs to the
+        // piece, outside the reusable image, even for a single layer.
+        const bool group = (split || end > first + 1) && p.alpha < 1.0f;
+        if (group) o << "  <g opacity=\"" << p.alpha << "\">\n";
+        for (auto i = first; i < end; ++i) plane_layer(i, split, group ? 1.0f : p.alpha);
+        if (group) o << "  </g>\n";
     };
     auto image = d.raster3d.begin();
     const auto emit_image = [&] {
@@ -2193,7 +2208,10 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
                 const bool split = s.xy.size() >= 6;
                 if (split) begin_plane_clip(s.xy);
                 for (std::size_t i = 0; i < d.planes3d.size(); ++i)
-                    if (d.planes3d[i].plane == s.index) plane_layer(i, split);
+                    if (d.planes3d[i].plane == s.index) {
+                        plane_piece(i, split);
+                        break;
+                    }
                 if (split) o << "  </g>\n";
                 break;
             }
@@ -2203,7 +2221,7 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
     // A plane whose quad degenerated (edge-on or near-clipped) is not in the
     // order, but its contents are still emitted.
     for (std::size_t i = 0; i < d.planes3d.size(); ++i)
-        if (!plane_done[i]) plane_layer(i, false);
+        if (!plane_done[i]) plane_piece(i, false);
     o << "  </g>\n";
 
     // Plane contours: over the scene, under the box furniture.

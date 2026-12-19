@@ -246,11 +246,91 @@ namespace lt {
             SvgSaveReport report;
             const auto cut = render_figure_svg(fs, W, H, SvgExportOptions{}.vectorize(), &report);
             const auto* newell = std::getenv("SEXTANT_NEWELL");
-            if (!newell || std::atoi(newell) != 0)
+            if (!newell || std::atoi(newell) != 0) {
                 check(report.splits > 0 && count_of(cut, "<image ") == 2 && count_of(cut, "<use ") >= 1 &&
                       count_of(cut, "<clipPath id=\"sceneClip") == count_of(cut, "<use ") + 2 &&
                       count_of(cut, "clip-path=\"url(#sceneClip") == count_of(cut, "<use ") + 2,
                       "plane SVG: each Newell piece has its own clip but reuses the warped image");
+                fs.axes[0].snap3d()->camera.projection = Projection::Orthographic;
+                for (auto& p : planes) p.opts.alpha = 0.5f;
+                const auto split = render_figure_svg(fs, W, H, affine, &report);
+                const auto uses = count_of(split, "<use xlink:href=\"#planeImage");
+                const auto clips = count_of(split, "clip-path=\"url(#sceneClip");
+                check(report.splits > 0 && uses >= 1 && count_of(split, "data:image/png;base64,") == 2 &&
+                      count_of(split, "transform=\"matrix(") == 2 && count_of(split, "id=\"planeImage") >= 1 &&
+                      clips > uses && count_of(split, "<g opacity=\"0.5\">") == clips,
+                      "plane SVG: split affine images are embedded once, with clip and opacity on each piece");
+            }
+        }
+
+        // The eye is inside the box. The bounded YZ sheet is entirely
+        // behind it, but its unclipped data reach past the eye on the left.
+        {
+            auto fs = scene(PlaneOrientation::YZ, 0.9, "lower", Projection::Perspective);
+            auto& s = *fs.axes[0].snap3d();
+            s.camera.azimuth = 45;
+            s.camera.elevation = 0;
+            s.camera.fov = 90;
+            s.camera.zoom = 0.2;
+            s.camera.target = {-1.1, -1.1, 0};
+            auto& pl = s.planes.front();
+            pl.opts.zorder = 3;
+            auto& hp = pl.sheet.heatmaps.front();
+            hp.xrange = {-6, -3};
+            hp.opts.contours = {0.5};
+            LinePlot line;
+            line.x = std::vector<double>{-5, 0.5};
+            line.y = std::vector<double>{0.2, 0.8};
+            line.opts.color = Color::Red;
+            pl.sheet.lines.push_back(line);
+            BarPlot bar;
+            bar.centers = std::vector<double>{-4};
+            bar.heights = std::vector<double>{0.8};
+            bar.bar_width = 0.5;
+            bar.opts.color = Color::Blue;
+            pl.sheet.bars.push_back(bar);
+            const auto layout = compute_figure_layout(fs, W, H);
+            const auto& proj = layout.cells[0].box3d->proj;
+            const auto eye = proj.eye_point();
+            check(std::abs(eye.x) < 0.5 && std::abs(eye.y) < 0.5 &&
+                  !proj.in_front(proj.transform().to_box(0.9, 0, 0)) &&
+                  proj.in_front(proj.transform().to_box(0.9, -4, 0)),
+                  "plane SVG: eye inside, looking away from the entire sheet but not its off-sheet data");
+            auto empty = fs;
+            empty.axes[0].snap3d()->planes.clear();
+            auto opts = SvgExportOptions{}.vectorize();
+            const auto blank = render_figure_svg(empty, W, H, opts);
+            check(render_figure_svg(fs, W, H, opts) == blank,
+                  "plane SVG: no unordered vector layers or contours from a fully clipped sheet");
+            opts.plane_image = SvgExportOptions::PlaneImage::Affine;
+            check(render_figure_svg(fs, W, H, opts) == blank,
+                  "plane SVG: Affine also omits every layer of a fully clipped sheet");
+        }
+
+        {
+            auto fs = scene(PlaneOrientation::XY, 0.5, "lower", Projection::Perspective);
+            auto& pl = fs.axes[0].snap3d()->planes.front();
+            pl.opts.alpha = 0.5f;
+            auto& maps = pl.sheet.heatmaps;
+            maps.front().id = 1;
+            auto top = make_plane(pl.orient, pl.offset, {1, 0, 0, 1, 0, 1, 0, 0.5f, 0, 0, 1, 0},
+                                  1, 3, {0.15, 0.85}, {0.15, 0.85});
+            top.sheet.heatmaps.front().channels = 4;
+            top.sheet.heatmaps.front().id = 3;
+            maps.push_back(top.sheet.heatmaps.front());
+            check(plane_image_matches(fs, W + 8, H),
+                  "plane SVG: overlapping RGBA and scalar layers filter together at half plane opacity");
+            LinePlot line;
+            line.id = 2;
+            line.x = std::vector<double>{0.1, 0.9};
+            line.y = std::vector<double>{0.2, 0.8};
+            line.opts.color = Color{1, 0, 0, 1};
+            pl.sheet.lines.push_back(line);
+            const auto svg = render_figure_svg(fs, W, H, SvgExportOptions{}.vectorize());
+            const auto stroke = svg.find("stroke=\"rgb(255,0,0)\"");
+            check(count_of(svg, "<image ") == 2 && svg.find("<image ") < stroke && stroke < svg.rfind("<image ") &&
+                  count_of(svg, " opacity=\"0.5\"") == 1,
+                  "plane SVG: intervening vector stroke splits the images but not the plane opacity");
         }
 
         // Keep the dense perspective gallery fixture: cell count changes
@@ -550,6 +630,32 @@ namespace lt {
             add_line(s->planes[1], {0.0f, 0.0f, 1.0f, 1.0f}, 0.75, 0.35); // blue, short
             render(fs, "plane_two_rasters");
 
+            // A zero-alpha companion forces the mixed path (the sorted
+            // fallback with peeling off). Allow blend rounding, but not a
+            // sample discarded by both the opaque and partial passes.
+            {
+                s->planes.pop_back();
+                GLContext ctx({.width = W, .height = H, .title = "edges", .visible = false});
+                RenderDevice dev;
+                DataRenderer renderer;
+                const auto direct = render_figure_rgba(dev, renderer, fs, W, H);
+                auto extra = s->planes.front();
+                extra.opts.alpha = 0;
+                s->planes.push_back(std::move(extra));
+                const auto mixed = render_figure_rgba(dev, renderer, fs, W, H);
+                int gaps = 0;
+                const auto bytes = std::min(direct.pixels.size(), mixed.pixels.size());
+                for (std::size_t i = 0; i < bytes; i += 4)
+                    for (int k = 0; k < 4; ++k)
+                        if (std::abs(direct.pixels[i + k] - mixed.pixels[i + k]) > 4) {
+                            ++gaps;
+                            break;
+                        }
+                std::printf("  plane edges: %d pixels off by >4 between direct and mixed\n", gaps);
+                check(bytes == 4 * W * H && gaps <= (renderer_repeats_exactly() ? 0 : W * H / 100),
+                      "plane: the mixed pass leaves no holes along opaque edges");
+            }
+
             int w = 0, h = 0, comp = 0, red = 0, blue = 0;
             unsigned char* px = stbi_load("plane_two_rasters.png", &w, &h, &comp, 4);
             if (px) {
@@ -710,6 +816,24 @@ namespace lt {
         const uint8_t* lut = colormaps::get(Colormap::Viridis);
         const unsigned char* col[2] = {lut, lut + 255 * 4}; // plane 0, plane 1
 
+        // The same crossing with the opacity in the texels, not the planes.
+        // Sorting these two alpha-1 planes as whole objects cannot work.
+        auto rgba = fs;
+        for (int i = 0; i < 2; ++i) {
+            auto& plane = rgba.axes[0].snap3d()->planes[i];
+            plane.opts.alpha = 1;
+            auto& hp = plane.sheet.heatmaps.front();
+            hp.rows = hp.cols = 1;
+            hp.channels = 4;
+            hp.data = std::vector<float>{col[i][0] / 255.0f, col[i][1] / 255.0f, col[i][2] / 255.0f, kAlpha};
+        }
+        const auto texels = [&] {
+            GLContext ctx({.width = W, .height = H, .title = "crossing", .visible = false});
+            RenderDevice dev;
+            DataRenderer renderer;
+            return render_figure_rgba(dev, renderer, rgba, W, H);
+        }();
+
         // Avoid the heatmap's edge (linear filtering into the margin) and the
         // crossing line itself.
         auto inked = [&](double t) { return t > ext.lo + 0.04 && t < ext.hi - 0.04; };
@@ -719,7 +843,7 @@ namespace lt {
         };
 
         const PlotRect& fr = lay.cells[0].frame;
-        int near0 = 0, near1 = 0, ok = 0, bad = 0;
+        int near0 = 0, near1 = 0, ok = 0, bad = 0, texel_bad = 0;
         for (int y = static_cast<int>(fr.y) + 1; y < static_cast<int>(fr.y + fr.h) - 1; ++y) {
             for (int x = static_cast<int>(fr.x) + 1; x < static_cast<int>(fr.x + fr.w) - 1; ++x) {
                 const float fx = static_cast<float>(x) + 0.5f;
@@ -743,13 +867,16 @@ namespace lt {
                 const unsigned char* cf = col[1 - n];
                 const unsigned char* b = bg.at(x, y);
                 const unsigned char* g = got.at(x, y);
-                bool good = true;
+                const auto* t = &texels.pixels[4 * (y * W + x)];
+                bool good = true, texel_good = true;
                 for (int k = 0; k < 3; ++k) {
                     const double want = kAlpha * cn[k]
                                         + (1.0 - kAlpha) * (kAlpha * cf[k]
                                                             + (1.0 - kAlpha) * b[k]);
                     if (std::fabs(want - g[k]) > 4.0) good = false;
+                    if (std::fabs(want - t[k]) > 4.0) texel_good = false;
                 }
+                if (!texel_good) ++texel_bad;
                 if (good) ++ok;
                 else ++bad;
                 if (n == 0) ++near0;
@@ -764,6 +891,92 @@ namespace lt {
         // whole-object order would get thousands wrong.
         check(bad * 50 < ok,
               "plane composite: both sides of the intersection blend in their own order");
+        std::printf("  crossing with RGBA texels: %d of %d wrong\n", texel_bad, near0 + near1);
+        check(texel_bad * 50 < near0 + near1,
+              "plane composite: crossing alpha-1 planes blend partial texels in per-pixel depth order");
+
+        // One plane, alpha 1. Its left half is a half-green RGBA heatmap,
+        // its right half a half-blue bar. Both lie over an opaque red solid.
+        {
+            auto front = scene(true, true);
+            front.margins = {0, 0, 0, 0};
+            auto& box = *front.axes[0].snap3d();
+            box.camera.elevation = 80;
+            box.xaxis_on = box.yaxis_on = box.zaxis_on = false;
+            auto sheet = make_plane(PlaneOrientation::XY, 0.75, {0, 1, 0, 0.5f}, 1, 1, {0, 0.5}, {0, 1});
+            sheet.sheet.heatmaps.front().channels = 4;
+            BarPlot bar;
+            bar.centers = std::vector<double>{0.75};
+            bar.heights = std::vector<double>{1};
+            bar.bar_width = 0.5;
+            bar.opts.color = Color{0, 0, 1, 1};
+            bar.opts.alpha = 0.5f;
+            bar.opts.linewidth = 0;
+            sheet.sheet.bars.push_back(bar);
+            box.planes = {sheet};
+            const auto layout = compute_figure_layout(front, W, H);
+            const auto& camera = layout.cells[0].box3d->proj;
+            const double lo[3] = {0.15, 0.15, 0}, hi[3] = {0.85, 0.85, 0.6};
+            const auto matches = [&](const RgbaImage& img, bool svg, int red) {
+                int left = 0, right = 0, wrong = 0;
+                const auto& frame = camera.frame();
+                for (int y = 0; y < img.height; ++y) {
+                    for (int x = 0; x < img.width; ++x) {
+                        const float fx = svg ? frame.x + (x + 0.5f) * frame.w / img.width : x + 0.5f;
+                        const float fy = svg ? frame.y + (y + 0.5f) * frame.h / img.height : y + 0.5f;
+                        double u, v;
+                        float pd, bd;
+                        if (!plane_ray_hit(camera, sheet.orient, sheet.offset, fx, fy, u, v, pd) ||
+                            !box_ray_hit(camera, lo, hi, fx, fy, bd) || pd >= bd ||
+                            !inked(u) || !inked(v) || std::abs(u - 0.5) < 0.02) continue;
+                        const auto* p = &img.pixels[4 * (y * img.width + x)];
+                        if (u < 0.5) ++left;
+                        else ++right;
+                        if (std::abs(p[0] - red) > 4 || std::abs(p[u < 0.5 ? 1 : 2] - 128) > 4 ||
+                            p[u < 0.5 ? 2 : 1] > 4 || p[3] < 251) ++wrong;
+                    }
+                }
+                std::printf("  mixed plane %s: %d heatmap, %d bar, %d wrong\n", svg ? "SVG" : "PNG", left, right, wrong);
+                return left > 500 && right > 500 && wrong * 50 < left + right;
+            };
+            GLContext ctx({.width = W, .height = H, .title = "plane", .visible = false});
+            RenderDevice dev;
+            DataRenderer renderer;
+            SvgRasterContext provider;
+            provider.draw = [&](const RenderSnapshot3D& group, const Projector3D& projection, float dpi) {
+                return render_svg_group(renderer, group, projection, dpi, 1);
+            };
+            const auto compare = [&](int red, const std::string& what) {
+                front.generation = ++front.data_generation; // new sheet data on the same renderer
+                check(matches(render_figure_rgba(dev, renderer, front, W, H), false, red), "PNG: " + what);
+                SvgSaveReport report;
+                const auto svg = render_figure_svg(front, W, H, SvgExportOptions{}.raster_res(96), &report, nullptr, provider);
+                check(!report.raster_fallback && matches(svg_image(svg), true, red), "raster SVG: " + what);
+            };
+            compare(127, "partial coverage on an alpha-1 plane reveals the opaque solid behind it");
+
+            auto& contents = box.planes.front().sheet;
+            contents.heatmaps.clear();
+            auto& mesh = contents.heatmap_tris.emplace_back();
+            mesh.x = std::vector<double>{0, 0.5, 0.5, 0};
+            mesh.y = std::vector<double>{0, 0, 1, 1};
+            mesh.tri = std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3};
+            mesh.values = std::vector<double>{0, 1, 1, 0};
+            const Color green{0, 1, 0, 0.5f};
+            mesh.opts.cmap = register_colormap("lt_plane_half_green", {green, green});
+            compare(127, "heatmap_tri preserves the colormap's half alpha over a solid");
+
+            // A second, half-black sheet between the solid and the partial
+            // texels halves just the red contribution, whichever is drawn first.
+            auto back = make_plane(PlaneOrientation::XY, 0.68, {0, 0, 0, 0.5f}, 1, 1, {0, 1}, {0, 1});
+            back.sheet.heatmaps.front().channels = 4;
+            box.planes.push_back(back);
+            compare(64, "two alpha-1 planes blend partial texels back to front, not in insertion order");
+            back.sheet.heatmaps.front().data = std::vector<float>{0, 0, 0, 1};
+            back.opts.alpha = 0.5f;
+            box.planes.back() = std::move(back);
+            compare(64, "partial texels join the translucent pass with a second translucent sheet");
+        }
 
         // The vector path is still whole-object; record the size of the mismatch.
         const std::vector<PlanePlanItem> plan = plan_planes3d(proj, s->planes);

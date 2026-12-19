@@ -216,19 +216,10 @@ inline std::optional<TriHit> heatmap_tri_at(const HeatmapTriPlot& p, const AxisS
     return std::nullopt;
 }
 
-// The triangles resampled onto an even n x n heatmap over their vertices' box
-// (each cell the value interpolated at its centre, NaN (transparent) where no
-// triangle covers it), with the same colormap and range (under a non-linear
-// norm, the colormap positions over a linear 0..1). What a plane's SVG writes,
-// as a heatmap image. Even in scale space through `xs`/`ys` (a
-// plane's in-plane scales), as the raster lays the triangles out; on a
-// non-linear axis the cells' data edges are given (x_edges/y_edges), since
-// they are not even in data, and the grid spans only the drawn triangles inside
-// `view`'s limits (the plane's), so a far vertex (decades off on log) can't
-// spread the samples past what shows.
-inline HeatmapPlot heatmap_tri_grid(const HeatmapTriPlot& p, int n, const AxisScale& xs = {},
-                                    const AxisScale& ys = {}, const CoordTransform* view = nullptr) {
-    HeatmapPlot g;
+// Clip each drawn triangle in scale space before taking the union. Clipping
+// the union instead would let a disconnected off-sheet triangle grow the grid.
+inline std::optional<CoordTransform> heatmap_tri_bounds(const HeatmapTriPlot& p, const AxisScale& xs,
+                                                        const AxisScale& ys, const CoordTransform* view) {
     double x0 = std::numeric_limits<double>::max(), x1 = -x0, y0 = x0, y1 = -x0;
     const auto grow = [&](double sx, double sy) {
         x0 = std::min(x0, sx);
@@ -236,61 +227,96 @@ inline HeatmapPlot heatmap_tri_grid(const HeatmapTriPlot& p, int n, const AxisSc
         y0 = std::min(y0, sy);
         y1 = std::max(y1, sy);
     };
-    if (xs.linear() && ys.linear()) {
-        for (std::size_t i = 0; i < p.x.size() && i < p.y.size(); ++i)
-            if (xs.valid(p.x[i]) && ys.valid(p.y[i])) grow(p.x[i], p.y[i]);
-    } else {
-        const auto fwd = [&](double x, double y, double& ox, double& oy) {
-            ox = xs.fwd(x);
-            oy = ys.fwd(y);
-        };
-        for (const TriPx& t: heatmap_tri_mapped(p, xs, ys, fwd))
-            for (int k = 0; k < 3; ++k) grow(t.x[k], t.y[k]);
-        if (view && xs.valid(view->xmin) && xs.valid(view->xmax) && ys.valid(view->ymin) &&
-            ys.valid(view->ymax)) {
-            const double a = xs.fwd(view->xmin), b = xs.fwd(view->xmax);
-            const double c = ys.fwd(view->ymin), d = ys.fwd(view->ymax);
-            x0 = std::max(x0, std::min(a, b));
-            x1 = std::min(x1, std::max(a, b));
-            y0 = std::max(y0, std::min(c, d));
-            y1 = std::min(y1, std::max(c, d));
+    const auto fwd = [&](double x, double y, double& ox, double& oy) {
+        ox = xs.fwd(x);
+        oy = ys.fwd(y);
+    };
+    using Point = std::array<double, 2>;
+    std::vector<Point> ring, next;
+    const auto clip = [&](int axis, double edge, bool lower) {
+        if (ring.empty()) return;
+        next.clear();
+        auto a = ring.back();
+        for (const auto& b : ring) {
+            const bool inside = lower ? b[axis] >= edge : b[axis] <= edge;
+            if (inside != (lower ? a[axis] >= edge : a[axis] <= edge)) {
+                Point q{};
+                q[axis] = edge;
+                q[1 - axis] = std::lerp(a[1 - axis], b[1 - axis], (edge - a[axis]) / (b[axis] - a[axis]));
+                next.push_back(q);
+            }
+            if (inside) next.push_back(b);
+            a = b;
         }
+        ring.swap(next);
+    };
+    const double inf = std::numeric_limits<double>::infinity();
+    const auto [left, right] = view ? std::minmax({xs.fwd(view->xmin), xs.fwd(view->xmax)}) : std::pair{-inf, inf};
+    const auto [bottom, top] = view ? std::minmax({ys.fwd(view->ymin), ys.fwd(view->ymax)}) : std::pair{-inf, inf};
+    for (const TriPx& t : heatmap_tri_mapped(p, xs, ys, fwd)) {
+        const auto [lx, hx] = std::minmax({t.x[0], t.x[1], t.x[2]});
+        const auto [ly, hy] = std::minmax({t.y[0], t.y[1], t.y[2]});
+        if (hx <= left || lx >= right || hy <= bottom || ly >= top) continue;
+        if ((t.x[1] - t.x[0]) * (t.y[2] - t.y[0]) == (t.x[2] - t.x[0]) * (t.y[1] - t.y[0])) continue;
+        if (lx >= left && hx <= right && ly >= bottom && hy <= top) {
+            grow(lx, ly);
+            grow(hx, hy);
+            continue;
+        }
+        ring.clear();
+        for (int k = 0; k < 3; ++k) ring.push_back({t.x[k], t.y[k]});
+        if (lx < left) clip(0, left, true);
+        if (hx > right) clip(0, right, false);
+        if (ly < bottom) clip(1, bottom, true);
+        if (hy > top) clip(1, top, false);
+        // A triangle can merely touch a corner of the sheet.
+        if (ring.size() >= 3 && std::any_of(ring.begin(), ring.end(), [&](const Point& q) { return q != ring.front(); }))
+            for (const auto& q : ring) grow(q[0], q[1]);
     }
-    if (!(x1 > x0) || !(y1 > y0) || n < 1) return g;
-    // Limits in data, so tr places through the scales as the raster does.
-    CoordTransform tr{ xs.inv(x0), xs.inv(x1), ys.inv(y0), ys.inv(y1), 0.0f, 0.0f, static_cast<float>(n),
-                       static_cast<float>(n), static_cast<float>(n), static_cast<float>(n) };
-    tr.xs = xs;
-    tr.ys = ys;
-    const std::vector<float> t = rasterize_heatmap_tri(p, tr, 0, 0, n, n);
+    if (!(x1 > x0) || !(y1 > y0)) return std::nullopt;
+    return CoordTransform{xs.inv(x0), xs.inv(x1), ys.inv(y0), ys.inv(y1), 0, 0, 0, 0, 0, 0, xs, ys};
+}
+
+// Even in scale space. A non-linear norm stores colormap positions over 0..1.
+inline HeatmapPlot heatmap_tri_grid(const HeatmapTriPlot& p, CoordTransform tr, int w, int h) {
+    HeatmapPlot g;
+    if (w < 1 || h < 1) return g;
+    tr.pw = tr.win_w = static_cast<float>(w);
+    tr.ph = tr.win_h = static_cast<float>(h);
+    auto t = rasterize_heatmap_tri(p, tr, 0, 0, w, h);
     g.opts.cmap = p.opts.cmap;
     if (heatmap_tri_norm(p.opts) == ColorNorm::Kind::Linear) {
         const double span = static_cast<double>(p.opts.vmax) - static_cast<double>(p.opts.vmin);
-        std::vector<float> v(t.size());
-        for (std::size_t i = 0; i < t.size(); ++i)
-            v[i] = std::isnan(t[i]) ? t[i] : static_cast<float>(p.opts.vmin + t[i] * span);
-        g.data = std::move(v);
+        for (float& v : t)
+            if (!std::isnan(v)) v = static_cast<float>(p.opts.vmin + v * span);
         g.opts.vmin = p.opts.vmin;
         g.opts.vmax = p.opts.vmax;
     } else {
-        g.data = t;
         g.opts.vmin = 0.0f;
         g.opts.vmax = 1.0f;
     }
-    g.rows = g.cols = n;
+    g.data = std::move(t);
+    g.rows = h;
+    g.cols = w;
     g.xrange = { tr.xmin, tr.xmax };
     g.yrange = { tr.ymin, tr.ymax };
-    const auto edges = [n](const AxisScale& sc, double a, double b) {
+    const auto edges = [](const AxisScale& sc, double a, double b, int n) {
         std::vector<double> e(static_cast<std::size_t>(n) + 1);
         for (int k = 0; k <= n; ++k) e[static_cast<std::size_t>(k)] = sc.inv(a + (b - a) * k / n);
         return e;
     };
-    if (!xs.linear() || !ys.linear()) {
-        g.x_edges = edges(xs, x0, x1);
-        g.y_edges = edges(ys, y0, y1);
+    if (!tr.xs.linear() || !tr.ys.linear()) {
+        g.x_edges = edges(tr.xs, tr.sxmin(), tr.sxmax(), w);
+        g.y_edges = edges(tr.ys, tr.symin(), tr.symax(), h);
     }
     g.opts.origin = "upper";  // raster row 0 is the top
     return g;
+}
+
+inline HeatmapPlot heatmap_tri_grid(const HeatmapTriPlot& p, int n, const AxisScale& xs = {},
+                                    const AxisScale& ys = {}, const CoordTransform* view = nullptr) {
+    const auto bounds = heatmap_tri_bounds(p, xs, ys, view);
+    return bounds ? heatmap_tri_grid(p, *bounds, n, n) : HeatmapPlot{};
 }
 
 } // namespace sextant

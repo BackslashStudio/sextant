@@ -36,18 +36,21 @@ namespace sextant {
         }
     } // namespace
 
-    PlaneQuad plane_heatmap_quad(const HeatmapPlot& hp, PlaneOrientation orient,
-                                 double offset) {
+    static PlaneQuad image_quad(Range x, Range y, PlaneOrientation orient, double offset) {
         PlaneQuad q;
         q.normal_axis = axis_map(orient).h;
-        q.p[0] = plane_point(orient, hp.xrange.lo, hp.yrange.lo, offset);
-        q.p[1] = plane_point(orient, hp.xrange.hi, hp.yrange.lo, offset);
-        q.p[2] = plane_point(orient, hp.xrange.hi, hp.yrange.hi, offset);
-        q.p[3] = plane_point(orient, hp.xrange.lo, hp.yrange.hi, offset);
+        q.p[0] = plane_point(orient, x.lo, y.lo, offset);
+        q.p[1] = plane_point(orient, x.hi, y.lo, offset);
+        q.p[2] = plane_point(orient, x.hi, y.hi, offset);
+        q.p[3] = plane_point(orient, x.lo, y.hi, offset);
         // As draw_heatmap(): uv v = 1 at yrange.lo (last uploaded row there).
         const float uv[4][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
         std::memcpy(q.uv, uv, sizeof(uv));
         return q;
+    }
+
+    PlaneQuad plane_heatmap_quad(const HeatmapPlot& hp, PlaneOrientation orient, double offset) {
+        return image_quad(hp.xrange, hp.yrange, orient, offset);
     }
 
     int plane_raster_cap(const PlotRect& frame) {
@@ -133,7 +136,13 @@ namespace sextant {
         return out;
     }
 
-    bool plane_translucent(const PlaneSnapshot& p) { return p.opts.alpha < 1.0f; }
+    int plane_front_corners(const Projector3D& proj, const Vec3 (&corners)[4]) {
+        if (!proj.is_perspective()) return 4;
+        int n = 0;
+        for (const auto& p : corners)
+            if (proj.in_front(proj.transform().to_box(p.x, p.y, p.z))) ++n;
+        return n;
+    }
 
     double plane_distance(const PlaneSnapshot& p, const Projector3D& proj) {
         // Centre of the plane's contents (from the sheet's 2D bounds), not its face.
@@ -731,9 +740,18 @@ namespace sextant {
             return result;
         }
 
+        // Straight RGBA over a premultiplied RGBA8 plane target, as in GL.
+        void over(std::uint8_t* dst, const std::uint8_t* src) {
+            const int a = src[3];
+            for (int k = 0; k < 3; ++k)
+                dst[k] = static_cast<std::uint8_t>((src[k] * a + dst[k] * (255 - a) + 127) / 255);
+            dst[3] = static_cast<std::uint8_t>(a + (dst[3] * (255 - a) + 127) / 255);
+        }
+
         // The same two sampling steps as GL: nearest cell at each plane texel,
         // then linear filtering of the plane. Resolve each row and column once.
-        void raster_image(PlanePlanItem& item, const HeatmapPlot& hp, const PlaneRaster& raster) {
+        // An affine image is a standalone straight-alpha PNG, not a layer.
+        void raster_image(PlanePlanItem& item, const HeatmapPlot& hp, const PlaneRaster& raster, bool composite) {
             auto tr = raster.tr;
             tr.pw = static_cast<float>(item.cols);
             tr.ph = static_cast<float>(item.rows);
@@ -750,10 +768,38 @@ namespace sextant {
                 const int r = hp.opts.origin == "lower" ? hp.rows - 1 - rows[y] : rows[y];
                 for (int x = 0; x < item.cols; ++x) {
                     if (columns[x] < 0) continue;
-                    px.rgba(static_cast<std::size_t>(r) * hp.cols + columns[x],
-                            &item.rgba[(static_cast<std::size_t>(y) * item.cols + x) * 4]);
+                    auto* dst = &item.rgba[(static_cast<std::size_t>(y) * item.cols + x) * 4];
+                    std::uint8_t cell[4];
+                    px.rgba(static_cast<std::size_t>(r) * hp.cols + columns[x], composite ? cell : dst);
+                    if (composite) over(dst, cell);
                 }
             }
+        }
+
+        // Sample triangles directly at plane texel centres, allocating values
+        // only for the pixel rectangle touched by the clipped mesh.
+        void raster_triangles(PlanePlanItem& src, const HeatmapTriPlot& tri, CoordTransform tr,
+                              const CoordTransform& bounds) {
+            tr.pw = static_cast<float>(src.cols);
+            tr.ph = static_cast<float>(src.rows);
+            const auto interval = [](float a, float b, float extent) {
+                const auto lo = std::clamp(std::floor(std::min(a, b)), 0.0f, extent);
+                const auto hi = std::clamp(std::ceil(std::max(a, b)), 0.0f, extent);
+                return std::pair{static_cast<int>(lo), static_cast<int>(hi - lo)};
+            };
+            const auto [x, w] = interval(tr.to_px(bounds.xmin), tr.to_px(bounds.xmax), tr.pw);
+            const auto [y, h] = interval(tr.to_py(bounds.ymin), tr.to_py(bounds.ymax), tr.ph);
+            const auto values = rasterize_heatmap_tri(tri, tr, x, y, w, h);
+            const auto* lut = colormaps::get(tri.opts.cmap);
+            const bool cyclic = tri.opts.cmap.is_cyclic();
+            src.rgba.resize(static_cast<std::size_t>(src.rows) * src.cols * 4);
+            for (int j = 0; j < h; ++j)
+                for (int i = 0; i < w; ++i) {
+                    const float t = values[static_cast<std::size_t>(j) * w + i];
+                    if (std::isnan(t)) continue;
+                    over(&src.rgba[(static_cast<std::size_t>(j + y) * src.cols + i + x) * 4],
+                         lut + colormaps::index(t, cyclic) * 4);
+                }
         }
 
         // Clamp to edge and interpolate premultiplied colours, not straight
@@ -767,7 +813,7 @@ namespace sextant {
             const auto add = [&](int col, int row, double weight) {
                 const auto* p = &src.rgba[(static_cast<std::size_t>(row) * src.cols + col) * 4];
                 a += weight * p[3];
-                for (int k = 0; k < 3; ++k) rgb[k] += weight * p[3] * p[k];
+                for (int k = 0; k < 3; ++k) rgb[k] += weight * 255 * p[k];
             };
             const int right = std::min(i + 1, src.cols - 1), down = std::min(j + 1, src.rows - 1);
             add(i, j, (1 - dx) * (1 - dy));
@@ -781,7 +827,7 @@ namespace sextant {
 
         // Inverse homography by intersecting each pixel ray with the box-space
         // plane. This also works when a corner is behind the perspective eye.
-        bool warp_image(PlanePlanItem& item, const HeatmapPlot& hp, const PlaneRaster& raster,
+        bool warp_image(PlanePlanItem& item, const PlanePlanItem& src, const PlaneRaster& raster,
                         const Projector3D& proj, Axis3Map axes, double scale, bool& reduced) {
             std::vector<Vec3> ring;
             for (const auto& p: raster.p) ring.push_back(proj.transform().to_box(p.x, p.y, p.z));
@@ -809,12 +855,8 @@ namespace sextant {
             const double width = vec3_axis(ring[2] - ring[0], axes.u);
             const double height = vec3_axis(ring[2] - ring[0], axes.v);
             if (width == 0 || height == 0) return false;
-            PlanePlanItem src;
-            const bool source_reduced = size_raster(src, raster, scale);
-            const bool output_reduced = size_image(item, item.rect.w * scale, item.rect.h * scale);
-            reduced = source_reduced || output_reduced;
+            if (size_image(item, item.rect.w * scale, item.rect.h * scale)) reduced = true;
             item.rgba.resize(static_cast<std::size_t>(item.cols) * item.rows * 4);
-            raster_image(src, hp, raster);
             for (int j = 0; j < item.rows; ++j) {
                 const float y = y0 + static_cast<float>((j + 0.5) * item.rect.h / item.rows);
                 for (int i = 0; i < item.cols; ++i) {
@@ -833,70 +875,118 @@ namespace sextant {
             return true;
         }
 
-        // Keep the original image when its grid is already affine in box space.
-        // `hi` is the object's index in its kind, for the item's provenance.
-        // `scale_even`: `hp` is already even in the plane's scale space
-        // (heatmap_tri_grid()), so under orthographic its affine <image> is exact.
-        void append_heatmap_item(std::vector<PlanePlanItem>& out, const PlaneSnapshot& pl,
-                                 std::size_t pi, const HeatmapPlot& hp, std::size_t hi, float depth,
-                                 const Projector3D& proj, const PlaneRaster& raster,
-                                 const PlaneImageOptions& images, bool scale_even = false) {
-            if (hp.rows <= 0 || hp.cols <= 0) return;
-
-            PlanePlanItem item;
-            item.alpha = pl.opts.alpha;
-            item.depth = depth;
-            item.plane = pi;
-            item.plot = hi;
-
-            const float dpi = images.dpi ? images.dpi(pl.opts.zorder) : 192.0f;
-            const double scale = std::min(dpi, std::numeric_limits<float>::max()) / 96.0;
-            const bool original = scale_even || (!hp.mesh() && raster.tr.xs.linear() && raster.tr.ys.linear());
-            const auto quad = plane_heatmap_quad(hp, pl.orient, raster.offset);
-            bool warp = proj.is_perspective() && !images.affine;
-            if (proj.is_perspective() && images.affine) {
-                // Both the plane and the original image (which can extend
-                // outside it) must be projectable before forming a matrix.
-                const auto visible = [&](const Vec3 (&corners)[4]) {
-                    int n = 0;
-                    for (const auto& p : corners)
-                        if (proj.in_front(proj.transform().to_box(p.x, p.y, p.z))) ++n;
-                    return n;
-                };
-                const int plane = visible(raster.p), image = original ? visible(quad.p) : plane;
-                if (!plane || !image) return;
-                warp = plane < 4 || image < 4;
-                item.warning = warp ? "affine plane image crosses the near plane; used warped image"
-                                    : "affine plane images approximate perspective projection";
-            }
+        // A run of warped images shares one premultiplied target. Flush it
+        // before an affine image or vector batch so draw_order() still holds.
+        struct PlaneImages {
+            std::vector<PlanePlanItem>& out;
+            const PlaneSnapshot& pl;
+            std::size_t pi;
+            float depth;
+            const Projector3D& proj;
+            const PlaneRaster& raster;
+            int front;
+            bool affine;
+            double scale;
+            PlanePlanItem src{};
             bool reduced = false;
-            if (warp) {
-                if (!warp_image(item, hp, raster, proj, axis_map(pl.orient), scale, reduced)) return;
-            } else if (original && !size_image(item, hp.cols, hp.rows)) {
-                item.rgba = plane_heatmap_rgba(hp);
+
+            void emit(PlanePlanItem item, bool warped, bool capped) const {
+                item.alpha = pl.opts.alpha;
+                item.depth = depth;
+                item.plane = pi;
+                if (proj.is_perspective() && affine)
+                    item.warning = warped ? "affine plane image crosses the near plane; used warped image"
+                                          : "affine plane images approximate perspective projection";
+                if (capped) {
+                    if (!item.warning.empty()) item.warning += "; ";
+                    item.warning += "plane image resolution reduced to fit the image size limit";
+                }
+                out.push_back(std::move(item));
+            }
+
+            void flush() {
+                if (src.rgba.empty()) return;
+                PlanePlanItem item;
+                item.plot = src.plot;
+                if (warp_image(item, src, raster, proj, axis_map(pl.orient), scale, reduced))
+                    emit(std::move(item), true, reduced);
+                src = {};
+            }
+
+            bool warp(std::size_t index, int image_front) {
+                if (!proj.is_perspective() || (affine && front == 4 && image_front == 4)) {
+                    flush();
+                    return false;
+                }
+                if (src.rgba.empty()) {
+                    reduced = size_raster(src, raster, scale);
+                    src.plot = index;
+                }
+                return true;
+            }
+
+            void heatmap(const HeatmapPlot& hp, std::size_t index) {
+                if (hp.rows <= 0 || hp.cols <= 0) return;
+                const bool original = !hp.mesh() && raster.tr.xs.linear() && raster.tr.ys.linear();
+                const auto quad = plane_heatmap_quad(hp, pl.orient, raster.offset);
+                const int visible = original ? plane_front_corners(proj, quad.p) : front;
+                if (!visible) return;
+                if (warp(index, visible)) {
+                    raster_image(src, hp, raster, true);
+                    return;
+                }
+                PlanePlanItem item;
+                item.plot = index;
+                bool capped = false;
+                if (original && !size_image(item, hp.cols, hp.rows)) {
+                    item.rgba = plane_heatmap_rgba(hp);
+                    place_affine(item, quad.p, proj);
+                } else {
+                    // Oversized originals also go through the bounded raster.
+                    capped = size_raster(item, raster, scale) || original;
+                    raster_image(item, hp, raster, false);
+                    place_affine(item, raster.p, proj);
+                }
+                emit(std::move(item), false, capped);
+            }
+
+            void triangles(const HeatmapTriPlot& tri, std::size_t index) {
+                const auto& tr = raster.tr;
+                const auto bounds = heatmap_tri_bounds(tri, tr.xs, tr.ys, &tr);
+                if (!bounds) return;
+                if (warp(index, front)) {
+                    raster_triangles(src, tri, tr, *bounds);
+                    return;
+                }
+                PlanePlanItem item;
+                item.plot = index;
+                const auto quad = image_quad({bounds->xmin, bounds->xmax}, {bounds->ymin, bounds->ymax},
+                                             pl.orient, raster.offset);
                 place_affine(item, quad.p, proj);
-            } else {
-                // An oversized native image also goes through the bounded
-                // plane raster rather than copying every input cell.
-                const bool raster_reduced = size_raster(item, raster, scale);
-                reduced = original || raster_reduced;
-                raster_image(item, hp, raster);
-                place_affine(item, raster.p, proj);
+                // The two columns of the SVG matrix are the projected image
+                // axes, including camera zoom and foreshortening.
+                const auto& m = item.matrix;
+                const bool capped = size_image(item, scale * std::hypot(m[0], m[1]), scale * std::hypot(m[2], m[3]));
+                const auto grid = heatmap_tri_grid(tri, *bounds, item.cols, item.rows);
+                item.rgba = plane_heatmap_rgba(grid);
+                emit(std::move(item), false, capped);
             }
-            if (reduced) {
-                if (!item.warning.empty()) item.warning += "; ";
-                item.warning += "plane image resolution reduced to fit the image size limit";
-            }
-            out.push_back(std::move(item));
-        }
+        };
 
         // The plane's contents, projected, one item per batch.
         void append_geometry_items(std::vector<PlanePlanItem>& out, const PlaneSnapshot& pl,
                                    std::size_t pi, float depth, const Projector3D& proj,
                                    const PlaneImageOptions& images) {
             const PlaneRaster raster = plane_raster(proj, pl.orient, pl.offset);
+            // Reject the bounded sheet itself, not just each primitive: data
+            // outside the limits can otherwise survive as unordered layers.
+            const int front = plane_front_corners(proj, raster.p);
+            if (!front) return;
             const PlaneGeometry g = plane_geometry(pl, &raster);
             if (g.empty()) return;
+            const float dpi = images.dpi ? images.dpi(pl.opts.zorder) : 192.0f;
+            PlaneImages layers{out, pl, pi, depth, proj, raster, front, images.affine,
+                               std::min(dpi, std::numeric_limits<float>::max()) / 96.0};
 
             const Transform3D& tf = proj.transform();
             auto to_box = [&](const Vec3& p) { return tf.to_box(p.x, p.y, p.z); };
@@ -930,28 +1020,20 @@ namespace sextant {
             for (const auto& batch: g.batches) {
                 if (batch.kind == PlaneGeometry::Batch::Kind::Heatmap) {
                     if (batch.begin < pl.sheet.heatmaps.size())
-                        append_heatmap_item(out, pl, pi, pl.sheet.heatmaps[batch.begin], batch.begin, depth,
-                                            proj, raster, images);
+                        layers.heatmap(pl.sheet.heatmaps[batch.begin], batch.begin);
                     continue;
                 }
                 if (batch.kind == PlaneGeometry::Batch::Kind::Contour) {
-                    // As heatmap_tri below: the contourf's triangles resampled.
                     if (batch.begin < pl.sheet.contours.size() && pl.sheet.contours[batch.begin].geom)
-                        append_heatmap_item(out, pl, pi,
-                                            heatmap_tri_grid(pl.sheet.contours[batch.begin].geom->fill, 512,
-                                                             raster.tr.xs, raster.tr.ys, &raster.tr),
-                                            batch.begin, depth, proj, raster, images, true);
+                        layers.triangles(pl.sheet.contours[batch.begin].geom->fill, batch.begin);
                     continue;
                 }
                 if (batch.kind == PlaneGeometry::Batch::Kind::HeatmapTri) {
-                    // Resampled to a grid even in the plane's scale space.
                     if (batch.begin < pl.sheet.heatmap_tris.size())
-                        append_heatmap_item(out, pl, pi,
-                                            heatmap_tri_grid(pl.sheet.heatmap_tris[batch.begin], 512,
-                                                             raster.tr.xs, raster.tr.ys, &raster.tr),
-                                            batch.begin, depth, proj, raster, images, true);
+                        layers.triangles(pl.sheet.heatmap_tris[batch.begin], batch.begin);
                     continue;
                 }
+                layers.flush();
                 PlanePlanItem item;
                 item.alpha = pl.opts.alpha;
                 item.depth = depth;
@@ -1027,6 +1109,7 @@ namespace sextant {
                 if (!item.polys.empty() || !item.strokes.empty() || !item.marks.empty())
                     out.push_back(std::move(item));
             }
+            layers.flush();
         }
     } // namespace
 
