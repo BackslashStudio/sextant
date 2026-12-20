@@ -679,6 +679,13 @@ namespace lt {
             fi.apply_edits(be);
             check(stack_layers(fi.snapshot_box.load()->axes[0].snap2d()->stacks[0])[2].opts.color->b == kBlue.b,
                   "journal: a style without one color per layer keeps the colors");
+            // The undo and that style journal together; replay keeps both, in order.
+            fi.apply_edits_and_publish();
+            const FigureSnapshot live = fi.build_figure_snapshot();
+            const auto ll = stack_layers(live.axes[0].snap2d()->stacks[0]);
+            check(ll.size() == 3 && ll[0].opts.color->r == kRed.r && ll[0].opts.color->b == kRed.b &&
+                      ll[2].opts.color->b == kBlue.b,
+                  "journal: and replay keeps the undone colors under it");
         }
 
         // SVG: a stack is written as its layers, as the same fill_between() calls.

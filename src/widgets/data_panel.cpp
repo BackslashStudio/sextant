@@ -739,15 +739,8 @@ namespace sextant {
         template<class Opts>
         void push_plot_style(FigureEditBox& box, int idx, bool is3d,
                              int plane_index, int plot_index, const Opts& o) {
-            // Coalesced on the object's address: a second change replaces the first.
             auto merge = [&](std::vector<PlotStyleEdit>& v) {
-                for (auto& s: v)
-                    if (s.plot_index == plot_index && s.plane_index == plane_index
-                        && std::holds_alternative<Opts>(s.opts)) {
-                        s.opts = o;
-                        return;
-                    }
-                v.push_back({plot_index, plane_index, o});
+                coalesce_plot_style(v, {plot_index, plane_index, o});
             };
             if (is3d) box.update3d(idx, [&](AxesEdit3D& e) { merge(e.plot_styles); });
             else box.update(idx, [&](AxesEdit& e) { merge(e.plot_styles); });

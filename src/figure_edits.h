@@ -2054,21 +2054,72 @@ void take_latest(std::optional<V>& d, const std::optional<V>& s,
     if (s) { d = s; d_seen = s_seen; }
 }
 
-// Replace the entry with the same key, else append.
-template <class Vec, class Key>
-void upsert(Vec& dst, const typename Vec::value_type& v, Key key) {
-    for (auto& d : dst)
-        if (key(d) == key(v)) {
-            // Keep an earlier refresh across a drag, but not across an
-            // options setter that could have rejected the earlier edit.
-            const bool keep = d.revision.refresh_only && d.opts_seen == v.opts_seen && !v.revision.stamp;
-            const auto revision = d.revision;
-            d = v;
-            if (keep) d.revision = revision;
-            return;
-        }
+struct AlwaysReplaces {
+    template <class T>
+    bool operator()(const T&, const T&) const { return true; }
+};
+
+// Replace the last entry with the same key, else append. Also append when
+// `replaces(old, new)` says `new` applied alone would not give the result of
+// both in turn.
+template <class Vec, class Key, class Replaces = AlwaysReplaces>
+void upsert(Vec& dst, const typename Vec::value_type& v, Key key, Replaces replaces = {}) {
+    for (auto it = dst.rbegin(); it != dst.rend(); ++it) {
+        auto& d = *it;
+        if (key(d) != key(v)) continue;
+        if (!replaces(d, v)) break;
+        // Keep an earlier refresh across a drag, but not across an
+        // options setter that could have rejected the earlier edit.
+        const bool keep = d.revision.refresh_only && d.opts_seen == v.opts_seen && !v.revision.stamp;
+        const auto revision = d.revision;
+        d = v;
+        if (keep) d.revision = revision;
+        return;
+    }
     dst.push_back(v);
 }
+
+// False when `v` applied alone would not give `old` then `v`, as it leans on
+// what `old` set (assign_plot_opts()): an unset `color` or quiver `amp` keeps
+// the object's; a stack style keeps its colors (names) when their count is not
+// the layer count (keep_layer_styles()). Two equal counts both fit at one
+// replay or neither does.
+inline bool style_replaces(const PlotStyleEdit& old, const PlotStyleEdit& v) {
+    return std::visit([](const auto& a, const auto& b) {
+        using A = std::decay_t<decltype(a)>;
+        if constexpr (!std::is_same_v<A, std::decay_t<decltype(b)>>) {
+            return true;
+        } else {
+            if constexpr (requires { a.color.has_value(); })
+                if (a.color && !b.color) return false;
+            if constexpr (requires { a.amp.has_value(); })
+                if (a.amp && !b.amp) return false;
+            if constexpr (std::is_same_v<A, StackOptions> || std::is_same_v<A, BarStackOptions>)
+                return a.colors.size() == b.colors.size() && a.names.size() == b.names.size();
+            else
+                return true;
+        }
+    }, old.opts, v.opts);
+}
+
+} // namespace edits_detail
+
+// A Data-panel style into a pending edit's list: it replaces the last entry
+// for the same object and kind, unless that entry must still run before it
+// (style_replaces()); a pushed import can leave two.
+inline void coalesce_plot_style(std::vector<PlotStyleEdit>& v, const PlotStyleEdit& e) {
+    for (auto it = v.rbegin(); it != v.rend(); ++it) {
+        auto& s = *it;
+        if (s.plot_index != e.plot_index || s.plane_index != e.plane_index || s.opts.index() != e.opts.index())
+            continue;
+        if (!edits_detail::style_replaces(s, e)) break;
+        s.opts = e.opts;
+        return;
+    }
+    v.push_back(e);
+}
+
+namespace edits_detail {
 
 // What two edits share when they address the same object: its id, or without
 // one its position. Ids never collide, so across a reorder the edits of one
@@ -2106,7 +2157,7 @@ void merge_style_edits(E& dst, const E& src) {
         upsert(dst.plot_styles, s, [](const PlotStyleEdit& p) {
             return std::tuple(edits_detail::object_key(p.plane_index, p.plot_index, p.id),
                               p.opts.index());
-        });
+        }, edits_detail::style_replaces);
     if constexpr (requires { src.box_style; }) {
         for (const auto& pe : src.planes) {
             // Only the last entry for this plane can absorb a partial edit.

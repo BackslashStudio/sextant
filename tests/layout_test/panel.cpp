@@ -1202,6 +1202,50 @@ namespace lt {
         }
     }
 
+    // A style that leans on an earlier one (a stack style of another color
+    // count, an unset color or quiver amp) is kept after it, in the journal
+    // and in a pending edit, so merged replay equals the edits in turn.
+    static void test_partial_style_merge() {
+        using namespace sextant;
+        {
+            RenderSnapshot sequential;
+            auto& line = sequential.lines.emplace_back();
+            line.opts.color = Color::Red;
+            auto& q = sequential.quivers.emplace_back();
+            q.opts.amp = 1.0;
+            auto merged = sequential;
+            AxesEdit panel, file;
+            panel.plot_styles.push_back({0, -1, LineOptions{.color = Color::Blue}});
+            panel.plot_styles.push_back({0, -1, QuiverOptions{.amp = 2.0}});
+            file.plot_styles.push_back({0, -1, LineOptions{.linewidth = 3}});
+            file.plot_styles.push_back({0, -1, QuiverOptions{.width = 3}});
+            apply_axes_edit(sequential, panel);
+            apply_axes_edit(sequential, file);
+            merge_style_edits(panel, file);
+            apply_axes_edit(merged, panel);
+            const auto blue = [](const std::optional<Color>& c) {
+                return c && c->r == Color::Blue.r && c->g == Color::Blue.g && c->b == Color::Blue.b;
+            };
+            check(blue(line.opts.color) && blue(merged.lines[0].opts.color) && merged.lines[0].opts.linewidth == 3,
+                  "Data: a later style without a color keeps an earlier panel color on merge");
+            check(q.opts.amp == 2.0 && merged.quivers[0].opts.amp == 2.0 && merged.quivers[0].opts.width == 3,
+                  "Data: a later quiver style without amp keeps an earlier panel amp on merge");
+        }
+        {
+            // Pending: an import of one color after a full stack style, then a
+            // panel change. The panel's change must land last.
+            std::vector<PlotStyleEdit> v;
+            v.push_back({0, -1, StackOptions{.colors = {Color::Red, Color::Green}}});
+            v.push_back({0, -1, StackOptions{.colors = {Color::Blue}, .alpha = 0.4f}});
+            coalesce_plot_style(v, {0, -1, StackOptions{.colors = {Color::Red, Color::Green}, .alpha = 0.8f}});
+            check(v.size() == 3 && std::get<StackOptions>(v.back().opts).alpha == 0.8f,
+                  "Data: a panel style after a mismatched import is kept after it");
+            coalesce_plot_style(v, {0, -1, StackOptions{.colors = {Color::Red, Color::Green}, .alpha = 0.6f}});
+            check(v.size() == 3 && std::get<StackOptions>(v.back().opts).alpha == 0.6f,
+                  "Data: and the next panel change coalesces with it");
+        }
+    }
+
     static void test_plane_placement_merge() {
         using namespace sextant;
         RenderSnapshot3D sequential;
@@ -1234,6 +1278,7 @@ namespace lt {
         test_import_over_unpublished_data(true);
         test_import_over_unpublished_data(false);
         test_import_drag_merge();
+        test_partial_style_merge();
         test_plane_placement_merge();
 
         // ---- The tab list: a bar grid on the axes, nothing on plane 0, two

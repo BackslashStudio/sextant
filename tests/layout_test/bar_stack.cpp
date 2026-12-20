@@ -239,6 +239,26 @@ namespace lt {
                 check(eq_color(*bar_stack_layers(fi.snapshot_box.load()->axes[0].snap2d()->bar_stacks[0])[2].opts.color,
                                  Color::Blue),
                       "journal: a style without one color per layer keeps the colors");
+                // The undo and that style journal together; replay keeps both, in order.
+                fi.apply_edits_and_publish();
+                const FigureSnapshot live = fi.build_figure_snapshot();
+                const auto ll = bar_stack_layers(live.axes[0].snap2d()->bar_stacks[0]);
+                check(ll.size() == 3 && eq_color(*ll[0].opts.color, Color::Red) && eq_color(*ll[2].opts.color, Color::Blue),
+                      "journal: and replay keeps the undone colors under it");
+
+                // A stack style of the same color and name counts replaces the
+                // earlier one; another count keeps both, the later last.
+                AxesEdit m, same, other;
+                m.plot_styles.push_back(PlotStyleEdit{0, -1, BarStackOptions{.colors = {Color::Red, Color::Green}}});
+                same.plot_styles.push_back(PlotStyleEdit{0, -1, BarStackOptions{.colors = {Color::Blue, Color::Red}}});
+                other.plot_styles.push_back(PlotStyleEdit{0, -1, BarStackOptions{.colors = {Color::Green}}});
+                merge_style_edits(m, same);
+                const bool merged = m.plot_styles.size() == 1;
+                merge_style_edits(m, other);
+                merge_style_edits(m, other);
+                check(merged && m.plot_styles.size() == 2 &&
+                          std::get<BarStackOptions>(m.plot_styles[1].opts).colors.size() == 1,
+                      "journal merge: equal counts coalesce, another count is kept after, then coalesces");
             }
 
             // A layer removed and added back before replay has the same index,
