@@ -1,4 +1,5 @@
 #include "window_thread.h"
+#include "window_export_test.h"
 #include "figure_export.h"
 #include "widgets/figure_window_shell.h"
 #include "window_broker.h"
@@ -340,12 +341,19 @@ namespace sextant {
         return fut;
     }
 
-    void WindowThread::drain_exports(RenderDevice& dev, DataRenderer& data) {
-        std::vector<ExportJob> jobs; {
-            std::lock_guard<std::mutex> lock(export_mutex_);
-            jobs.swap(export_jobs_);
-            exports_pending_.store(false, std::memory_order_relaxed);
-        }
+#if defined(__APPLE__) && !defined(NDEBUG)
+    std::atomic<void (*)()> before_window_export{nullptr};
+#endif
+
+    std::vector<WindowThread::ExportJob> WindowThread::take_exports() {
+        std::vector<ExportJob> jobs;
+        std::lock_guard<std::mutex> lock(export_mutex_);
+        jobs.swap(export_jobs_);
+        exports_pending_.store(false, std::memory_order_relaxed);
+        return jobs;
+    }
+
+    void WindowThread::drain_exports(std::vector<ExportJob>& jobs, RenderDevice& dev, DataRenderer& data) {
         for (auto& job: jobs) {
             ExportResult r;
             r.serviced = true;
@@ -443,6 +451,18 @@ namespace sextant {
             // scale followed before the frame, so a monitor change applies to it.
             shell.begin_frame(ctx);
 
+            // Taken before the GL lock (see the seam below), served under it.
+            std::vector<ExportJob> jobs;
+            if (exports_pending_.load(std::memory_order_acquire)) jobs = take_exports();
+
+#if defined(__APPLE__) && !defined(NDEBUG)
+            // window_test's seam, once per batch taken, before the CGL lock: a
+            // main-queue round trip under it could meet a resize handler waiting
+            // for the same lock.
+            if (!jobs.empty())
+                if (auto hook = before_window_export.load()) hook();
+#endif
+
             // Held across render and swap: the same lock the window system takes
             // to resize this context's drawable from the pumping thread, so a
             // resize lands between frames instead of inside one. Nothing to take
@@ -464,9 +484,9 @@ namespace sextant {
             c.frames.fetch_add(1, std::memory_order_relaxed);
 
             // Exports run outside the timed region, before the swap.
-            if (exports_pending_.load(std::memory_order_acquire)) {
+            if (!jobs.empty()) {
                 if (!export_data) export_data.emplace();
-                drain_exports(dev, *export_data);
+                drain_exports(jobs, dev, *export_data);
             }
 
             ctx.swap_buffers();

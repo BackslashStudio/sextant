@@ -14,6 +14,14 @@
 #include <cstdint>
 #include <stdexcept>
 #include <iostream>
+#if defined(__APPLE__)
+#include <cstdlib>
+#include <semaphore>
+#ifndef NDEBUG
+#include "../../src/window_export_test.h"
+#include <dispatch/dispatch.h>
+#endif
+#endif
 
 // Sleep for `total` while the process's windows stay pumped. poll_events() is a
 // no-op on Windows and Linux, where each window thread polls its own events; a
@@ -4339,6 +4347,62 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     part_wait_and_run();
 }
 
+#if defined(__APPLE__)
+// A window draw can need the main queue (notably on Apple's software renderer).
+// A bare future.get() on the main thread then waits on itself. Force that round
+// trip in Debug; in Release still exercise both file exports on a shown figure.
+static void test_export_pump() {
+    using namespace std::chrono_literals;
+    std::binary_semaphore done{0};
+    std::thread watchdog([&] {
+        if (!done.try_acquire_for(20s)) {
+            std::fprintf(stderr, "FAIL: export_pump watchdog: main-thread window export stalled\n");
+            std::_Exit(2);
+        }
+    });
+
+    auto fig = sextant::Figure::create({.width = 400, .height = 300});
+    const std::vector<double> v{0, 1};
+    fig->add_subplot3d(1, 1, 1)->line3d(v, v, v);
+    // Leave a real Close queued. Pumping during either save must not dispatch it.
+    int closes = 0;
+    fig->connect(sextant::EventKind::Close, [&](const sextant::Event&) { ++closes; });
+    fig->show(false);
+    fig->show(false);
+#ifndef NDEBUG
+    static int trips;
+    trips = 0;
+    sextant::before_window_export = [] {
+        dispatch_sync_f(dispatch_get_main_queue(), nullptr, [](void*) { ++trips; });
+    };
+#endif
+    fig->savefig_png("export_pump.png");
+#ifndef NDEBUG
+    const bool png_served = trips == 1;
+#endif
+    const auto report = fig->savefig_svg("export_pump.svg");
+#ifndef NDEBUG
+    sextant::before_window_export = nullptr;
+    const bool both_served = png_served && trips == 2;
+#endif
+    const bool deferred = closes == 0;
+    fig->dispatch_events();
+    const bool shown = fig->is_open();
+    fig->close();
+    done.release();
+    watchdog.join();
+
+#ifndef NDEBUG
+    if (!both_served) throw std::runtime_error("export_pump: missing main-queue round trip");
+#endif
+    if (!deferred || closes != 1) throw std::runtime_error("export_pump: unexpected callback delivery");
+    if (!shown || !slurp("export_pump.png").starts_with("\x89PNG") || report.raster_fallback ||
+        slurp("export_pump.svg").find("data:image/png;base64,") == std::string::npos)
+        throw std::runtime_error("export_pump: expected window PNG and raster SVG");
+    std::printf("export_pump: PNG and raster SVG saved, Close deferred until dispatch\n");
+}
+#endif
+
 // With no arguments every gallery runs, in this order; name some (e.g. `bar heatmap`) to run only those.
 int main(int argc, char** argv) {
     struct Gallery { const char* name; void (*run)(); };
@@ -4368,6 +4432,9 @@ int main(int argc, char** argv) {
         {"show_nonblocking", test_show_nonblocking},
         {"animation", test_animation},
         {"events", test_events},
+#if defined(__APPLE__)
+        {"export_pump", test_export_pump},
+#endif
     };
     if (argc < 2) {
         for (const auto& g : galleries) g.run();

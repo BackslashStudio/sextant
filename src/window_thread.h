@@ -88,15 +88,17 @@ private:
     void thread_main();
     void run_loop();
 
-    // Window thread only. retire_pending_exports() fulfils leftover jobs as
-    // un-serviced when the loop exits.
-    void drain_exports(RenderDevice& dev, DataRenderer& data);
-    void retire_pending_exports();
-
     struct ExportJob {
         ExportDraw draw;
         std::promise<ExportResult> result;
     };
+
+    // Window thread only. A frame takes the queued jobs before its GL lock and
+    // serves them under it; retire_pending_exports() fulfils leftover jobs as
+    // un-serviced when the loop exits.
+    std::vector<ExportJob> take_exports();
+    void drain_exports(std::vector<ExportJob>& jobs, RenderDevice& dev, DataRenderer& data);
+    void retire_pending_exports();
 
     FigureOptions          opts_;
     RenderFn               render_fn_;

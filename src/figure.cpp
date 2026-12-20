@@ -23,6 +23,7 @@
 #include "output/file_write.h"
 #include "output/png_writer.h"
 #include <algorithm>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -447,6 +448,21 @@ void Figure::Impl::resolve_live_save_size(Figure& fig, int& w, int& h) {
 std::optional<RgbaImage> Figure::Impl::render_via_window(WindowThread::ExportDraw draw) {
     if (!open.load() || !window_thread) return std::nullopt;
     auto fut = window_thread->submit_rgba_export(std::move(draw));
+    // On macOS the render thread can need the main run loop even for a GL
+    // draw. Keep it moving without dispatching figure callbacks mid-export.
+    // The draw borrows the caller's snapshot: a pump that throws keeps
+    // pumping until the job is done, then rethrows the first error.
+    if (pump_runs_here()) {
+        std::exception_ptr pump_error;
+        while (fut.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) {
+            try {
+                pump_windows(0.0);
+            } catch (...) {
+                if (!pump_error) pump_error = std::current_exception();
+            }
+        }
+        if (pump_error) std::rethrow_exception(pump_error);
+    }
     WindowThread::ExportResult r = fut.get();
     if (!r.serviced) return std::nullopt;
     if (r.error) std::rethrow_exception(r.error);
