@@ -594,7 +594,7 @@ namespace lt {
 
 
     namespace {
-        // An XY plane at z = 0 under log x 1..1000, seen from above (Part 17b).
+        // An XY plane at z = 0 under log x 1..1000, seen from above.
         std::shared_ptr<Figure> log_x_plane_fig(std::shared_ptr<Axes3D>& ax, std::shared_ptr<Plane2D>& pl) {
             auto fig = Figure::create({.width = RW, .height = RH});
             ax = fig->add_subplot3d(1, 1, 1);
@@ -622,7 +622,7 @@ namespace lt {
         }
     } // namespace
 
-    // Part 17b: a plane's SVG contents and its picking on a log in-plane axis are
+    // A plane's SVG contents and its picking on a log in-plane axis are
     // laid out in the plane's scale space, as its raster and 2D are.
     void test_plane2d_log_contents() {
         std::printf("\n[3D scales: plane contents on a log in-plane axis (SVG and picking)]\n");

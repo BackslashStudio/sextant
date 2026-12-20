@@ -523,7 +523,7 @@ namespace lt {
                   "extent: hiding x in one sharey member keeps the row's frames on one y span");
         }
 
-        // Outside legends and colorbars (36b-1b): members along a shared axis on
+        // Outside legends and colorbars: members along a shared axis on
         // the same grid lines reserve alike, so their frames keep one span.
         void test_shared_decorations() {
             const auto snap = [](const std::shared_ptr<Figure>& f) {

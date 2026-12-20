@@ -279,7 +279,7 @@ int main(int argc, char** argv) {
 
 #if defined(__linux__)
         // No display: show() cannot make a window. It must throw to its caller
-        // -- the failure used to escape on the window thread and std::terminate
+        // -- not let the failure escape on the window thread and std::terminate
         // the process -- and leave the figure as if never shown.
         if (!window && !std::getenv("DISPLAY")) {
             std::string what;

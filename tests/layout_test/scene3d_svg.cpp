@@ -239,7 +239,7 @@ namespace lt {
             // The same cell at the **default** camera, which is a different scene
             // and not a redundant one.
             //
-            // The camera (-60, 30) matters: there, coplanar split pieces used to
+            // The camera (-60, 30) matters: there, coplanar split pieces could
             // "cut" a bar face into itself repeatedly; this is the gallery's view.
             FigureSnapshot fs = base();
             RenderSnapshot3D* s = fs.axes[0].snap3d();

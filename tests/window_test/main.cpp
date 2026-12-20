@@ -1530,7 +1530,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     fig->show(true);
 }
 
-// Step 36c-1: every marker shape, filled / outlined / hollow; the line markers
+// Every marker shape, filled / outlined / hollow; the line markers
 // at their default and wider strokes; legend keys; scatter_z, 3D and a plane.
 [[maybe_unused]] static void part_marker_shapes() {
     using sextant::MarkerStyle;
@@ -1618,7 +1618,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     fig->show(true);
 }
 
-// Step 36c-2: per-point marker sizes -- a bubble chart, hidden points, a
+// Per-point marker sizes -- a bubble chart, hidden points, a
 // plane and a 3D cloud; the Data panel's size column.
 [[maybe_unused]] static void part_marker_sizes() {
     auto fig = sextant::Figure::create({.width = 1300, .height = 900, .title = "Marker sizes"});
@@ -1870,7 +1870,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     fig->show(true);
 }
 
-// Step 36c-5: Axes::axline()/axspan(), both orientations, frame fractions,
+// Axes::axline()/axspan(), both orientations, frame fractions,
 // dashes, outlines, legend keys, call order, twins, log and live movement.
 [[maybe_unused]] static void part_reference_lines() {
     using sextant::Orientation;
@@ -2331,7 +2331,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     fig->show(true);
 }
 
-// Step 36d-1: Axes::fill_between() and Plane2D::fill_between(): areas under a
+// Axes::fill_between() and Plane2D::fill_between(): areas under a
 // curve and bands, exclude and interpolate, steps, the Vertical orientation
 // with an outline, log axes and NaN gaps, planes; the Data panel edits them.
 [[maybe_unused]] static void part_fill_between() {
@@ -2464,7 +2464,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     fig->show(true);
 }
 
-// Step 36d-2: Axes::stack() and Plane2D::stack(): the four baselines, colors and
+// Axes::stack() and Plane2D::stack(): the four baselines, colors and
 // names, a Vertical stepped stack with outlines, NaN carried up, a plane; each
 // layer is an ordinary fill afterwards, edited alone in the Data panel.
 [[maybe_unused]] static void part_stack() {
@@ -2850,7 +2850,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     auto first = fig->add_subplot(1, 3, 1);
     first->line(x, y).set_title("2D: click for data coordinates");
 
-    // Step 39: bars and fills answer by area, a point within the radius first.
+    // Bars and fills answer by area, a point within the radius first.
     auto areas = fig->add_subplot(1, 3, 2);
     {
         const std::vector<double> xs{0, 1, 2, 3, 4, 5, 6};
