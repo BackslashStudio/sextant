@@ -461,26 +461,29 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
 
     if (!pending.empty()) {
         // Keep only encoded images, not a document's worth of RGBA buffers.
-        // The provider may decline the entire batch if it cannot acquire GL.
-        bool complete = false;
+        // Consume each group only after encoding it, so another provider can
+        // resume at the first unserved group if the window closes.
         const auto draw_all = [&](const SvgRasterContext::Draw& draw) {
-            for (const auto& [i, groups] : pending) {
+            while (!pending.empty()) {
+                auto& [i, groups] = *pending.begin();
                 auto& sd = fd.axes[i];
                 const auto& scene = *fsnap.axes[i].snap3d();
                 const auto& frame = sd.layout.frame;
                 const PlotRect local{0, 0, frame.w, frame.h};
                 const Projector3D proj(sd.layout.box3d->proj.transform(), scene.camera, local, scene.box_style.margin);
-                for (const auto& [z, group] : groups) {
+                while (!groups.empty()) {
+                    const auto& [z, group] = *groups.begin();
                     const auto img = draw(group.data, proj, group.dpi);
                     if (img.pixels.empty()) return;
                     sd.raster3d.emplace_back(z, write_png_to_memory(img.width, img.height, img.pixels));
+                    groups.erase(groups.begin());
                 }
+                pending.erase(pending.begin());
             }
-            complete = true;
         };
         if (raster.batch) raster.batch(draw_all);
         else if (raster.draw) draw_all(raster.draw);
-        if (!complete) return std::nullopt;
+        if (!pending.empty()) return std::nullopt;
     }
     return svg_document(fd);
 }

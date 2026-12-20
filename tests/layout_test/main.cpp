@@ -304,6 +304,7 @@ namespace {
         {"rich_text", test_rich_text},
         {"math_layout", test_math_layout},
         {"describe", test_describe},
+        {"headless_export", test_svg_window_close},
         {"memory_export", test_memory_export_windowed},
         {"window_wait", test_wait_closed},
         {"window_wait", test_run_until_closed},

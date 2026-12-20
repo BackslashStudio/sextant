@@ -450,6 +450,10 @@ std::optional<RgbaImage> Figure::Impl::render_via_window(WindowThread::ExportDra
     WindowThread::ExportResult r = fut.get();
     if (!r.serviced) return std::nullopt;
     if (r.error) std::rethrow_exception(r.error);
+    if (export_test_probe) {
+        ++export_test_probe->window_draws;
+        window_thread->stop();
+    }
     return std::move(r.image);
 }
 
@@ -481,24 +485,28 @@ SvgRender Figure::Impl::render_svg(const SvgExportOptions& o, int w, int h) {
     SvgRasterContext raster;
     raster.dpi = opts.dpi;
     for (const auto& slot : slots) raster.axes.push_back(slot.as3d());
-    if (open.load() && window_thread) {
-        raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
-            const auto draw = [&group, &proj, dpi, ss = opts.supersample](RenderDevice&, DataRenderer& data) {
-                return render_svg_group(data, group, proj, dpi, ss);
-            };
-            if (auto img = render_via_window(draw)) return std::move(*img);
-            return render_headless(draw, true); // window closed during the export
-        };
-    } else {
-        raster.batch = [ss = opts.supersample](const SvgRasterContext::Batch& batch) {
-            render_headless([&](RenderDevice&, DataRenderer& data) {
-                batch([&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
+    raster.batch = [this, ss = opts.supersample](const SvgRasterContext::Batch& batch) {
+        if (open.load() && window_thread) {
+            bool unserved = false;
+            batch([&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
+                auto img = render_via_window([&](RenderDevice&, DataRenderer& data) {
                     return render_svg_group(data, group, proj, dpi, ss);
                 });
+                if (img) return std::move(*img);
+                unserved = true;
                 return RgbaImage{};
-            }, true);
-        };
-    }
+            });
+            // A serviced but empty image means vector fallback, not a retry.
+            if (!unserved) return;
+        }
+        // One headless session for all groups the window didn't serve.
+        render_headless([&](RenderDevice&, DataRenderer& data) {
+            batch([&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
+                return render_svg_group(data, group, proj, dpi, ss);
+            });
+            return RgbaImage{};
+        }, true);
+    };
     SvgRender r;
     r.svg = render_figure_svg(fsnap, w, h, o, &r.report, on_screen.get(), raster);
     return r;

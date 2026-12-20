@@ -52,6 +52,23 @@ namespace lt {
             ~CountPrograms() { glad_glCreateProgram = create_program; }
         };
 
+        // Compare the SVG markup exactly and the embedded PNGs by the same
+        // renderer-specific pixel rule as a standalone export.
+        bool same_svg_groups(const std::string& a, const std::string& b, int groups) {
+            constexpr std::string_view prefix = "data:image/png;base64,";
+            std::size_t i = 0, j = 0;
+            for (int n = 0; n < groups; ++n) {
+                const auto p = a.find(prefix, i), q = b.find(prefix, j);
+                if (p == a.npos || q == b.npos || a.compare(i, p - i, b, j, q - j) != 0) return false;
+                const auto expected = svg_image(a, p);
+                if (expected.pixels.empty() || !same_render(expected, svg_image(b, q))) return false;
+                i = a.find('"', p);
+                j = b.find('"', q);
+                if (i == a.npos || j == b.npos) return false;
+            }
+            return a.find(prefix, i) == a.npos && a.compare(i, a.npos, b, j, b.npos) == 0;
+        }
+
         void test_svg_batch() {
             auto fig = Figure::create({.width = 480, .height = 260});
             const std::vector<double> x{0, 1};
@@ -605,6 +622,43 @@ namespace lt {
         check(err.empty(), "headless: and without throwing (" + err + ")");
         check(same_picture("headless_main.png", "headless_worker.png"),
               "headless: for the same picture whichever thread asked for it");
+    }
+
+    void test_svg_window_close() {
+        std::printf("\n[headless export: window closes during SVG]\n");
+        auto fig = Figure::create({.width = W, .height = H});
+        const std::vector<double> x{0, 1};
+        for (int i : {1, 2}) {
+            auto ax = fig->add_subplot3d(1, 2, i);
+            ax->set_axis_visible(false);
+            for (int z : {-1, 1})
+                ax->scatter3d(x, x, x, {.color = z < 0 ? Color::Red : Color::Blue,
+                                        .size = 12.0f * i, .zorder = z});
+        }
+        const auto expected = fig->render_svg();
+        ExportTestProbe probe;
+        auto run = std::async(std::launch::async, [&] {
+            fig->show(false);
+            export_test_probe = &probe;
+            auto result = fig->render_svg();
+            export_test_probe = nullptr;
+            return result;
+        });
+        const bool done = pump_runs_here()
+            ? pump_until([&] { return run.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }, 60)
+            : run.wait_for(std::chrono::seconds(60)) == std::future_status::ready;
+        if (!done) {
+            std::fprintf(stderr, "FAIL: SVG window close timed out\n");
+            std::_Exit(1);
+        }
+        const auto result = run.get();
+        check(probe.window_draws == 1 && !fig->is_open(), "SVG: the window closed after drawing the first group");
+        fig->close();
+        check(probe.headless_calls == 1, "SVG: remaining groups use one headless export, got " +
+              std::to_string(probe.headless_calls));
+        check(!expected.report.raster_fallback && !result.report.raster_fallback &&
+              same_svg_groups(expected.svg, result.svg, 4),
+              "SVG: resumed export matches all four groups and markup of the unshown figure");
     }
 
     // -------------------------------------------------------------------------

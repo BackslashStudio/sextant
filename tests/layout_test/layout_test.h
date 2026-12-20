@@ -565,6 +565,7 @@ namespace lt {
     void test_headless_context();
 
     void test_headless_export();
+    void test_svg_window_close();
 
     // PNG dpi: output pixels scale, the layout does not.
     void test_png_dpi();

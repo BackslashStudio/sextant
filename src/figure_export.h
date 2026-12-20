@@ -40,9 +40,9 @@ struct SvgRasterContext {
     float dpi = 96.0f;
     std::vector<const Axes3D*> axes{};
     using Draw = std::function<RgbaImage(const RenderSnapshot3D&, const Projector3D&, float)>;
-    Draw draw{}; // window or already-current context
-    // Synchronous: supply one draw provider for all groups, or none if GL
-    // is unavailable. Never called for an all-vector document.
+    Draw draw{}; // already-current context
+    // Synchronous: a second call resumes at the first group that returned
+    // an empty image. No call if GL is unavailable or all groups are vector.
     using Batch = std::function<void(const Draw&)>;
     std::function<void(const Batch&)> batch{};
 };

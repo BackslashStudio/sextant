@@ -250,7 +250,10 @@ namespace sextant {
         }
     } // namespace
 
+    thread_local ExportTestProbe* export_test_probe = nullptr;
+
     RgbaImage render_headless(WindowThread::ExportDraw draw, bool vector_fallback) {
+        if (export_test_probe) ++export_test_probe->headless_calls;
 #if defined(_WIN32)
         // GLFW's process-wide helper HWND must belong to the host, not
         // to the worker (which may exit as soon as this call returns).

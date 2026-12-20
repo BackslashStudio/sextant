@@ -127,6 +127,14 @@ private:
     std::atomic<bool>      exports_pending_{false};
 };
 
+// Test seam on the exporting caller only: stop the window after its first
+// serviced draw and count how many times the caller switches to headless.
+struct ExportTestProbe {
+    int window_draws = 0;
+    int headless_calls = 0;
+};
+extern thread_local ExportTestProbe* export_test_probe;
+
 // Synchronous, like a serviced window export, but on the shared headless
 // thread. An SVG group may return an empty image instead of waiting for a
 // brokered window or failing for lack of GL. Draw errors still propagate.
