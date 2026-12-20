@@ -2128,22 +2128,32 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
                 if (s.index >= d.lines3d.size()) break;
                 const Line3DSegment& g = d.lines3d[s.index];
                 if (g.width <= 0.0f) break;
-                 // A split piece carries its sub-range of the parent's ramp,
-                 // found from where `s.xy` falls along the parent.
+                // A split piece occupies [s0, s1] of the projected parent.
                 float ax = g.x0, ay = g.y0, bx = g.x1, by = g.y1;
-                float t0 = 0.0f, t1 = 1.0f;
+                double s0 = 0.0, s1 = 1.0;
                 if (s.xy.size() >= 4) {
                     ax = s.xy[0]; ay = s.xy[1];
                     bx = s.xy[2]; by = s.xy[3];
                     const float dx = g.x1 - g.x0, dy = g.y1 - g.y0;
                     const float len2 = dx * dx + dy * dy;
                     if (len2 > 1e-12f) {
-                        t0 = ((ax - g.x0) * dx + (ay - g.y0) * dy) / len2;
-                        t1 = ((bx - g.x0) * dx + (by - g.y0) * dy) / len2;
-                        t0 = std::clamp(t0, 0.0f, 1.0f);
-                        t1 = std::clamp(t1, 0.0f, 1.0f);
+                        s0 = std::clamp(((ax - g.x0) * dx + (ay - g.y0) * dy) / len2, 0.0f, 1.0f);
+                        s1 = std::clamp(((bx - g.x0) * dx + (by - g.y0) * dy) / len2, 0.0f, 1.0f);
                     }
                 }
+                // An SVG offset f is linear on screen. Undo the perspective
+                // divide to sample the parent in 3D, even at a piece's ends.
+                // Both w's are positive: the plan rejects ends behind the eye.
+                auto parent_t = [&](double f) {
+                    const double q = std::lerp(s0, s1, f);
+                    const double b = q / g.w1;
+                    return b / ((1.0 - q) / g.w0 + b);
+                };
+                auto piece_offset = [&](double t) {
+                    const double b = t * g.w1;
+                    const double q = b / ((1.0 - t) * g.w0 + b);
+                    return s1 != s0 ? (q - s0) / (s1 - s0) : 0.0;
+                };
                 auto lerp = [](float u, float v, float t) { return u + (v - u) * t; };
                 auto mix_color = [&](Color u, Color v, float t) {
                     return Color{ lerp(u.r, v.r, t), lerp(u.g, v.g, t),
@@ -2162,21 +2172,17 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
                       << " x1=\"" << ax << "\" y1=\"" << ay
                       << "\" x2=\"" << bx << "\" y2=\"" << by << "\">\n";
                     const uint8_t* lut = colormaps::get(g.cmap);
-                    if (g.vc.kind != ColorNorm::Kind::Linear)
-                        // v0/v1 carry the values.
+                    if (g.vc.kind != ColorNorm::Kind::Linear) {
+                        const double v0 = g.v0, v1 = g.v1;
                         emit_norm_stops(
                             o, g.vc, g.cmap,
-                            [&](double f) { return lerp(g.v0, g.v1, lerp(t0, t1, static_cast<float>(f))); },
-                            [&](double v) {
-                                const double u = (v - g.v0) / (static_cast<double>(g.v1) - g.v0);
-                                return t1 != t0 ? (u - t0) / (t1 - t0) : 0.0;
-                            },
-                            [&](double f) { return lerp(g.k0, g.k1, lerp(t0, t1, static_cast<float>(f))); });
-                    else
+                            [&](double f) { return std::lerp(v0, v1, parent_t(f)); },
+                            [&](double v) { return piece_offset((v - v0) / (v1 - v0)); },
+                            [&](double f) { return lerp(g.k0, g.k1, static_cast<float>(parent_t(f))); });
+                    } else
                     for (int k = 0; k < kStops; ++k) {
                         const float f = static_cast<float>(k) / (kStops - 1);
-                         // Position along the parent segment (f when unsplit).
-                        const float t = lerp(t0, t1, f);
+                        const float t = static_cast<float>(parent_t(f));
                         const int e = colormaps::index(lerp(g.v0, g.v1, t), g.cmap.is_cyclic());
                          // Look up, then darken (the shader's order).
                         const float sh = lerp(g.k0, g.k1, t);
@@ -2190,9 +2196,7 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
                     paint = "url(#" + gid + ")";
                 }
 
-                const Color ca = mix_color(g.c0, g.c1, t0);
-                const Color cb = mix_color(g.c0, g.c1, t1);
-                const Color flat = mix_color(ca, cb, 0.5f);
+                const Color flat = mix_color(g.c0, g.c1, static_cast<float>(parent_t(0.5)));
                 o << "  <line x1=\"" << ax << "\" y1=\"" << ay
                   << "\" x2=\"" << bx << "\" y2=\"" << by << "\" stroke=\""
                   << (paint.empty() ? rgb(flat) : paint) << "\"";

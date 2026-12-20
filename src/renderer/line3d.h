@@ -48,6 +48,7 @@ namespace sextant {
     struct Line3DSegment {
         float x0 = 0.0f, y0 = 0.0f; // the two ends, in the figure's pixels
         float x1 = 0.0f, y1 = 0.0f;
+        float w0 = 1.0f, w1 = 1.0f; // clip w at each end (1 under ortho)
         float width = 1.0f; // stroke width in pixels at the midpoint
 
         // End colors after colormap and depth shade; equal for a flat series.

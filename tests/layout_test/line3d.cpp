@@ -450,7 +450,81 @@ namespace lt {
                   "looks the colour up, so a midpoint is a colour the colorbar "
                   "beside it actually shows");
             check(ends_ok, "line3d: and the ramp's ends are the two points' own colours");
-        } {
+        }
+
+        // The colour boundary is halfway along the 3D diagonal, not halfway
+        // along its screen image. A sheet cuts off the first quarter, so the
+        // gradient carrying the step then starts at the projected cut.
+        Line3DPlot diagonal;
+        diagonal.x = diagonal.y = diagonal.colors = std::vector<double>{0.0, 1.0};
+        diagonal.z = std::vector<double>{0.5, 0.5};
+        diagonal.opts.cmap = Colormap::Gray;
+        diagonal.opts.depthshade = 1.0f;
+        auto interior_stops = [&](const FigureSnapshot& fs) {
+            const auto svg = render_figure_svg(fs, W, H, SvgExportOptions{}.vectorize());
+            std::vector<std::pair<float, int>> stops;
+            for (auto p = svg.find("<stop "); p != std::string::npos; p = svg.find("<stop ", p + 1)) {
+                float f = 0.0f;
+                int r = 0;
+                if (std::sscanf(svg.c_str() + p, "<stop offset=\"%f\" stop-color=\"rgb(%d", &f, &r) == 2 &&
+                    f > 0.0f && f < 1.0f)
+                    stops.emplace_back(f, r);
+            }
+            return stops;
+        };
+        auto boundary_step = [&](Projection mode, bool split) {
+            FigureSnapshot fs = bare(mode);
+            auto& scene = *fs.axes[0].snap3d();
+            scene.lines3d.push_back(diagonal);
+            scene.lines3d.back().opts.norm = ColorNorm::boundaries({0.0, 0.5, 1.0});
+            if (split) {
+                SurfacePlot sheet;
+                sheet.orient = PlaneOrientation::YZ;
+                sheet.u = sheet.v = std::vector<double>{0.0, 1.0};
+                sheet.heights = std::vector<double>(4, 0.25);
+                sheet.opts.color = Color::Green;
+                scene.surfaces.push_back(sheet);
+            }
+            const FigureLayout lay = compute_figure_layout(fs, W, H);
+            const auto& proj = lay.cells[0].box3d->proj;
+            auto x = [&](double t) { return proj.project(t, t, 0.5).x; };
+            const char* newell = std::getenv("SEXTANT_NEWELL");
+            const bool cut = split && (!newell || std::atoi(newell) != 0);
+            const float start = x(cut ? 0.25 : 0.0);
+            const float want = (x(0.5) - start) / (x(1.0) - start);
+            const auto steps = interior_stops(fs);
+            std::printf("  SVG step: %.5f, projected %.5f\n", steps.empty() ? -1.0f : steps.front().first, want);
+            // Black to white at half depth: full depthshade halves the white.
+            return steps.size() == 2 && steps[0].first == steps[1].first &&
+                   std::abs(steps[0].first - want) < 1e-3f && steps[0].second == 0 &&
+                   std::abs(steps[1].second - 127) <= 1;
+        };
+        check(boundary_step(Projection::Orthographic, false),
+              "line3d/svg: the orthographic hard step stays at the midpoint");
+        check(boundary_step(Projection::Perspective, false),
+              "line3d/svg: the hard step projects with the 3D boundary under perspective");
+        check(boundary_step(Projection::Perspective, true),
+              "line3d/svg: the projected step is relative to the piece when a sheet cuts the path");
+
+        {
+            // At 90 degrees the unit cube's near face is half a unit from the
+            // eye. The diagonal projects from -1/3 to 1; its screen midpoint
+            // (1/3) is at x = y = 3/4. Both the value and shade there are 3/4.
+            FigureSnapshot fs = bare(Projection::Perspective);
+            auto& scene = *fs.axes[0].snap3d();
+            scene.camera.fov = 90.0;
+            scene.lines3d.push_back(diagonal);
+            const auto stops = interior_stops(fs);
+            check(stops.size() == 7 && stops[3].first == 0.5f && std::abs(stops[3].second - 143) <= 1,
+                  "line3d/svg: a linear ramp samples both value and depth at the screen stop");
+            scene.lines3d.back().colors = CowVec<double>{};
+            scene.lines3d.back().opts.color = Color{1.0f, 0.0f, 0.0f, 1.0f};
+            const auto svg = render_figure_svg(fs, W, H, SvgExportOptions{}.vectorize());
+            check(svg.find("stroke=\"rgb(191,0,0)\"") != std::string::npos,
+                  "line3d/svg: a flat stroke takes its depth shade at the screen midpoint");
+        }
+
+        {
             // depthshade darkens the far stretch (off by default). Which end is
             // far is asked of the projector; probes sit inside the square caps.
             const double ax = 0.05, az = 0.25, bx = 0.95, bz = 0.75;

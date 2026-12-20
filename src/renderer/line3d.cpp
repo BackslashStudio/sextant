@@ -111,6 +111,8 @@ namespace sextant {
                 g.y0 = qa.y;
                 g.x1 = qb.x;
                 g.y1 = qb.y;
+                g.w0 = qa.w;
+                g.w1 = qb.w;
 
                 const Vec3 mid{
                     (ba.x + bb.x) * 0.5, (ba.y + bb.y) * 0.5,
