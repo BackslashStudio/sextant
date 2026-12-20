@@ -108,7 +108,7 @@ later (see [objects and ids](#objects-and-ids)).
 
 ```cpp
 ax->heatmap(field, rows, cols, {0.0, 1.0}, {0.0, 1.0});
-ax->line(x, y, {.zorder = -1.0});   // under the heatmap, though plotted after it
+ax->line(x, y, {.zorder = -1});     // under the heatmap, though plotted after it
 ```
 
 **Any object can be hidden** without removing it: `visible = false` in its options,
@@ -1007,8 +1007,8 @@ auto host = fig->axes();
 host->line(t, temperature).set_ytitle("temperature [°C]");
 auto twin = host->twinx();                 // shares x, its own y on the right
 twin->line(t, rain).set_ytitle("rain [mm/h]");
-host->set_axes_style({.yaxis_color = Color::Red});
-twin->set_axes_style({.yaxis_color = Color::Blue});
+host->set_axes_style({.spines = {.left = {.color = Color::Red}}});
+twin->set_axes_style({.spines = {.right = {.color = Color::Blue}}});
 ```
 
 ![twinx() with a second y axis, and two sharex() subplots](images/docs/twin_share.png)
@@ -1020,8 +1020,10 @@ continues the host's colour cycle, and pan, zoom and reset move both.
 
 The cell's title, legend (which lists both axes' series), colorbars and shared axis
 stay the host's: on a `twinx()`, `set_title()`, `legend()`, `set_xtitle()`,
-`set_xticks()` and `set_xtick_format()` act on the host. `AxesStyle::yaxis_color`
-colours each y axis' frame edge, so an axis can take its series' colour. Events
+`set_xticks()` and `set_xtick_format()` act on the host. A twin owns one frame
+edge, the right for a `twinx()` and the top for a `twiny()`: its `AxesStyle::spines`
+entry for that edge sets it (a colour left unset falls back to the host's), so each
+axis can take its series' colour; its other spines are ignored. Events
 report the twin's coordinate as `Event::y2data` (`x2data` for a `twiny()`), and a
 pick names whose object it found in `Event::pick_twin`. In the window, a menu-bar
 selector next to the subplot selector picks which layer the panels edit.
@@ -1073,7 +1075,7 @@ Four structs cover the rest, each applied through its own setter:
 
 ```cpp
 ax->set_axes_style({.spine_color = sextant::Color::Gray,
-                    .spine_top = false, .spine_right = false,
+                    .spines = {.top = {.on = false}, .right = {.on = false}},
                     .label_fontsize = 13.0f,
                     .font_path = "C:/Windows/Fonts/times.ttf"});
 
@@ -1098,8 +1100,9 @@ and the y axis up its left side. `AxesStyle` moves them: `xaxis_y` and `yaxis_x`
 take `Low`, `Mid` or `High`, and `origin_x`/`origin_y` put them through a data
 value, so `{.origin_x = 0.0, .origin_y = 0.0}` draws axes crossing at the origin,
 matplotlib-style. On automatic limits, an origin outside the data widens the view
-to include it. The four `spine_*` flags turn frame edges on and off
-independently.
+to include it. `spines` sets each frame edge (`bottom`, `left`, `top`, `right`) on
+its own: a `Spine { on, color }` turns it on or off and colours it, and an edge
+without a colour uses `spine_color`.
 
 **Backgrounds.** `FigureOptions::background` (or `Figure::set_background()`) fills
 behind the whole figure: margins, gaps and the suptitle, light gray by default.
@@ -1302,7 +1305,7 @@ fig->savefig("plot.svg");
 ```
 
 The format comes from the extension; anything else throws. **No window is
-required for either**: both work headless, and SVG needs no OpenGL context at
+required for either**: both work headless, and a 2D SVG needs no OpenGL context at
 all, so it runs on a server with no display. On **Linux with no display at
 all** (a container, CI, an SSH session) PNG export renders through EGL, with Mesa
 (software rendering included) or the GPU driver; it needs `libegl1` and Mesa at
@@ -1311,7 +1314,8 @@ run time and otherwise falls back to a hidden window, which needs a display.
 - **PNG** is supersampled and box-filtered, and matches the figure size exactly.
   `FigureOptions::supersample` sets the factor (default 2, max 4, 1 to disable);
   cost is quadratic.
-- **SVG** is vector and resolution-independent, 3D scenes included. Text names a
+- **SVG** is vector and resolution-independent, except that a 3D scene's geometry
+  is written as one image per zorder group by default (see below). Text names a
   font family for the viewer to resolve, matching what the window draws.
 
 Each format has its own entry point for the options only it has:
@@ -1322,12 +1326,29 @@ fig->savefig_png("small.png", {}, 640, 400);            // another size
 sextant::SvgSaveReport r = fig->savefig_svg("scene.svg");
 ```
 
-A 3D scene whose translucent objects interpenetrate is ordered per pixel in the
-PNG and per polygon in the SVG, and both have a work bound. Hitting one is not an
-error: the file is written, with part of it in plain depth order, and
-`SvgSaveReport` (plus a warning through the [message handler](#errors), and a
-comment in the file) says so and names the number to raise. See
-[3d.md](3d.md#translucency-and-depth-order).
+**3D in SVG.** Each zorder group of a 3D scene is written as one transparent image,
+at twice the figure's dpi, while the box, ticks, labels, legend, colorbars and text
+stay vector: no seams between thousands of triangles in an SVG editor. The
+`SvgExportOptions` builders choose per figure, per axes or per zorder group (the
+most specific rule wins): `vectorize()` writes polygons instead, and `raster_res()`
+sets an image's dpi. If no OpenGL context can be made, the whole file is written as
+vector and `SvgSaveReport::raster_fallback` is `true`. A plane's heatmap in a vector
+group is one image too, warped to its on-screen shape (`plane_image = Warped`, the
+default) or unwarped under one transform (`Affine`, easier to edit).
+
+```cpp
+auto ax3 = fig->add_subplot3d(1, 1, 1);
+// ... plot, with .zorder = 1 on what should stay editable
+fig->savefig_svg("scene.svg", sextant::SvgExportOptions{}.vectorize(ax3, 1)  // group 1 as polygons
+                                  .raster_res(300.0f));                       // the rest at 300 dpi
+```
+
+A vector 3D scene whose translucent objects interpenetrate is ordered per polygon,
+and a PNG per pixel, and both have a work bound. Hitting one is not an error: the
+file is written, with part of it in plain depth order, and `SvgSaveReport` (plus a
+warning through the [message handler](#errors), and a comment in the file) says so
+and names the number to raise. See [3d.md](3d.md#translucency-and-depth-order), and
+[reference.md](reference.md#svgexportoptions) for every option.
 
 **Export to memory.** For a web server, a GUI or a test, the same output without a
 file:
@@ -1764,7 +1785,7 @@ it to change or remove the object later:
 ax->line(x, y, {.name = "fit"});
 sextant::ObjectId fit = ax->last_object();
 // ...
-ax->set_zorder(fit, 5.0);                       // draw it above the rest
+ax->set_zorder(fit, 5);                         // draw it above the rest
 if (auto at = ax->find_object(fit))             // its kind and index now
     auto d = ax->line_data(at->index);
 ax->remove(fit);                                 // gone for good
@@ -1776,15 +1797,16 @@ down, so `*_data(i)` and `set_*_data(i)` follow the new order, while ids stay.
 nothing for an id that is gone. `set_zorder(id, z)` and `zorder(id)` change and read
 its [draw order](#the-model). An id that is not there (removed already, unknown,
 another axes') changes nothing, returns `false` and sends a message through the
-message handler; it never throws. A non-finite zorder throws
-`std::invalid_argument`.
+message handler; it never throws.
 
 The same calls are on `Plane2D` (over the plane's objects; `id()` is the plane's own
 id) and `PolarAxes`. `Axes3D` has `last_object()`, `remove()` and `find_object()` over
-its own objects; a scene draws by depth, so it has no zorder. `Axes3D::last_plane()` is the
-latest `plane()`'s id, `remove_plane(id)` takes a plane out (a `Plane2D` you still
-hold stays usable but is not drawn), and `plane_index(id)` is its index in
-`plane_at()`.
+its own objects. Its `set_zorder()` and `zorder()` take an object's or a plane's id
+and put it in a zorder group: a higher group draws over a lower one whatever their
+depth, and objects in one group are depth-sorted (see [3d.md](3d.md)).
+`Axes3D::last_plane()` is the latest `plane()`'s id, `remove_plane(id)` takes a
+plane out (a `Plane2D` you still hold stays usable but is not drawn), and
+`plane_index(id)` is its index in `plane_at()`.
 
 ---
 
@@ -1864,7 +1886,7 @@ draw a misleading plot is an exception rather than a best guess.
 
 | Thrown | When |
 |---|---|
-| `std::invalid_argument` | Mismatched lengths (`x`/`y`, `x`/`y`/`z`, `x`/`height`). An error-bar span that is not one entry per point. Heatmap `rows`/`cols` not positive, data too small, or a degenerate or non-finite range; an `origin` other than `"lower"`/`"upper"`. A non-finite contour level. A non-finite text or annotation coordinate. `fill()`, `stack()`, `bar_stack()` and `quiver()` spans of different lengths. Options passed to `set_*_options()` that the plotting call would refuse. A style file that is not YAML, not a sextant style file, or of a newer format version. A non-finite `axline()` / `axspan()` value, `from` or `to`. `set_xlim()` / `set_ylim()` with an end <= 0 on a log axis; a heatmap on a log or symlog axis. A tick format without exactly one numeric conversion. `sharex()` / `sharey()` with an axes of another figure; `twinx()` on a twin; a negative or non-finite aspect ratio or pick radius. An invalid subplot index, a different grid shape, a cell already taken, a shape-less `add_subplot()` before any shape. Invalid grid weights. A non-positive size or dpi. An unknown `savefig` extension. A bad colour name or hex string. An empty event callback. In 3D, see [3d.md](3d.md#errors) |
+| `std::invalid_argument` | Mismatched lengths (`x`/`y`, `x`/`y`/`z`, `x`/`height`). An error-bar span that is not one entry per point. Heatmap `rows`/`cols` not positive, data too small, or a degenerate or non-finite range; an `origin` other than `"lower"`/`"upper"`. A non-finite contour level. A non-finite text or annotation coordinate. `fill()`, `stack()`, `bar_stack()` and `quiver()` spans of different lengths. Options passed to `set_*_options()` that the plotting call would refuse. A style file that is not YAML, not a sextant style file, or of a newer format version. A non-finite `axline()` / `axspan()` value, `from` or `to`. `set_xlim()` / `set_ylim()` with an end <= 0 on a log axis. A tick format without exactly one numeric conversion. `sharex()` / `sharey()` with an axes of another figure; `twinx()` on a twin; a negative or non-finite aspect ratio or pick radius. An invalid subplot index, a different grid shape, a cell already taken, a shape-less `add_subplot()` before any shape. Invalid grid weights. A non-positive size or dpi. An unknown `savefig` extension. A bad colour name or hex string. An empty event callback. In 3D, see [3d.md](3d.md#errors) |
 | `std::out_of_range` | A read-back or `set_*_data()` index past the count |
 | `std::logic_error` | `refresh()` before `show()` or after the window closed; `poll_events()` off the main thread on macOS |
 | `std::runtime_error` | The window or OpenGL context could not be created |

@@ -87,7 +87,8 @@ is not saved in the picture: the outline is never drawn into PNG or SVG.
 
 **Twin axes** (`twinx`/`twiny`) are edited one layer at a time. A layer selector
 (Host / Twin x / Twin y) appears beside the subplot selector when the cell has twins. A twin's panel hides what belongs to the cell (the title,
-the frame, the legend) and greys out the axis it shares with its host.
+the frame, the legend), keeping only the frame edge its own axis lies on (right for
+Twin x, top for Twin y), and greys out the axis it shares with its host.
 
 Either panel can be hidden from **View**. The panels' state is not kept between
 runs.
@@ -123,8 +124,8 @@ Four groups, each opened with its header. Groups share their names between 2D an
 | Group | Holds |
 |---|---|
 | **Figure** (closed by default) | **Suptitle**: text, font, colour, size, alignment, offset. **Layout**: background colour, margins, the gaps between subplots, and a readout of the plot frame and measured insets these settings give |
-| **Axis** | **Titles**: title, x title, y title, with colour and size under each, and the axes font. **Axis frame**: plot-area colour, frame colour and width, margin, and which of the four spines to draw. **Axis position**: where each axis sits (low, mid, high, or pinned at a value) |
-| **Ticks** | **Limits** (with *Auto*, aspect and adjust, and an **Axis** checkbox that turns the axis off as `set_axis_visible()`, and X and Y boxes for one axis), **Ticks & labels**, **Scale & format**, and the x and y tick tables |
+| **Axis** | **Titles**: title, x title, y title, with colour and size under each, and the axes font. **Axis frame**: plot-area colour, frame colour and width, margin, and for each of the four edges (Bottom, Left, Top, Right) whether it is drawn and its colour, which follows the frame colour until set. **Axis position**: where each axis sits (low, mid, high, or pinned at a value) |
+| **Ticks** | **Limits** (with *Auto*, aspect and adjust, and an **Axis** checkbox that turns the axes off and back on as `set_axis_visible()`, and X and Y boxes for one axis as `set_xaxis_visible()`), **Ticks & labels**, **Scale & format**, and the x and y tick tables |
 | **Legend & colorbar** (closed by default) | Legend: show, text, size, font, the twelve anchors, margin, offset, frame fill and border. Colorbar: text, size, font, border, anchor, bar width and margin |
 
 ![The four Cosmetic groups, open](images/panels/cosmetic_groups.gif)
@@ -183,7 +184,8 @@ style, marker and size and outline (a line's markers too), bar width and edges, 
 `vmin`/`vmax` and the **Norm** (with its *Centre* or bounds), a heatmap's origin and
 contour levels, error-bar styling, the legend key and its name, and the colorbar.
 A *Legend key* box with no name says so, since a key needs a name to be drawn.
-Beside *Visible*, a **Z-order** field moves the object up or down the draw order.
+Beside *Visible*, a **Z-order** field (a whole number) moves the object up or down
+the draw order; in 3D a higher one draws over a lower one whatever their depth.
 A norm that stops fitting after an edit (a log norm whose range reaches 0) draws as
 linear until it fits again.
 A stack or stacked-bar tab lists one colour per layer, named as the layer's column,
@@ -263,10 +265,10 @@ the scene.
 
 | Group | Holds |
 |---|---|
-| **View** (open) | **Camera**: azimuth, elevation, zoom, a target readout and *Reset view*. **Box**: aspect per axis, frame margin, pane colours and visibility. **Grid** |
+| **View** (open) | **Camera**: azimuth, elevation, zoom, a target readout and *Reset view*. **Box**: aspect per axis, *Equal* (*Off*, *x y z*, *x y*, *x z*, *y z*, as `set_aspect()`), frame margin, a checkbox per pane (*Pane xy*, *yz*, *zx*), a checkbox per axis (*Axis x*, *y*, *z*, as `set_xaxis_visible()`), and the pane colours. **Grid**: colour, style, width, and *Minor* lines with their colour |
 | **Figure** (closed) | As in 2D |
 | **Axis** | Titles for x, y and z, the frame, and where each axis sits. There are no spine boxes: a box has no "top spine" |
-| **Ticks** | Limits and tick tables for x, y and **z** |
+| **Ticks** | **Limits**, a **Scale** table (per axis: *Linear*, *Log* or *Symlog* with its base or linear threshold, and a **Format**), **Ticks & labels** (shown per axis, minor ticks per axis, the look), and tick tables for x, y and **z** |
 | **Legend & colorbar** (closed) | As in 2D |
 
 Orbit with the left mouse button (**Edit → Navigate**), zoom with the wheel,
@@ -276,13 +278,21 @@ of these act on the selected cell only.
 In the Data panel a 3D cell's objects are tabs like any other. A `bar3d` grid
 shows its heights as a matrix whose row and column headers are the u and v
 values, editable in place, with a *heights / bases* switch when bars have
-bases. A **plane** gets a tab of its own (`P0`, `P1`, …) just ahead of its
-objects: visibility, facing, offset and alpha. Its 2D objects follow as
+bases. A surface, mesh, point cloud or path coloured through a colormap has the
+**Norm** rows too, and every 3D object a **Z-order**. A **plane** gets a tab of its
+own (`P0`, `P1`, …) just ahead of its objects: visibility, Z-order (the plane as a
+whole), facing, offset and alpha. Its 2D objects follow as
 `P0 line 0` and so on, edited exactly as in a 2D cell. A mesh tab shows its
 **Topology** (face count and the vertex indices of each face) read-only;
 re-meshing is a data change, not an edit.
 
 ![Orbiting, then editing a surface's colormap and a bar3d height](images/panels/scene.gif)
+
+**Saving a 3D figure.** In the Save dialog, an SVG file name shows a **Vectorize 3D
+data** checkbox. Off (the default), each zorder group of a scene is written as one
+image, with the box, ticks, labels and text still vector; on, the scenes are written
+as polygons, with a **Max splits** field for the depth-ordering bound. A PNG file
+name shows **Peel layers** instead. See [SVG output](3d.md#svg-output).
 
 See [3d.md](3d.md) for what each 3D kind is.
 

@@ -8,7 +8,7 @@
 <p align="center"><b>Plotting for C++ that never gets in the way.</b></p>
 
 <p align="center">
-  <a href="https://github.com/BackslashStudio/sextant/actions/runs/48276736358"><img src="https://img.shields.io/badge/CI-passing%20(v1.4.0)-brightgreen" alt="CI"></a>
+  <a href="https://github.com/BackslashStudio/sextant/actions/runs/50606618720"><img src="https://img.shields.io/badge/CI-passing%20(v1.4.1)-brightgreen" alt="CI"></a>
   <a href="https://github.com/BackslashStudio/sextant/releases/latest"><img src="https://img.shields.io/github/v/release/BackslashStudio/sextant" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/C%2B%2B-20-blue" alt="C++20">
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows | Linux | macOS">
@@ -153,18 +153,22 @@ ax3->plane(sextant::PlaneOrientation::XY, -10.0) // a 2D plane inside the scene
 | `quiver3d`    | An arrow per point in space, flat or colour-mapped.                                          |
 | `Plane2D`     | A plane in the scene carrying any 2D plot: heatmaps, lines, scatter, bars, fills, arrows.    |
 | error bars    | Whiskers and boxes on `scatter3d` and `line3d`, along any axis.                              |
-| camera        | Orthographic or perspective, orbit, pan and zoom, a box of any aspect.                       |
+| camera        | Orthographic or perspective, orbit, pan and zoom, a box of any aspect or equal data units.   |
 
 Anything can be translucent: bars through a sheet through a plane are ordered
-correctly per pixel in the PNG and per polygon in the SVG.
+correctly per pixel in the PNG and per polygon in the SVG. 3D axes take log and
+symlog scales, tick formats and minor ticks as 2D axes do, and a `zorder` draws one
+group of objects over another whatever their depth. In SVG each group is one image
+by default, with the box, ticks and text still vector; `SvgExportOptions::vectorize()`
+writes everything as vector.
 
 ## Axes, layout and style
 
 ![Three axes: log-log with a minor grid, a log y axis, and a symlog y axis](doc/images/docs/scales.png)
 
-- **Scales.** `set_xscale()` / `set_yscale()` take `Scale::Log` or `Scale::Symlog`;
-  ticks fall on decades, minor ticks and a minor grid are one switch, and pan and
-  zoom move whole decades. `set_xtick_format("%.1f")` formats every tick label.
+- **Scales.** `set_xscale()` / `set_yscale()` (and `set_zscale()` in 3D) take
+  `Scale::Log` or `Scale::Symlog`; ticks fall on decades, minor ticks and a minor
+  grid are one switch, and pan and zoom move whole decades. `set_xtick_format("%.1f")` formats every tick label.
 - **Several axes in one frame.** `twinx()` / `twiny()` add a second y (x) axis
   over the same frame, `sharex()` / `sharey()` tie limits and scales across subplots,
   and `set_aspect(1.0)` keeps a circle round.
@@ -179,8 +183,8 @@ correctly per pixel in the PNG and per polygon in the SVG.
   Inferno, Magma, Cividis, Turbo), sequential, diverging and cyclic ones that wrap.
   `.reversed()` flips any, and `register_colormap()` adds your own.
 - **Styling.** Figure and plot-area backgrounds (transparent if you like),
-  hidden ticks per axis, an axis switched off entirely, marker outlines and hollow
-  markers.
+  hidden ticks per axis, one axis or all of them switched off, each frame edge shown
+  and coloured on its own, marker outlines and hollow markers.
 - **Read-back.** Every plot's data, options and error bars, the titles and the
   limits as drawn can be read back, including what the user edited in the window,
   and replaced after the call.

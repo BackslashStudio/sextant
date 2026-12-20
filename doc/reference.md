@@ -26,12 +26,12 @@ For how these are used, see the [API guide](api.md) and [3D plots](3d.md).
   [PieOptions](#pieoptions) ·
   [Range](#range) · [ErrorBar](#errorbar) · [ErrorBarOptions](#errorbaroptions)
 - [Decoration and style](#decoration-and-style): [Color](#color) · [Colormap](#colormap) ·
-  [AxesStyle](#axesstyle) · [ScaleOptions](#scaleoptions) · [GridOptions](#gridoptions) ·
+  [AxesStyle](#axesstyle) · [Spine](#spine) · [ScaleOptions](#scaleoptions) · [GridOptions](#gridoptions) ·
   [LegendOptions](#legendoptions) · [ColorbarOptions](#colorbaroptions)
 - [Text](#text): [Pos](#pos) · [TextOptions](#textoptions) · [ArrowOptions](#arrowoptions)
 - [Events](#events): [Event](#event) · [ObjectLocation](#objectlocation)
 - [3D options](#3d-options): [Camera3D](#camera3d) · [Vec3](#vec3) ·
-  [BoxAspect](#boxaspect) · [Box3DStyle](#box3dstyle) ·
+  [BoxAspect](#boxaspect) · [Aspect3D](#aspect3d) · [Box3DStyle](#box3dstyle) ·
   [Plane2DOptions](#plane2doptions) · [Bar3DOptions](#bar3doptions) ·
   [SurfaceOptions](#surfaceoptions) · [SurfaceTriOptions](#surfacetrioptions) ·
   [Scatter3DOptions](#scatter3doptions) · [Line3DOptions](#line3doptions) ·
@@ -61,7 +61,7 @@ Passed to `Figure::create()`.
 | `math_font_path` | `std::string` | empty | The font file for `MathFontset::Custom` |
 | `pick_radius` | `float` | `12` | How near, in pixels, the cursor must come to a point, marker, arrow or path vertex for hover and picks; bars, fills and heatmaps answer inside them. Finite and >= 0; also `set_pick_radius()` |
 | `panel_width` | `float` | `240` | Initial width of the window's side panels. Never exported |
-| `supersample` | `int` | `2` | Supersampling for window and PNG, 1..4; 1 disables. Cost is quadratic. No effect on SVG |
+| `supersample` | `int` | `2` | Supersampling for window, PNG and the images of an SVG's 3D scenes, 1..4; 1 disables. Cost is quadratic. No effect on vector output |
 | `vsync` | `bool` | `true` | Cap the render loop at the display refresh rate. Turn off only to measure |
 | `theme` | `PanelTheme` | `Light` | Look of the window's panels (not the plot) |
 
@@ -111,12 +111,29 @@ Passed to `Figure::savefig_png()`.
 
 ### SvgExportOptions
 
-Passed to `Figure::savefig_svg()`. Only matters for 3D scenes with interpenetrating translucent geometry.
+Passed to `Figure::savefig_svg()` and `render_svg()`; only 3D scenes read it. Each zorder
+group of a scene is written as one transparent image by default, at twice the figure's dpi,
+while the box, ticks, labels, legend, colorbars and text stay vector. A vector group is
+ordered per piece (interpenetrating geometry is split) within the two bounds below.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `max_splits` | `std::size_t` | `0` (= `8 × polygons + 64`) | Polygon splits allowed; the bound that binds in practice |
-| `max_tests` | `std::size_t` | `0` (= 20,000,000) | Pairwise comparisons allowed; the wall-clock bound |
+| `max_splits` | `std::size_t` | `0` (= `8 × polygons + 64`) | Vector groups: polygon splits allowed; the bound that binds in practice |
+| `max_tests` | `std::size_t` | `0` (= 20,000,000) | Vector groups: pairwise comparisons allowed; the wall-clock bound |
+| `plane_image` | `PlaneImage` | `Warped` | A plane's heatmap in a vector group is one image: `Warped` samples the perspective view at the group's image dpi, clipped to the plane; `Affine` writes it unwarped under one transform, easier to edit but approximate under perspective (reported in `SvgSaveReport::warning`; where the near plane cuts it, `Warped` is used). Under orthographic projection both place it with one affine transform |
+| `rules` | `std::vector<Rule>` | empty | What the calls below add: `axes` (`std::optional<std::weak_ptr<Axes3D>>`, unset = every axes), `zorder` (`std::optional<int>`, unset = every group), `dpi` (`float`, 0 = vector) |
+
+| Member | Meaning |
+|---|---|
+| `vectorize()` | Every group vector: the all-vector file |
+| `vectorize(ax)`, `vectorize(ax, zorder)` | The groups of one `Axes3D`, or one zorder group of it |
+| `raster_res(dpi)`, `raster_res(ax, dpi)`, `raster_res(ax, zorder, dpi)` | An image at `dpi` for the same scopes; the layout does not change. A `dpi` that is not finite and positive throws `std::invalid_argument` |
+
+Each call returns the options, so calls chain:
+`SvgExportOptions{}.vectorize().raster_res(ax, 300)` keeps one axes as images at 300 dpi.
+The most specific rule wins (a group over an axes over the figure), and of two equally
+specific ones the later. A rule for an axes not in the figure is ignored and reported. With
+no OpenGL context every group is written as vector (`SvgSaveReport::raster_fallback`).
 
 ### SvgSaveReport
 
@@ -124,9 +141,10 @@ Returned by `Figure::savefig_svg()`.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `scene_order_exact` | `bool` | `false` if a bound was hit and part of the file is in plain depth order |
+| `scene_order_exact` | `bool` | `false` if a bound was hit and part of a vector group is in plain depth order |
 | `splits`, `tests` | `std::size_t` | Work done |
-| `warning` | `std::string` | Which bound was hit and the number to beat; empty when exact |
+| `warning` | `std::string` | Which bound was hit and the number to beat; also ignored axes, the raster fallback, an `Affine` plane image's approximation or near-plane fallback, and a reduced image resolution. Empty when there is nothing to report. `render_svg()` also sends it through `set_message_handler()` |
+| `raster_fallback` | `bool` | `true` when no OpenGL context could be made (or a plane's image failed): every group was written as vector |
 
 ### SvgRender
 
@@ -171,7 +189,7 @@ Returned by `Figure::frame_stats()`; cumulative since `show()`.
 | `name` | `std::string` | empty | Legend key |
 | `show_legend` | `bool` | `true` | Keyed when this is true and `name` is not empty |
 | `visible` | `bool` | `true` | `false` hides the object as if absent: not drawn or exported, no legend key, colorbar, hover or pick, and out of the automatic limits. Its data stays. Also `set_line_visible()` and the like |
-| `zorder` | `double` | `0` | Draw order: objects draw in ascending `zorder`, equal ones in call order. Finite. Also `Axes::set_zorder()` |
+| `zorder` | `int` | `0` | Draw order: objects draw in ascending `zorder`, equal ones in call order. Also `Axes::set_zorder()` |
 | `alpha` | `float` | `1` | |
 | `loop` | `bool` | `false` | Add a closing segment from the last point to the first |
 | `marker` | `MarkerStyle` | `None` | Markers at the points, in the line's colour and alpha, over the stroke (matplotlib's `'o-'`); with `LineStyle::None` they draw alone; the legend key shows both. Not on `PolarAxes::plot()` |
@@ -191,7 +209,7 @@ Returned by `Figure::frame_stats()`; cumulative since `show()`.
 | `name` | `std::string` | empty | Legend key |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 | `alpha` | `float` | `0.8` | Opacity of the whole marker (fill, outline, error bars), multiplying each colour's own alpha |
 | `filled` | `bool` | `true` | `false` draws the outline only (`edge_linewidth` > 0): a hollow marker |
 | `edgecolor` | `std::optional<Color>` | unset | Outline colour; unset = the fill colour |
@@ -216,7 +234,7 @@ Returned by `Figure::frame_stats()`; cumulative since `show()`.
 | `name` | `std::string` | empty | Titles the colorbar; also the legend key (marker filled white, black edge) |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 | `errorbar` | `ErrorBarOptions` | | Unset colour = black |
 | `hint_labels` | `std::vector<std::string>` | empty | Default hover text is `x=.., y=.., z=..` |
 
@@ -234,7 +252,7 @@ Also the bar style of `sextant::hist()`.
 | `name` | `std::string` | empty | Legend key |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 | `edgecolor` | `Color` | `Black` | |
 | `linewidth` | `float` | `0.5` | Edge width |
 | `errorbar` | `ErrorBarOptions` | | Hung off the bar's end; unset colour = `edgecolor` |
@@ -259,7 +277,7 @@ In `<sextant/derived.h>`; the binning of `sextant::hist()`.
 | `colorbar` | `bool` | `false` | |
 | `name` | `std::string` | empty | Titles the colorbar |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 | `origin` | `std::string` | `"lower"` | `"lower"` draws row 0 at the bottom, `"upper"` at the top; anything else throws |
 | `contours` | `std::vector<double>` | empty | Contour levels in data units |
 | `contour_color` | `Color` | `Black` | |
@@ -277,7 +295,7 @@ For `imshow_rgb()`. The image carries its own colours: no colormap, colorbar or 
 | `xrange`, `yrange` | `std::optional<Range>` | unset | Where the image sits, as `heatmap()`'s ranges; unset = `[0, cols]` and `[0, rows]` |
 | `origin` | `std::string` | `"upper"` | `"upper"` draws row 0 at the top (as a photo), `"lower"` at the bottom; anything else throws |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 | `hint_labels` | `std::vector<std::string>` | empty | Row-major, `row * cols + col` |
 
 ### HeatmapRecOptions
@@ -292,7 +310,7 @@ For `heatmap_rec()`: `HeatmapOptions` without `origin` (row 0 is at the first y 
 | `colorbar` | `bool` | `false` | |
 | `name` | `std::string` | empty | Titles the colorbar |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 | `contours`, `contour_color`, `contour_linewidth`, `contour_labels`, `contour_fontsize` | | | As `HeatmapOptions`; traced between cell centres |
 | `hint_labels` | `std::vector<std::string>` | empty | Row-major, `row * cols + col` |
 
@@ -308,7 +326,7 @@ For `heatmap_tri()`.
 | `colorbar` | `bool` | `false` | |
 | `name` | `std::string` | empty | Titles the colorbar |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 | `hint_labels` | `std::vector<std::string>` | empty | One per vertex; hover shows the nearest vertex's |
 
 ### ContourOptions
@@ -330,7 +348,7 @@ For `contour()`, lines or filled (matplotlib's `contourf` is `contour(x, y, z, {
 | `colorbar` | `bool` | `false` | A filled contour's is stepped, labelled at the levels |
 | `name` | `std::string` | empty | Titles the colorbar |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 
 ### Hist2dOptions
 
@@ -349,13 +367,14 @@ In `<sextant/derived.h>`; for `sextant::hist2d()`.
 | `colorbar` | `bool` | `false` | |
 | `name` | `std::string` | empty | Titles the colorbar |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 
 ### ColorNorm
 
 How values map onto a colormap, as matplotlib's norms. A `norm` field on the
 heatmap kinds, `ContourOptions`, `Hist2dOptions`, `ScatterZOptions`,
-`QuiverOptions` and `Quiver3DOptions`.
+`QuiverOptions`, and the colour-mapped 3D kinds: `SurfaceOptions`, `SurfaceTriOptions`,
+`Scatter3DOptions`, `Line3DOptions` and `Quiver3DOptions`.
 
 | Member | Meaning |
 |---|---|
@@ -385,7 +404,7 @@ Passed to `fill()`.
 | `name` | `std::string` | empty | Legend key |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 
 ### StackOptions
 
@@ -401,7 +420,7 @@ Passed to `stack()`, which makes one object of its own kind.
 | `name` | `std::string` | empty | Names the stack itself (the Data panel's tab, the hover's last line); the legend lists `names` |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 
 ### BarStackOptions
 
@@ -417,7 +436,7 @@ Passed to `bar_stack()`: one object, each layer's bars on the ones below; negati
 | `name` | `std::string` | empty | Names the stack itself (the Data panel's tab, the hover's last line); the legend lists `names` |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 | `hint_labels` | `std::vector<std::string>` | empty | One per bar position, shown for every layer's bar there |
 
 ### QuiverOptions
@@ -439,7 +458,7 @@ Passed to `quiver()`.
 | `name` | `std::string` | empty | Legend key; with `c`, also the colorbar title |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 | `hint_labels` | `std::vector<std::string>` | empty | Default hover text is `x=.., y=.., u=.., v=..` (plus `c=..`) |
 
 ### AxLineOptions
@@ -457,7 +476,7 @@ Passed to `axline()`.
 | `name` | `std::string` | empty | Legend key |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 
 ### AxSpanOptions
 
@@ -474,7 +493,7 @@ Passed to `axspan()`.
 | `name` | `std::string` | empty | Legend key |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 
 ### PolyOptions
 
@@ -491,7 +510,7 @@ For `shape_poly()`.
 | `name` | `std::string` | empty | Legend key |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 
 ### CircleOptions
 
@@ -531,7 +550,7 @@ For `pie()`.
 | `name` | `std::string` | empty | The pie's (hover) |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
-| `zorder` | `double` | `0` | As `LineOptions::zorder` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
 
 ### Range
 
@@ -604,10 +623,9 @@ Passed to `set_axes_style()` on `Axes` and `Axes3D`.
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `background` | `Color` | `White` | 2D plot-area fill, under the data; alpha 0 shows the figure background. A 3D box uses `Box3DStyle::pane_color` |
-| `spine_color` | `Color` | `{0.3, 0.3, 0.3, 1}` | Frame and axis lines |
+| `spine_color` | `Color` | `{0.3, 0.3, 0.3, 1}` | Frame and axis lines; every frame edge whose `Spine` has no colour |
 | `spine_linewidth` | `float` | `1` | |
-| `spine_bottom`, `spine_left`, `spine_top`, `spine_right` | `bool` | `true` | The four 2D frame edges; ignored in 3D |
-| `xaxis_color`, `yaxis_color` | `std::optional<Color>` | unset | A twinned cell: the colour of the frame edge each axis lies on (host y left, `twinx` y right; host x bottom, `twiny` x top), so an axis can take its series' colour. Unset: `spine_color` |
+| `spines` | `Spines` | each on, no colour | The four 2D frame edges `bottom`, `left`, `top`, `right`, each a [Spine](#spine). Independent of ticks and labels; ignored in 3D and polar |
 | `xaxis_y`, `xaxis_z` | `AxisPosition` | `Auto` | Where the x axis sits along y (and z, in 3D) |
 | `yaxis_x`, `yaxis_z` | `AxisPosition` | `Auto` | Where the y axis sits along x (and z) |
 | `zaxis_x`, `zaxis_y` | `AxisPosition` | `Auto` | Where the z axis sits (3D) |
@@ -618,14 +636,14 @@ Passed to `set_axes_style()` on `Axes` and `Axes3D`.
 | `tick_color` | `Color` | `{0.3, 0.3, 0.3, 1}` | |
 | `tick_length` | `float` | `5` | |
 | `tick_linewidth` | `float` | `1` | |
-| `minor_xticks`, `minor_yticks` | `std::optional<bool>` | unset | 2D: unlabelled marks between the major ticks. Unset = on for log and symlog axes, off for linear |
+| `minor_xticks`, `minor_yticks`, `minor_zticks` | `std::optional<bool>` | unset | Unlabelled marks between the major ticks. Unset = on for log and symlog axes, off for linear; a linear axis with `set_xticks()` positions has none. `minor_zticks` is 3D only |
 | `minor_tick_length` | `float` | `2.5` | |
 | `label_color` | `Color` | `{0.2, 0.2, 0.2, 1}` | Tick labels |
 | `label_fontsize` | `float` | `11` | |
 | `xtick_color`, `ytick_color`, `ztick_color` | `std::optional<Color>` | unset | Per axis, over `tick_color`; unset takes the shared field. `z` in 3D only |
 | `xtick_length`, `ytick_length`, `ztick_length` | `std::optional<float>` | unset | Likewise for `tick_length` |
 | `xtick_linewidth`, `ytick_linewidth`, `ztick_linewidth` | `std::optional<float>` | unset | Likewise for `tick_linewidth` |
-| `minor_xtick_length`, `minor_ytick_length` | `std::optional<float>` | unset | Likewise for `minor_tick_length` (2D) |
+| `minor_xtick_length`, `minor_ytick_length`, `minor_ztick_length` | `std::optional<float>` | unset | Likewise for `minor_tick_length` |
 | `xlabel_color`, `ylabel_color`, `zlabel_color` | `std::optional<Color>` | unset | Likewise for `label_color` |
 | `xlabel_fontsize`, `ylabel_fontsize`, `zlabel_fontsize` | `std::optional<float>` | unset | Likewise for `label_fontsize` |
 | `title_color`, `title_fontsize` | `Color`, `float` | `{0.15, …}`, `18` | Also set by `set_title()` |
@@ -634,9 +652,25 @@ Passed to `set_axes_style()` on `Axes` and `Axes3D`.
 | `ztitle_color`, `ztitle_fontsize` | `Color`, `float` | `{0.15, …}`, `16.5` | 3D only |
 | `font_path` | `std::string` | empty | Titles and tick labels; absolute path to a .ttf/.ttc/.otf |
 
+### Spine
+
+One frame edge: `AxesStyle::spines` is a `Spines`, whose `bottom`, `left`, `top` and
+`right` are each a `Spine`.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `on` | `bool` | `true` | Draw this edge |
+| `color` | `std::optional<Color>` | unset | Unset = `AxesStyle::spine_color` |
+
+In a twinned cell the twin's own `Spine` styles the edge its axis lies on: the `twinx()`'s
+`right`, the `twiny()`'s `top` (the twin's other spines are ignored). That edge is drawn
+when the host's and the twin's spine are both on, in the twin's colour, else the host's,
+else `spine_color`.
+
 ### ScaleOptions
 
-Passed with a `Scale` to `set_xscale()` / `set_yscale()`; each used value must be finite.
+Passed with a `Scale` to `set_xscale()` / `set_yscale()` (and `Axes3D::set_zscale()`); each used
+value must be finite.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -653,7 +687,7 @@ Passed to `grid(enable, opts)`.
 | `color` | `Color` | `{0.8, 0.8, 0.8, 1}` | |
 | `linestyle` | `LineStyle` | `Solid` | `None` draws no grid lines |
 | `linewidth` | `float` | `0.5` | |
-| `minor` | `bool` | `false` | 2D: also a line at each minor tick |
+| `minor` | `bool` | `false` | Also a line at each minor tick; in 3D on the panes |
 | `minor_color` | `Color` | `{0.9, 0.9, 0.9, 1}` | Colour of those lines |
 
 ### LegendOptions
@@ -725,6 +759,7 @@ Passed to `text()`, `annotate()` and the `Axes3D` ones.
 | `pad` | `float` | `4` | Box margin around the text |
 | `clip_to_frame` | `bool` | `false` | Cut at the plot frame; by default a text whose data position leaves the view is hidden whole |
 | `parse_math` | `bool` | `true` | Draw `$...$` as math (only when the figure's `mathtext` is on too) |
+| `zorder` | `int` | `0` | `Axes3D` texts only: a higher one draws over a lower one. Texts always draw over the scene |
 
 ### ArrowOptions
 
@@ -827,7 +862,7 @@ Passed to `set_box_style()`.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `pane_xy`, `pane_yz`, `pane_zx` | `bool` | `true` | Draw that back pane (fill and edges; its grid lines stay). Replaces 1.4.0's `panes` |
+| `pane_xy`, `pane_yz`, `pane_zx` | `bool` | `true` | Draw the back pane spanning those two axes (`pane_xy` lies across z): off hides its fill and edges, its grid lines stay. Also `Axes3D::set_box_visible()` |
 | `pane_color` | `Color` | `{0.94, 0.94, 0.96, 1}` | |
 | `pane_edge_color` | `Color` | `{0.75, 0.75, 0.78, 1}` | |
 | `margin` | `float` | `0.12` | Fraction of the cell left around the box for labels |
@@ -840,6 +875,7 @@ Passed to `Axes3D::plane()`.
 |---|---|---|---|
 | `alpha` | `float` | `1` | Whole-plane opacity, multiplying its objects' own |
 | `visible` | `bool` | `true` | Hides the drawing only; limits, colorbars and legend keys stay (unlike hiding one object, which leaves them) |
+| `zorder` | `int` | `0` | Draw order of the whole plane in the scene: a higher zorder draws over a lower one whatever their depth; equal ones are depth-sorted. Independent of the order on the plane. Also `Axes3D::set_zorder()` |
 
 ### Bar3DOptions
 
@@ -857,6 +893,7 @@ Passed to `Axes3D::plane()`.
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
 | `hint_labels` | `std::vector<std::string>` | empty | Per bar, indexed like `heights` |
+| `zorder` | `int` | `0` | As `Plane2DOptions::zorder`, for this object |
 
 ### SurfaceOptions
 
@@ -865,7 +902,8 @@ Passed to `Axes3D::plane()`.
 | `color` | `std::optional<Color>` | unset | Flat colour, unless `colormap`; unset = the next cycle colour |
 | `colormap` | `bool` | `false` | Colour each cell by height |
 | `cmap` | `Colormap` | `Viridis` | |
-| `vmin`, `vmax` | `float` | `0`, `0` | Equal = the surface's own range |
+| `vmin`, `vmax` | `float` | `0`, `0` | Equal = the surface's own range (under `log()`, from the smallest height above 0) |
+| `norm` | `ColorNorm` | `linear()` | See [ColorNorm](#colornorm); with `colormap`. A cell is coloured by its four heights' mean; one with no colour (<= 0 under `log()`, outside the boundaries) is not drawn |
 | `colorbar` | `bool` | `false` | Only with `colormap` |
 | `name` | `std::string` | empty | Colorbar title when colour-mapped, else legend key |
 | `show_legend` | `bool` | `true` | |
@@ -876,6 +914,7 @@ Passed to `Axes3D::plane()`.
 | `edgecolor` | `Color` | `Black` | |
 | `edge_linewidth` | `float` | `1` | At the box centre |
 | `hint_labels` | `std::vector<std::string>` | empty | Per sample, indexed like `heights` |
+| `zorder` | `int` | `0` | As `Plane2DOptions::zorder`, for this object |
 
 ### SurfaceTriOptions
 
@@ -883,7 +922,8 @@ Passed to `Axes3D::plane()`.
 |---|---|---|---|
 | `color` | `std::optional<Color>` | unset | Flat colour, unless `colors` is passed; unset = the next cycle colour |
 | `cmap` | `Colormap` | `Viridis` | For a `colors` vector |
-| `vmin`, `vmax` | `float` | `0`, `0` | Equal = the mesh's own range |
+| `vmin`, `vmax` | `float` | `0`, `0` | Equal = the mesh's own range (under `log()`, from the smallest value above 0) |
+| `norm` | `ColorNorm` | `linear()` | With `colors`; applied per pixel to the interpolated value. A triangle with a vertex that has no colour (<= 0 under `log()`, outside the boundaries) is not drawn |
 | `colorbar` | `bool` | `false` | Only with `colors` |
 | `name` | `std::string` | empty | Colorbar title when colour-mapped, else legend key |
 | `show_legend` | `bool` | `true` | |
@@ -894,6 +934,7 @@ Passed to `Axes3D::plane()`.
 | `edgecolor` | `Color` | `Black` | |
 | `edge_linewidth` | `float` | `1` | At the box centre |
 | `hint_labels` | `std::vector<std::string>` | empty | Per vertex |
+| `zorder` | `int` | `0` | As `Plane2DOptions::zorder`, for this object |
 
 ### Scatter3DOptions
 
@@ -908,13 +949,15 @@ Passed to `Axes3D::plane()`.
 | `edgecolor`, `edge_linewidth` | | unset, `0` | Marker outline, as in `ScatterOptions`; darkened with `depthshade` |
 | `depthshade` | `float` | `0` | Darken with distance; 0 = off |
 | `cmap` | `Colormap` | `Viridis` | For a `colors` vector |
-| `vmin`, `vmax` | `float` | `0`, `0` | Equal = the series' own range |
+| `vmin`, `vmax` | `float` | `0`, `0` | Equal = the series' own range (under `log()`, from the smallest value above 0) |
+| `norm` | `ColorNorm` | `linear()` | With `colors`. A point with no colour (<= 0 under `log()`, outside the boundaries) is not drawn or hovered; its error bars still are |
 | `colorbar` | `bool` | `false` | Only with `colors` |
 | `name` | `std::string` | empty | Legend key; with `colors`, also the colorbar title |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
 | `errorbar` | `ErrorBar3DOptions` | | |
 | `hint_labels` | `std::vector<std::string>` | empty | |
+| `zorder` | `int` | `0` | As `Plane2DOptions::zorder`, for this object |
 
 ### Line3DOptions
 
@@ -926,13 +969,15 @@ Passed to `Axes3D::plane()`.
 | `loop` | `bool` | `false` | Close the path |
 | `depthshade` | `float` | `0` | |
 | `cmap` | `Colormap` | `Viridis` | For a `colors` vector |
-| `vmin`, `vmax` | `float` | `0`, `0` | Equal = the path's own range |
+| `vmin`, `vmax` | `float` | `0`, `0` | Equal = the path's own range (under `log()`, from the smallest value above 0) |
+| `norm` | `ColorNorm` | `linear()` | With `colors`; applied per pixel to the interpolated value. A segment with an end that has no colour (<= 0 under `log()`, outside the boundaries) is not drawn |
 | `colorbar` | `bool` | `false` | Only with `colors` |
 | `name` | `std::string` | empty | Legend key |
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
 | `errorbar` | `ErrorBar3DOptions` | | |
 | `hint_labels` | `std::vector<std::string>` | empty | Per vertex |
+| `zorder` | `int` | `0` | As `Plane2DOptions::zorder`, for this object |
 
 ### Quiver3DOptions
 
@@ -955,6 +1000,7 @@ For `quiver3d()`.
 | `show_legend` | `bool` | `true` | |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
 | `hint_labels` | `std::vector<std::string>` | empty | Per arrow |
+| `zorder` | `int` | `0` | As `Plane2DOptions::zorder`, for this object |
 
 The arrows are flat and turn to face the eye.
 
@@ -1015,6 +1061,8 @@ Pixel sizes here are measured at the box centre.
 | `Figure::StyleDetail` | `Style` (the looks), `State` (adds titles, limits, tick positions and labels, the suptitle, the figure size) |
 | `Projection` | `Orthographic`, `Perspective` |
 | `PlaneOrientation` | `XY`, `YZ`, `ZX` |
+| `Aspect3D` | `Auto`, `Equal`, `EqualXY`, `EqualXZ`, `EqualYZ`: see [Aspect3D](#aspect3d) |
+| `SvgExportOptions::PlaneImage` | `Warped`, `Affine`: see [SvgExportOptions](#svgexportoptions) |
 
 `LegendAnchor`: `Inside*` sits in a corner of the frame and reserves no space.
 `OutsideT*`/`OutsideB*` sit above or below the frame, flush left or right, with
