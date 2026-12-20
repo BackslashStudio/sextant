@@ -76,8 +76,11 @@ void stamp_appearance(Edit& e, const Snap& s, PlotKind kind) {
     e.zorder_seen = zorder_stamp_at(s, kind, i);
     e.opts_seen = opts_stamp_at(s, kind, i);
     if constexpr (std::is_same_v<Edit, PlotStyleEdit>) {
-        if (kind == PlotKind::Contour && i >= 0)
-            e.bands_seen = s.contours[static_cast<std::size_t>(i)].bands_stamp;
+        if (i < 0) return;
+        const auto index = static_cast<std::size_t>(i);
+        if (kind == PlotKind::Contour) e.bands_seen = s.contours[index].bands_stamp;
+        if (kind == PlotKind::Stack) e.layers_seen = s.stacks[index].layers_stamp;
+        if (kind == PlotKind::BarStack) e.layers_seen = s.bar_stacks[index].layers_stamp;
     }
 }
 

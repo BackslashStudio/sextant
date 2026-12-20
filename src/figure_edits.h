@@ -109,6 +109,8 @@ struct PlotStyleEdit {
     AppearanceRevision revision{};
     // A ContourData replacement since the tab drew keeps its levels and filling.
     unsigned long long bands_seen = ~0ull;
+    // A layer-count change since the tab drew keeps the stack's colors and names.
+    unsigned long long layers_seen = ~0ull;
 };
 
 // Insert or remove a whole row/column of a heatmap (or a bar3d/surface grid,
@@ -1648,6 +1650,15 @@ struct ReplacedOpts {
     Opts     old;
 };
 
+// A stack can shrink and grow back to the same size before replay. Its new
+// layers must not inherit the removed layers' colors or names.
+template <class Stack, class Opts>
+void keep_layer_styles(Stack& p, const Opts& old, unsigned long long layers_seen) {
+    const bool changed = p.layers_stamp > layers_seen;
+    if (changed || p.opts.colors.size() != p.layer_count()) p.opts.colors = old.colors;
+    if (changed || (!p.opts.names.empty() && p.opts.names.size() != p.layer_count())) p.opts.names = old.names;
+}
+
 // Assign an object's options, keeping its current `hint_labels` (data owned by
 // the Data panel, which the options copy may have stale), when the new
 // options leave it unset its `color`, and its `visible` when
@@ -1661,7 +1672,8 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
                                                    unsigned long long zorder_seen = ~0ull,
                                                    unsigned long long opts_seen = ~0ull,
                                                    AppearanceRevision revision = {},
-                                                   unsigned long long bands_seen = ~0ull) {
+                                                   unsigned long long bands_seen = ~0ull,
+                                                   unsigned long long layers_seen = ~0ull) {
     auto* p = edits_detail::find_object(v, idx, id);
     if (!p) return std::nullopt;
     // The program replaced the options since the panel drew: its call wins.
@@ -1684,7 +1696,7 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
         if (kept) visible_flag(p->opts) = *kept;
         if (kept_z) zorder_field(p->opts) = *kept_z;
         // A contour's drawing data follows its options (levels, norm, filled);
-        // a stack's too, its colors kept unless one per layer comes.
+        // a stack's too, after reconciling its layer styles.
         if constexpr (std::is_same_v<std::decay_t<decltype(*p)>, ContourPlot>) {
             if (p->bands_stamp > bands_seen) {
                 p->opts.levels = r.old.levels;
@@ -1693,8 +1705,7 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
             contour_rebuild(*p);
         }
         if constexpr (std::is_same_v<std::decay_t<decltype(*p)>, StackPlot>) {
-            if (p->opts.colors.size() != p->ys.size()) p->opts.colors = r.old.colors;
-            if (!p->opts.names.empty() && p->opts.names.size() != p->ys.size()) p->opts.names = r.old.names;
+            keep_layer_styles(*p, r.old, layers_seen);
             stack_rebuild(*p);
         }
         return r;
@@ -1717,9 +1728,7 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
         // data, moved out at the call).
         if constexpr (std::is_same_v<std::decay_t<decltype(*p)>, BarStackPlot>) {
             p->opts.bottom.clear();
-            if (p->opts.colors.size() != p->heights.size()) p->opts.colors = r.old.colors;
-            if (!p->opts.names.empty() && p->opts.names.size() != p->heights.size())
-                p->opts.names = r.old.names;
+            keep_layer_styles(*p, r.old, layers_seen);
             bar_stack_rebuild(*p);
         }
         return r;
@@ -1766,7 +1775,7 @@ std::optional<PlotStyleEdit> apply_plot_style_edit(T& t, const PlotStyleEdit& e)
     return std::visit([&](const auto& o) -> std::optional<PlotStyleEdit> {
         using O = std::decay_t<decltype(o)>;
         auto r = assign_plot_opts(edits_detail::styled_vector<O>(t), e.plot_index, e.id, o,
-                                  e.visible_seen, e.zorder_seen, e.opts_seen, e.revision, e.bands_seen);
+                                  e.visible_seen, e.zorder_seen, e.opts_seen, e.revision, e.bands_seen, e.layers_seen);
         if (!r) return std::nullopt;
         PlotStyleEdit inv = e;
         inv.revision = AppearanceRevision::inverse();

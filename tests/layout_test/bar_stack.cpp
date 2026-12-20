@@ -241,6 +241,59 @@ namespace lt {
                       "journal: a style without one color per layer keeps the colors");
             }
 
+            // A layer removed and added back before replay has the same index,
+            // but an older panel edit must not bring its color and name back.
+            {
+                auto fig = Figure::create();
+                auto ax = fig->add_subplot(1, 1, 1);
+                const std::vector<V> h{{1, 2, 3}, {3, 2, 1}};
+                ax->set_color_cycle({Color::Green});
+                ax->stack(x, h, {.colors = {Color::Blue, Color::Red}, .names = {"base", "old"}});
+                ax->bar_stack(x, h, {.colors = {Color::Blue, Color::Red}, .names = {"base", "old"}});
+                auto& fi = detail::FigureAccess::impl(*fig);
+                const auto drawn = fi.host_frame();
+                auto stack = drawn->find2d(1)->stacks[0].opts;
+                auto bars = drawn->find2d(1)->bar_stacks[0].opts;
+                auto journal = [&] {
+                    fi.edit_box.update(1, [&](AxesEdit& e) {
+                        e.plot_styles.push_back({0, -1, stack});
+                        e.plot_styles.push_back({0, -1, bars});
+                    });
+                    fi.apply_panel_edits_to_snapshot();
+                };
+                stack.alpha = bars.alpha = 0.5f;
+                journal();
+                ax->set_stack_data(0, x, std::span(h).first(1));
+                ax->set_bar_stack_data(0, x, std::span(h).first(1));
+                ax->set_stack_data(0, x, h);
+                ax->set_bar_stack_data(0, x, h);
+                fi.apply_edits_and_publish();
+                const auto replayed = fi.host_frame();
+                const auto& s = *replayed->find2d(1);
+                auto check_layers = [](auto layers, const std::string& kind) {
+                    check(layers.size() == 2 && eq_color(*layers[1].opts.color, Color::Green) && layers[1].opts.name.empty(),
+                          kind + ": replay keeps the new layer's cycle color and empty name");
+                    check(layers.size() == 2 && layers[0].opts.name == "base" && layers[1].opts.alpha == 0.5f,
+                          kind + ": replay keeps the surviving layer's name and applies the panel alpha");
+                };
+                check_layers(stack_layers(s.stacks[0]), "stack");
+                check_layers(bar_stack_layers(s.bar_stacks[0]), "bar_stack");
+
+                // A fresh edit over the new layers still wins across a data-only update.
+                stack.colors[1] = bars.colors[1] = Color::Blue;
+                stack.names[1] = bars.names[1] = "new";
+                journal();
+                ax->set_stack_data(0, x, h);
+                ax->set_bar_stack_data(0, x, h);
+                fi.apply_edits_and_publish();
+                const auto fresh = fi.snapshot_box.load();
+                const auto& t = *fresh->find2d(1);
+                const auto& fill = stack_layers(t.stacks[0])[1].opts;
+                const auto& bar = bar_stack_layers(t.bar_stacks[0])[1].opts;
+                check(eq_color(*fill.color, Color::Blue) && fill.name == "new" && eq_color(*bar.color, Color::Blue) && bar.name == "new",
+                      "journal: with unchanged layers both stacks take the panel's colors and names");
+            }
+
             // SVG: a bar stack is written as its layers, as the same bar() calls
             // with their bottoms.
             {
