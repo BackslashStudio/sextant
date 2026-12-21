@@ -1,6 +1,5 @@
 #pragma once
-// Delaunay triangulation of a planar point set, used by the `orient` overloads
-// of Axes3D::surface_tri(). Standalone so tests can check it directly.
+// Delaunay meshes for planar and spatial samples, computed once at ingest.
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -14,4 +13,10 @@ namespace sextant {
     // distinct points or all collinear. Runs once at ingest.
     bool delaunay_triangulate(std::span<const double> u, std::span<const double> v,
                               std::vector<std::uint32_t>& tri);
+
+    // Four caller indices per tetrahedron, with (b-a) x (c-a) pointing
+    // toward d. Exact duplicates use their first slot. Throws invalid_argument
+    // for mismatched or non-finite input or no three-dimensional hull.
+    std::vector<std::uint32_t> delaunay_tetrahedralize(std::span<const double> x, std::span<const double> y,
+                                                       std::span<const double> z);
 } // namespace sextant

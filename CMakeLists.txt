@@ -449,6 +449,16 @@ set(SEXTANT_SOURCES
     src/widgets/data_panel.cpp
 )
 
+# Delaunay's error-free transforms need separately rounded intermediates.
+# MSVC defaults to /fp:precise without /fp:contract.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        set_property(SOURCE src/delaunay.cpp APPEND PROPERTY COMPILE_OPTIONS /clang:-ffp-contract=off)
+    else()
+        set_property(SOURCE src/delaunay.cpp APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+    endif()
+endif()
+
 # The three things that differ on macOS -- which thread may own a window, the
 # render thread's context lock, and reading the clipboard off it. Kept to one
 # file so everything around it stays covered by the Windows and Linux suites.

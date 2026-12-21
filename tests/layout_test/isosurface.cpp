@@ -1,12 +1,14 @@
 // Isosurface extraction: level, gradient, welding and topology on both kinds of input.
 #include "layout_test.h"
 #include "isosurface.h"
+#include "delaunay.h"
 #include "figure_impl.h"
 #include "hint.h"
 #include "renderer/surface_tri.h"
 
 #include <array>
 #include <map>
+#include <random>
 
 namespace lt {
     namespace {
@@ -223,6 +225,206 @@ namespace lt {
                 check(hits > 0 && vertical, "grid: x^2+y has zero x derivative at 0 even with a 2^54 step ratio");
                 std::reverse(x.begin(), x.end());
             }
+        }
+
+        std::vector<std::uint32_t> mesh_points(const std::vector<Vec3>& points, double scale = 1, double offset = 0) {
+            std::vector<double> x, y, z;
+            for (Vec3 p : points) {
+                x.push_back(offset + scale * p.x);
+                y.push_back(offset + scale * p.y);
+                z.push_back(offset + scale * p.z);
+            }
+            return delaunay_tetrahedralize(x, y, z);
+        }
+
+        // Check in the fixture's units even when the input's volume would
+        // overflow or underflow. The hull volumes below are known analytically.
+        bool valid_tetrahedra(const std::vector<Vec3>& points, double volume, const std::vector<std::uint32_t>& tets) {
+            if (tets.empty() || tets.size() % 4 != 0) return false;
+            std::vector<bool> used(points.size());
+            for (Index i : tets) {
+                if (i >= points.size()) return false;
+                used[i] = true;
+            }
+            std::set<std::array<double, 3>> distinct;
+            for (Index i = 0; i < points.size(); ++i) {
+                const Vec3 p = points[i];
+                if (used[i] != distinct.insert({p.x, p.y, p.z}).second) return false;
+            }
+            using Face = std::array<Index, 3>;
+            std::map<Face, std::vector<Index>> opposite;
+            double sum = 0;
+            for (Index i = 0; i < tets.size(); i += 4) {
+                const Vec3 a = points[tets[i]], u = points[tets[i + 1]] - a;
+                const Vec3 v = points[tets[i + 2]] - a, w = points[tets[i + 3]] - a;
+                const double det = dot(u, cross(v, w));
+                if (!(det > 0)) return false;
+                sum += det / 6;
+                // Solve the three bisector equations for the circumcentre.
+                const Vec3 centre = a + (cross(v, w) * dot(u, u) + cross(w, u) * dot(v, v) +
+                                         cross(u, v) * dot(w, w)) * (0.5 / det);
+                const double radius = length(centre - a);
+                for (Vec3 p : points)
+                    if (length(centre - p) < radius - 1e-10 * std::max(1.0, radius)) return false;
+                for (Index j = 0; j < 4; ++j) {
+                    Face face{tets[i + (j + 1) % 4], tets[i + (j + 2) % 4], tets[i + (j + 3) % 4]};
+                    std::sort(face.begin(), face.end());
+                    opposite[face].push_back(tets[i + j]);
+                }
+            }
+            if (std::abs(sum - volume) > 1e-12 * volume) return false;
+            for (const auto& [face, tips] : opposite) {
+                const Vec3 a = points[face[0]];
+                const Vec3 normal = cross(points[face[1]] - a, points[face[2]] - a);
+                const auto side = [&](Vec3 p) { return dot(normal, p - a); };
+                const double first = side(points[tips[0]]);
+                if (tips.size() == 2) {
+                    if (first * side(points[tips[1]]) >= 0) return false;
+                } else if (tips.size() == 1) {
+                    // A single owner is legal only on a supporting plane.
+                    for (Vec3 p : points)
+                        if (std::copysign(1.0, first) * side(p) < -1e-13 * length(normal)) return false;
+                } else return false;
+            }
+            return true;
+        }
+
+        bool delaunay_mesh(const std::vector<Vec3>& points, double volume, double scale = 1, double offset = 0) {
+            return valid_tetrahedra(points, volume, mesh_points(points, scale, offset));
+        }
+
+        void delaunay3d() {
+            std::vector<Vec3> lattice;
+            for (int i = 0; i < 5; ++i) for (int j = 0; j < 5; ++j) for (int k = 0; k < 5; ++k)
+                lattice.push_back({0.25 * i, 0.25 * j, 0.25 * k});
+            check(delaunay_mesh(lattice, 1), "Delaunay: cospherical grid cubes tile the hull with empty spheres");
+            std::mt19937 rng(42);
+            std::shuffle(lattice.begin(), lattice.end(), rng);
+            check(delaunay_mesh(lattice, 1, 0x1p950, 0x1p996), "Delaunay: shuffled grid at a large offset");
+            // Non-binary spacing: coplanar faces still need consistent signs
+            // while walking, even where a missing point exposes larger cells.
+            std::vector<Vec3> incomplete;
+            for (int i = 0; i < 6; ++i) for (int j = 0; j < 6; ++j) for (int k = 0; k < 6; ++k) {
+                if (i == 3 && j == 3 && k == 3) continue;
+                incomplete.push_back({i / 5., j / 5., k / 5.});
+            }
+            check(delaunay_mesh(incomplete, 1), "Delaunay: an incomplete grid fills the missing sample's neighbourhood");
+            std::mt19937 perturb(1729);
+            std::uniform_real_distribution<double> jitter(-1e-12, 1e-12);
+            for (Vec3& p : incomplete) {
+                if (p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1 && p.z > 0 && p.z < 1)
+                    p = p + Vec3{jitter(perturb), jitter(perturb), jitter(perturb)};
+            }
+            check(delaunay_mesh(incomplete, 1), "Delaunay: tiny perturbations resolve near-cospherical samples");
+            std::vector<Vec3> box;
+            for (double a : {-1., 0., 2.}) for (double b : {0., 0.1, 0.7, 1.}) for (int k = 0; k < 5; ++k)
+                box.push_back({a, b, k / 3.0});
+            box.push_back({0, 0.7, 1});
+            std::shuffle(box.begin(), box.end(), std::mt19937(731));
+            check(delaunay_mesh(box, 4), "Delaunay: shuffled uneven grid retains the first duplicate slot");
+            for (Vec3& p : box) if (p.x == 0 && p.y == 0.1 && p.z == 1) p.z = 0.75;
+            check(delaunay_mesh(box, 4), "Delaunay: one displaced grid sample preserves empty spheres");
+
+            // The fifth point misses the unit simplex's sphere by z*(z-1)
+            // in squared distance. Even one ULP rules out an exact box tie.
+            using Tet = std::array<Index, 4>;
+            const auto near_box = [](double z) {
+                const auto indices = mesh_points({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, z}});
+                std::vector<Tet> cells;
+                for (Index i = 0; i < indices.size(); i += 4) {
+                    Tet cell{indices[i], indices[i + 1], indices[i + 2], indices[i + 3]};
+                    std::ranges::sort(cell);
+                    cells.push_back(cell);
+                }
+                std::ranges::sort(cells);
+                return cells;
+            };
+            check(near_box(std::nextafter(1., 0.)) == std::vector<Tet>{{0, 1, 2, 4}, {0, 1, 3, 4}, {0, 2, 3, 4}},
+                  "Delaunay: one ULP inside the sphere gives three cells sharing the polar edge");
+            check(near_box(std::nextafter(1., 2.)) == std::vector<Tet>{{0, 1, 2, 3}, {1, 2, 3, 4}},
+                  "Delaunay: one ULP outside the sphere gives two cells sharing the equatorial face");
+
+            // A triangular bipyramid on the sphere of radius five. Moving a
+            // pole tangentially makes it exterior by h^2 in squared distance:
+            // the equatorial face survives. Moving an equatorial vertex instead
+            // makes the polar edge Delaunay. Both changes round away in 25+h^2.
+            for (double h : {0x1p-36, 0x1p-100}) {
+                const auto bipyramid = [](double equator, double pole) {
+                    return mesh_points({{5, equator, 0}, {-3, 4, 0}, {-3, -4, 0}, {0, 0, 5}, {pole, 0, -5}});
+                };
+                check(bipyramid(0, h).size() == 8 && bipyramid(h, 0).size() == 12,
+                      "Delaunay: opposite near-ties select the equatorial face or the polar edge");
+            }
+            for (Vec3& p : lattice) p = {p.x + p.y, p.y + p.z, p.z + p.x};
+            check(delaunay_mesh(lattice, 2), "Delaunay: tilted coplanar hull facets and collinear edge points");
+            const std::vector<Vec3> simplex{{0, 0, 0}, {1, 0, 0}, {0, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 0}};
+            check(delaunay_mesh(simplex, 1.0 / 6, 1e-300), "Delaunay: tiny simplex uses first slots without renumbering");
+            // The tiny simplex's four corners cannot form a cell: the extra
+            // sample inside it needs a complete four-cell star. Its in-sphere
+            // determinant underflows in units of the whole cloud.
+            const auto cluster = [](double h) {
+                return std::vector<Vec3>{{0, 0, 0}, {h, 0, 0}, {0, h, 0}, {0, 0, h}, {h / 4, h / 4, h / 4},
+                                         {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+            };
+            const auto nested = mesh_points(cluster(0x1p-230));
+            // Enlarge the inner simplex for the oracle only. The star scales
+            // uniformly, and the six axis points stay cospherical with centre
+            // (1+h)/2 on each axis; the interior point stays outside that sphere
+            // (squared distance minus squared radius = h*(4-9h)/16).
+            check(std::ranges::count(nested, 4u) == 4 && valid_tetrahedra(cluster(0.125), 1.0 / 6, nested),
+                  "Delaunay: a complete outward-facing star fills the tiny simplex without overlaps");
+            const auto split = mesh_points({{0, 0, 0}, {1e300, 0, 0}, {0, 1e300, 0}, {0, 0, 1e300}, {1e-300, 0, 0}});
+            // Every interior position on the edge gives the same two cells.
+            check(split.size() == 8 && valid_tetrahedra({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.5, 0, 0}},
+                                                         1.0 / 6, split),
+                  "Delaunay: a distinct edge point splits the simplex into two positive cells");
+            std::vector<Vec3> cloud;
+            for (double a : {0., 1.}) for (double b : {0., 1.}) for (double c : {0., 1.}) cloud.push_back({a, b, c});
+            std::uniform_real_distribution<double> sample(0, 1);
+            for (int i = 0; i < 150; ++i) cloud.push_back({sample(rng), sample(rng), sample(rng)});
+            check(delaunay_mesh(cloud, 1), "Delaunay: scattered samples fill the box, paired interior faces, empty spheres");
+            // A shallow dent in the samples is still filled to the top of the box.
+            cloud.push_back({0.5, 0.5, 1 - 1e-9});
+            check(delaunay_mesh(cloud, 1), "Delaunay: the super vertices do not clip a very large hull circumsphere");
+            check(delaunay_mesh({{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}, 4.0 / 3),
+                  "Delaunay: cospherical octahedron, no flat equatorial tetrahedron");
+
+            const auto rejects = [](const std::vector<Vec3>& points) {
+                try { mesh_points(points); } catch (const std::invalid_argument&) { return true; }
+                return false;
+            };
+            check(rejects({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}) &&
+                  rejects({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 0, 0}}), "Delaunay: need four distinct points");
+            check(rejects({{0, 0, 0}, {1, 2, 3}, {2, 4, 6}, {3, 6, 9}}), "Delaunay: reject collinear samples");
+            check(rejects({{0, 0, 0}, {1, 1, 2}, {0, 1, 1}, {2, 3, 5}, {-1, 1, 0}}) &&
+                  rejects({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 1e-15}}), "Delaunay: reject coplanar samples");
+            check(rejects({{0, 0, 0}, {0.1, 0.17, 0.3}, {0.3, 0.51, 0.9}, {0.7, 1.19, 2.1}}),
+                  "Delaunay: roundoff on a line is not a third dimension");
+            check(rejects({{0, 0, 0}, {123456789, 123456787, 246913576}, {876543210, 876543214, 1753086424},
+                           {1, 1, 2}}), "Delaunay: a narrow strip on z=x+y is still coplanar");
+            constexpr double n = 0x1p28;
+            const Vec3 b{n, n + 1, n};
+            check(rejects({{0, 0, 0}, b, {n - 2, n, n}, b * 0.5}),
+                  "Delaunay: cancelled plane normal retains the low term in N+2");
+            // The box diagonal is approximately sqrt(2) for both heights.
+            // Probe either side of the thickness threshold in every input order.
+            const auto rejection_count = [&](double height) {
+                const Vec3 points[]{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, height}};
+                std::array<int, 4> order{0, 1, 2, 3};
+                int rejected = 0;
+                do {
+                    if (rejects({points[order[0]], points[order[1]], points[order[2]], points[order[3]]})) ++rejected;
+                } while (std::next_permutation(order.begin(), order.end()));
+                return rejected;
+            };
+            check(rejection_count(1.2e-12) == 24, "Delaunay: reject all permutations below the thickness threshold");
+            check(rejection_count(1.6e-12) == 0, "Delaunay: accept all permutations above the thickness threshold");
+            cloud.push_back({0, std::numeric_limits<double>::quiet_NaN(), 0});
+            check(rejects(cloud), "Delaunay: reject non-finite coordinates even with a valid mesh elsewhere");
+            bool mismatch = false;
+            const std::vector<double> x{0, 1, 0, 0}, y{0, 0, 1, 0}, z{0, 0, 0, 1, 2};
+            try { delaunay_tetrahedralize(x, y, z); } catch (const std::invalid_argument&) { mismatch = true; }
+            check(mismatch, "Delaunay: reject unequal lengths rather than silently meshing a prefix");
         }
 
         void tet_geometry() {
@@ -753,6 +955,7 @@ namespace lt {
     }
 
     void test_isosurface() {
+        delaunay3d();
         grid_object();
         grid_pick();
         level_colors();
