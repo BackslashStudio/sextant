@@ -415,6 +415,9 @@ namespace lt {
 
     void test_delaunay();
 
+    // isosurface.cpp
+    void test_isosurface();
+
     // scatter3d.cpp
     void test_scatter3d_ingest();
 

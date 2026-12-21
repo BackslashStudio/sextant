@@ -25,7 +25,7 @@ if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 endif()
 
-project(sextant VERSION 1.4.1 LANGUAGES CXX C)
+project(sextant VERSION 1.4.2 LANGUAGES CXX C)
 if(APPLE)
     # OBJCXX for src/platform/macos/. OBJC first: enabled alone, OBJCXX claims
     # .m files too and compiles GLFW's Cocoa sources as Objective-C++, which
@@ -409,6 +409,7 @@ set(SEXTANT_SOURCES
     src/contour.cpp
     src/contour_plot.cpp
     src/delaunay.cpp
+    src/isosurface.cpp
     src/window_thread.cpp
     src/window_registry.cpp
     src/window_link.cpp
@@ -857,6 +858,7 @@ if(SEXTANT_BUILD_TESTS)
             tests/layout_test/scatter3d.cpp
             tests/layout_test/line3d.cpp
             tests/layout_test/surface_tri.cpp
+            tests/layout_test/isosurface.cpp
             tests/layout_test/plane2d.cpp
             tests/layout_test/plane2d_render.cpp
             tests/layout_test/plane2d_panel.cpp

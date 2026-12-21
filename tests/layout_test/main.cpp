@@ -171,6 +171,7 @@ namespace {
         {"surface_tri", test_surface_tri_hints_and_panel},
         {"surface_tri", test_delaunay},
         {"surface_tri", test_surface_tri_log},
+        {"isosurface", test_isosurface},
         {"plane2d_panel", test_plane2d_visibility},
         {"camera3d", test_camera_edit_lane},
         {"panel", test_cosmetic_panel_3d},

@@ -156,7 +156,7 @@ ax3->plane(sextant::PlaneOrientation::XY, -10.0) // a 2D plane inside the scene
 | camera        | Orthographic or perspective, orbit, pan and zoom, a box of any aspect or equal data units.   |
 
 Anything can be translucent: bars through a sheet through a plane are ordered
-correctly per pixel in the PNG and per polygon in the SVG. 3D axes take log and
+correctly per pixel in the PNG and in the SVG. 3D axes take log and
 symlog scales, tick formats and minor ticks as 2D axes do, and a `zorder` draws one
 group of objects over another whatever their depth. In SVG each group is one image
 by default, with the box, ticks and text still vector; `SvgExportOptions::vectorize()`
@@ -272,9 +272,10 @@ while (!fig->wait_closed(1.0 / 60)) {   // until the window is closed
   data, save from the File menu.
 - **PNG: `fig->savefig("out.png")`.** Supersampled, at any DPI: `{.dpi = 192}`
   writes the same layout at twice the pixels.
-- **SVG: `fig->savefig("out.svg")`.** Vector, resolution-independent, 3D
-  included, and written with **no OpenGL context at all**, so it works on a
-  headless server.
+- **SVG: `fig->savefig("out.svg")`.** Vector, with each 3D group one embedded
+  image by default (`SvgExportOptions::vectorize()` writes it as polygons). Works
+  headless: a 2D SVG needs no OpenGL context at all, and a 3D one is written all
+  vector when no context can be made.
 - **In memory: `render_png()`, `render_svg()`, `render_rgba()`.** The same bytes
   the files would hold, or the raw RGBA pixels, for a web server, a GUI or a test.
 - **No display needed on Linux.** PNG export runs in containers, CI and SSH
