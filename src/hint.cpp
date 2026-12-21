@@ -378,6 +378,8 @@ std::optional<PickHit> find_area(const RenderSnapshot& snap, const HintProjector
                     hit.object = o;
                     hit.row = static_cast<int>(k);
                     hit.col = static_cast<int>(*i);
+                    hit.rows = static_cast<int>(layers.size());
+                    hit.cols = static_cast<int>(layers[k].centers.size());
                     hit.element = k * layers[k].centers.size() + *i;
                     return hit;
                 }
@@ -471,6 +473,8 @@ std::optional<PickHit> find_area(const RenderSnapshot& snap, const HintProjector
                 hit.object = o;
                 hit.row = col; // first grid index: x
                 hit.col = row; // second: y
+                hit.rows = hp.cols;
+                hit.cols = hp.rows;
                 hit.element = hp.index(col, row);
                 return hit;
             }
@@ -1131,16 +1135,16 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
             hit.element = c.element;
             hit.anchor_x = cursor_x;
             hit.anchor_y = cursor_y;
-            // A bar's or a surface sample's grid position, as the hint words it.
-            if (c.what == What::Bar) {
-                const std::size_t nv = snap.bars3d[c.object].v.size();
+            // Both bars and surface samples are indexed u first, then v.
+            auto set_grid = [&](const auto& grid) {
+                const std::size_t nv = grid.v.size();
                 hit.row = nv ? static_cast<int>(c.element / nv) : -1;
                 hit.col = nv ? static_cast<int>(c.element % nv) : -1;
-            } else if (c.what == What::Surface) {
-                const std::size_t nv = snap.surfaces[c.object].v.size();
-                hit.row = nv ? static_cast<int>(c.element / nv) : -1;
-                hit.col = nv ? static_cast<int>(c.element % nv) : -1;
-            }
+                hit.rows = static_cast<int>(grid.u.size());
+                hit.cols = static_cast<int>(nv);
+            };
+            if (c.what == What::Bar) set_grid(snap.bars3d[c.object]);
+            else if (c.what == What::Surface) set_grid(snap.surfaces[c.object]);
             return hit;
         }
         const PlaneSnapshot& pl = snap.planes[c.object];

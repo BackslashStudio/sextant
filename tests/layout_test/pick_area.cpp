@@ -189,6 +189,7 @@ namespace lt {
                       is(b1, PickKind::BarStack, 0, 3) && b1->row == 1 && b1->col == 1 &&
                       is(b2, PickKind::BarStack, 0, 4) && b2->row == 2 && b2->col == 0,
                   "pick bar stack: one object, row the layer, col the bar");
+            check(b0 && b0->rows == 3 && b0->cols == 2, "pick bar stack: grid size is layers by bars");
             check(is(at(bs, 2.0, 1.0), PickKind::BarStack, 0, 2) && !at(bs, 5.0, 1.0) && !at(bs, 2.0, 4.5),
                   "pick bar stack: the upper bar on a shared edge; nothing between bars or above");
             check(format_pick(bs, *b0).ends_with("\nlow") && format_pick(bs, *b1).ends_with("\nlayer 1") &&

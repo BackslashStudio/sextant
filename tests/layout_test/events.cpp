@@ -552,6 +552,7 @@ namespace lt {
             check(p && p->pick_kind == PickKind::Line && p->pick_object == 2 && p->pick_index == 2 &&
                   p->pick_plane == 0 && p->pick_row == -1,
                   "pick: on the second line's third point: Line, id 2 (object 1), index 2");
+            check(p && p->pick_rows == 0 && p->pick_cols == 0, "pick: a line has no grid size");
             check(p && p->x == x && p->y == y && p->axes == 1 && p->button == 0 && p->has_data,
                   "pick: with the press's own pixel, subplot and data");
             check(evs.size() >= 2 && evs[1].kind == EventKind::Pick,
@@ -671,6 +672,8 @@ namespace lt {
             check(p && p->pick_kind == PickKind::Heatmap && p->pick_row == 2 && p->pick_col == j &&
                   p->pick_index == 4 + j,
                   std::string("pick: a heatmap cell: x, y and flat index (origin ") + origin + ")");
+            check(p && p->pick_rows == 3 && p->pick_cols == 2,
+                  std::string("pick: heatmap size is nx by ny (origin ") + origin + ")");
             const auto h = find_hint(std::get<RenderSnapshot>(fs.axes[0].snap), tr, tr.to_px(2.2), tr.to_py(1.8));
             check(h && h->text == (j ? "x=2.5, y=1.5, value=5\nf" : "x=2.5, y=1.5, value=4\ne"),
                   "heatmap: centre in data units, value and label at x * ny + y");
@@ -721,22 +724,29 @@ namespace lt {
 
             {
                 RenderSnapshot3D rs;
-                const Bar3DPlot grid = bar3d_grid();
+                Bar3DPlot grid = bar3d_grid();
+                grid.v = std::vector<double>{2.0, 5.0};
+                grid.heights = std::vector<double>{1, 2, 4, 5, 7, 8};
                 rs.bars3d.push_back(grid);
                 const std::size_t k = grid.index_of(2, 0);
                 const Px3 top = proj.project(grid.u[2], grid.v[0], grid.h_hi(k));
                 const Event e = pick3(std::move(rs), top, PickKind::Bar3D, 0, static_cast<int>(k), -1,
                                       "a bar's top face");
                 check(e.pick_row == 2 && e.pick_col == 0, "pick 3D: a bar reports its grid position");
+                check(e.pick_rows == 3 && e.pick_cols == 2, "pick 3D: bar grid size is nu by nv");
             }
             {
                 RenderSnapshot3D rs;
-                const SurfacePlot sp = ripple_surface();
+                SurfacePlot sp;
+                sp.u = std::vector<double>{0, 2, 4, 6};
+                sp.v = std::vector<double>{1, 3, 5};
+                sp.heights = std::vector<double>{1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6};
                 rs.surfaces.push_back(sp);
                 const Px3 q = proj.project(sp.u[1], sp.v[1], sp.heights[4]);
                 const Event e = pick3(std::move(rs), q, PickKind::Surface, 0, 4, -1,
                                       "a surface sample");
                 check(e.pick_row == 1 && e.pick_col == 1, "pick 3D: a surface sample reports its grid position");
+                check(e.pick_rows == 4 && e.pick_cols == 3, "pick 3D: surface size counts samples, not cells");
             }
             {
                 RenderSnapshot3D rs;

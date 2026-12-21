@@ -122,6 +122,8 @@ static bool fill_pick(Event& e, const FigureSnapshot& fsnap, const std::vector<A
     e.pick_index = static_cast<int>(hit->element);
     e.pick_row = hit->row;
     e.pick_col = hit->col;
+    e.pick_rows = hit->rows;
+    e.pick_cols = hit->cols;
     e.pick_plane = plane;
     e.pick_twin = twin;
     return true;

@@ -130,12 +130,14 @@ namespace sextant {
         // (tri[3t] .. tri[3t + 2]); a contour's level index (the line near the press)
         // or a filled contour's band index (level i to i + 1); a pie's slice; a stack's layer;
         // a bar_stack's flat index (layer * bars + bar); the level index of an isosurface or isosurface_tet;
-        // `pick_row`/`pick_col` are the grid's first and second indices (x and y
-        // for a heatmap, layer and bar for a bar_stack), else -1. `pick_plane` is the
-        // plane's ObjectId (Axes3D::plane_index() maps it to the index in
-        // plane_at()), or 0 for an object of the axes itself. `pick_index`,
-        // `pick_row` and `pick_col` refer to the data the window drew: a program
-        // that changed the data since may see them out of date.
+        // `pick_row`/`pick_col` are the grid's first and second indices, and
+        // `pick_rows`/`pick_cols` the corresponding sizes: x and y (nx, ny) for a
+        // heatmap, layer and bar (layers, bars) for a bar_stack, u and v (nu, nv)
+        // for a bar3d or a surface sample. Otherwise the indices are -1 and sizes 0.
+        // `pick_index`, the grid indices and the sizes all refer to the data the
+        // window drew, even if the program has since changed the data.
+        // `pick_plane` is the plane's ObjectId (Axes3D::plane_index() maps it to
+        // the index in plane_at()), or 0 for an object of the axes itself.
         PickKind pick_kind = PickKind::None;
         ObjectId pick_object = 0;
         int pick_index = -1;
@@ -147,6 +149,7 @@ namespace sextant {
         // equally near points, or two areas, the later call wins, whichever axes
         // took it.
         int pick_twin = 0;
+        int pick_rows = 0, pick_cols = 0;
     };
 
     using EventCallback = std::function<void(const Event&)>;

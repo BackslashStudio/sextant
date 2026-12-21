@@ -802,7 +802,8 @@ What a callback registered with `Figure::connect()` receives. One flat record; t
 | `pick_kind` | `PickKind` | `Pick` | What was hit |
 | `pick_object` | `ObjectId` | `Pick` | The object's id (0 = none); `find_object()` on the axes or plane gives its kind and index |
 | `pick_index` | `int` | `Pick` | Point, bar, marker or vertex; a surface sample; the flat cell index of a heatmap or `bar3d`; a fill's segment *i* (between its points *i* and *i* + 1); a `heatmap_tri`'s triangle; a contour's level or a filled contour's band; a pie's slice; a stack's layer; a `bar_stack`'s flat index (layer * bars + bar) |
-| `pick_row`, `pick_col` | `int` | `Pick` | For heatmap and `bar3d` grids, and a `bar_stack`'s layer and bar, else -1 |
+| `pick_row`, `pick_col` | `int` | `Pick` | For heatmap, `bar3d` and surface grids, and a `bar_stack`'s layer and bar, else -1 |
+| `pick_rows`, `pick_cols` | `int` | `Pick` | The size of that grid as drawn: nx, ny for a heatmap; layers, bars for a `bar_stack`; nu, nv for a `bar3d` or a surface; else 0 |
 | `pick_plane` | `ObjectId` | `Pick` | The plane's id for an object on a `Plane2D`, else 0; `Axes3D::plane_index()` gives its index in `plane_at()` |
 | `pick_twin` | `int` | `Pick` | In a cell with twins, the axes to ask `find_object()`: 0 the axes' own, 1 its `twinx()`, 2 its `twiny()` |
 

@@ -562,7 +562,7 @@ A layer of another length throws `std::invalid_argument`. It takes no error bars
 It is a kind of its own: `bar_stack_count()`, `bar_stack_data(i)` (`BarStackData`:
 `x`, the `heights` as given and `bottom`), `set_bar_stack_data(i, …)`,
 `set_bar_stack_visible()`, and `PickKind::BarStack` with the layer in `pick_row` and
-the bar in `pick_col`; the hover names the layer. It is restacked when drawn, so
+the bar in `pick_col` (the layer and bar counts in `pick_rows`, `pick_cols`); the hover names the layer. It is restacked when drawn, so
 editing a layer moves the ones above it. `Plane2D` has `bar_stack()` too.
 
 ### quiver
@@ -1656,7 +1656,9 @@ event carries:
   or `bar3d`; a fill's segment *i*, between its points *i* and *i* + 1; a triangle
   heatmap's triangle; a contour's level, or a filled contour's band; a pie's slice; a
   stack's layer; a bar stack's flat index (layer × bars + bar). `pick_row` /
-  `pick_col` for the grids, and a bar stack's layer and bar.
+  `pick_col` for the grids, and a bar stack's layer and bar; `pick_rows` / `pick_cols`
+  the grid's size as drawn (nx, ny for a heatmap; layers, bars; nu, nv for a `bar3d`
+  or a surface), else 0.
 - `pick_plane`: the plane's `ObjectId` for an object on a `Plane2D` (0 otherwise);
   `Axes3D::plane_index(id)` gives its index in `plane_at()`.
 - `pick_twin`: in a cell with twins, the axes to ask `find_object()`: 0 the axes'
