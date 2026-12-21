@@ -2051,7 +2051,7 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
                   << "\" gradientUnits=\"userSpaceOnUse\""
                   << " x1=\"" << x1 << "\" y1=\"" << y1
                   << "\" x2=\"" << x2 << "\" y2=\"" << y2 << "\">\n";
-                const uint8_t* lut = p.isosurface ? nullptr : colormaps::get(p.cmap);
+                const uint8_t* lut = p.isosurface() ? nullptr : colormaps::get(p.cmap);
                 if (p.vc.kind != ColorNorm::Kind::Linear) {
                     // The fit carries the value; along the axis it is
                     // (A + B f) / (C + D f).

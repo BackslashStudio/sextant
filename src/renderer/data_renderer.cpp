@@ -3649,10 +3649,10 @@ void main() {
         collect(snap.surface_tri, &SceneOrder::meshes, surface_tri_translucent);
         // Resolve each level once, not once per peel layer. The unpeeled
         // fallback orders levels individually alongside ordinary meshes.
-        for (const auto& s : snap.isosurfaces) {
-            if (!object_shown(s)) continue;
+        for_each_isosurface(snap.isosurfaces, snap.isosurface_tets, [&](const auto& s, std::size_t, PlotKind) {
+            if (!object_shown(s)) return;
             for (const auto& [level, color, mesh] : isosurface_levels(s)) {
-                auto [it, added] = isosurface_cache_.try_emplace({s.data_stamp, level});
+                auto [it, added] = isosurface_cache_.try_emplace({s.meshes->field_stamp, level});
                 auto& c = it->second;
                 c.used = true;
                 if (added) {
@@ -3664,7 +3664,7 @@ void main() {
                 auto& pass = color.a < 1 ? g.translucent : g.opaque;
                 pass.isosurfaces.push_back({&c, color, std::clamp(s.opts.shading, 0.0f, 1.0f)});
             }
-        }
+        });
         collect(snap.scatter3d, &SceneOrder::clouds, scatter3d_translucent);
         collect(snap.lines3d, &SceneOrder::paths, line3d_translucent);
         collect(snap.quivers3d, &SceneOrder::fields, quiver3d_translucent);

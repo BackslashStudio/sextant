@@ -157,7 +157,7 @@ namespace sextant {
         return vc.t(level);
     }
 
-    std::vector<IsosurfaceLevel> isosurface_levels(const IsosurfacePlot& s) {
+    static std::vector<IsosurfaceLevel> cached_levels(const IsosurfacePlot& s, auto extract) {
         const auto vc = isosurface_coloring(s);
         std::vector<IsosurfaceLevel> out;
         auto& cache = *s.meshes;
@@ -171,7 +171,7 @@ namespace sextant {
             auto mesh = entry.lock();
             if (!mesh) {
                 ++cache.extractions;
-                mesh = std::make_shared<IsosurfaceMesh>(extract_isosurface(s.x, s.y, s.z, s.values, level));
+                mesh = std::make_shared<IsosurfaceMesh>(extract(level));
                 entry = mesh;
             }
             Color c = *s.opts.color;
@@ -184,6 +184,16 @@ namespace sextant {
             out.push_back({level, c, std::move(mesh)});
         }
         return out;
+    }
+
+    std::vector<IsosurfaceLevel> isosurface_levels(const IsosurfacePlot& s) {
+        return cached_levels(s, [&](double level) { return extract_isosurface(s.x, s.y, s.z, s.values, level); });
+    }
+
+    std::vector<IsosurfaceLevel> isosurface_levels(const IsosurfaceTetPlot& s) {
+        return cached_levels(s, [&](double level) {
+            return extract_isosurface_tet(s.x, s.y, s.z, s.values, s.tets, level);
+        });
     }
 
     // A gradient is a covector: take the inverse transpose of the local
@@ -315,6 +325,7 @@ namespace sextant {
     std::vector<SurfaceTriPolygon> plan_surface_tri3d(const Projector3D& proj,
                                                       const std::vector<SurfaceTriPlot>& meshes,
                                                       const std::vector<IsosurfacePlot>& isosurfaces,
+                                                      const std::vector<IsosurfaceTetPlot>& isosurface_tets,
                                                       std::vector<std::shared_ptr<const IsosurfaceMesh>>* keep_alive) {
         std::vector<SurfaceTriPolygon> out;
         const Transform3D& tf = proj.transform();
@@ -418,9 +429,8 @@ namespace sextant {
         }
         const auto mesh_count = out.size();
         const auto scales = tf.box_scales();
-        for (std::size_t i = 0; i < isosurfaces.size(); ++i) {
-            const auto& s = isosurfaces[i];
-            if (!object_shown(s)) continue;
+        for_each_isosurface(isosurfaces, isosurface_tets, [&](const auto& s, std::size_t i, PlotKind kind) {
+            if (!object_shown(s)) return;
             const float shading = std::clamp(s.opts.shading, 0.0f, 1.0f);
             for (const auto& [level, base, mesh] : isosurface_levels(s)) {
                 if (keep_alive) keep_alive->push_back(mesh);
@@ -445,7 +455,7 @@ namespace sextant {
                         poly.xy.push_back(q.x);
                         poly.xy.push_back(q.y);
                     }
-                    poly.isosurface = true;
+                    poly.source = kind;
                     poly.base = base;
                     poly.alpha = base.a;
                     const float mean = static_cast<float>((shade[0] + shade[1] + shade[2]) / 3);
@@ -458,7 +468,7 @@ namespace sextant {
                     out.push_back(std::move(poly));
                 }
             }
-        }
+        });
         // The whole-object painter merges this stream by plot depth.
         if (out.size() != mesh_count)
             std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) {

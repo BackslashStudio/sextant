@@ -245,6 +245,10 @@ namespace sextant::read_back {
         return { p.x.get(), p.y.get(), p.z.get(), p.values.get(), p.levels.get() };
     }
 
+    inline IsosurfaceTetData to_data(const IsosurfaceTetPlot& p) {
+        return { p.x.get(), p.y.get(), p.z.get(), p.values.get(), p.tets.get(), p.levels.get() };
+    }
+
     inline SurfaceTriData to_data(const SurfaceTriPlot& p) {
         return { p.x.get(), p.y.get(), p.z.get(), p.tri.get(), p.colors.get() };
     }

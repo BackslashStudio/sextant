@@ -575,7 +575,7 @@ struct AxesEdit3D {
     std::vector<Scatter3DEdit> scatter3d;
     std::vector<Line3DEdit>    lines3d;
     std::vector<SurfaceTriEdit> surface_tri;
-    std::vector<IsosurfaceEdit> isosurfaces;
+    std::vector<IsosurfaceEdit> isosurfaces, isosurface_tets;
     std::vector<TextEdit>      texts;
     std::vector<Quiver3DEdit>  quivers3d;
 
@@ -641,7 +641,8 @@ inline bool is_navigation_only(const FigureEdits& f) {
             || e.xaxis_on || e.yaxis_on || e.zaxis_on
             || e.xscale || e.yscale || e.zscale || e.xtick_format || e.ytick_format || e.ztick_format
             || !e.bars3d.empty() || !e.surfaces.empty() || !e.scatter3d.empty()
-            || !e.lines3d.empty() || !e.surface_tri.empty() || !e.isosurfaces.empty() || !e.texts.empty()
+            || !e.lines3d.empty() || !e.surface_tri.empty() || !e.isosurfaces.empty()
+            || !e.isosurface_tets.empty() || !e.texts.empty()
             || !e.quivers3d.empty() || !e.plot_ops.empty() || !e.plot_styles.empty())
             return false;
     }
@@ -833,6 +834,7 @@ std::optional<PlotDataOp> apply_plot_data_op(T& t, const PlotCellEdit& e) {
         }
         case PlotKind::Bar3D:
         case PlotKind::Isosurface:
+        case PlotKind::IsosurfaceTet:
         case PlotKind::Surface:
         case PlotKind::Scatter3D:
         case PlotKind::Line3D:
@@ -1307,6 +1309,7 @@ std::optional<PlotDataOp> apply_plot_data_op(T& t, const PlotRowEdit& e) {
             // Not point-addressable; MatrixLineEdit handles these.
             return std::nullopt;
         case PlotKind::Isosurface:
+        case PlotKind::IsosurfaceTet:
         case PlotKind::Surface:
         case PlotKind::Scatter3D:
         case PlotKind::Line3D:
@@ -1486,13 +1489,18 @@ std::optional<PlotDataOp> apply_plot_data_op(T&, const IsosurfaceLevelsEdit&) { 
 
 template <class T>
 std::optional<PlotDataOp> apply_axes3d_data_op(T& t, const IsosurfaceLevelsEdit& e) {
-    auto* p = edits_detail::find_object(t.isosurfaces, e.plot_index, e.id);
-    if (!p || p->levels_revision() > e.seen || !e.valid()) return std::nullopt;
-    auto inv = edits_detail::retarget(e, t.isosurfaces, *p);
-    inv.seen = p->levels_revision();
-    inv.levels = p->levels;
-    p->levels = e.levels;
-    return inv;
+    auto apply = [&e](auto& plots) -> std::optional<PlotDataOp> {
+        auto* p = edits_detail::find_object(plots, e.plot_index, e.id);
+        if (!p || p->levels_revision() > e.seen || !e.valid()) return std::nullopt;
+        auto inv = edits_detail::retarget(e, plots, *p);
+        inv.seen = p->levels_revision();
+        inv.levels = p->levels;
+        p->levels = e.levels;
+        return inv;
+    };
+    if (e.kind == PlotKind::IsosurfaceTet) return apply(t.isosurface_tets);
+    if (e.kind == PlotKind::Isosurface) return apply(t.isosurfaces);
+    return std::nullopt;
 }
 
 // Bar3D columns: 0 = u, 1 = v (`element` indexes the vector), 2 = heights,
@@ -1528,7 +1536,7 @@ std::optional<PlotDataOp> apply_axes3d_data_op(T& t, const PlotCellEdit& e) {
                 default: return nullptr;
             }
         });
-    // Scatter3D, Line3D and SurfaceTri: x, y, z, colors (`element` is the
+    // Point tables: x, y, z, then values or colors (`element` is the
     // point or vertex index; colors is empty for a flat series). Editing a
     // vertex does not re-triangulate; topology is not editable.
     auto xyzc = [&e](auto& p) -> CowVec<double>* {
@@ -1536,7 +1544,9 @@ std::optional<PlotDataOp> apply_axes3d_data_op(T& t, const PlotCellEdit& e) {
             case 0: return &p.x;
             case 1: return &p.y;
             case 2: return &p.z;
-            case 3: return &p.colors;
+            case 3:
+                if constexpr (requires { p.values; }) return &p.values;
+                else return &p.colors;
             case 4:
                 if constexpr (requires { p.sizes; }) return &p.sizes;   // a cloud's sizes
                 else return nullptr;
@@ -1547,6 +1557,13 @@ std::optional<PlotDataOp> apply_axes3d_data_op(T& t, const PlotCellEdit& e) {
     if (e.kind == PlotKind::Line3D)    return cell(t.lines3d, op_target(t.lines3d, e), xyzc);
     if (e.kind == PlotKind::SurfaceTri)
         return cell(t.surface_tri, op_target(t.surface_tri, e), xyzc);
+    if (e.kind == PlotKind::IsosurfaceTet) {
+        if (e.column != 3 && !std::isfinite(e.value)) return std::nullopt;
+        auto* p = op_target(t.isosurface_tets, e);
+        auto undo = cell(t.isosurface_tets, p, xyzc);
+        if (undo) p->meshes = std::make_shared<IsosurfaceMeshes>();
+        return undo;
+    }
     // Quiver3D: x, y, z, u, v, w, then c (empty for a flat field).
     if (e.kind == PlotKind::Quiver3D)
         return cell(t.quivers3d, op_target(t.quivers3d, e), [&e](auto& q) -> CowVec<double>* {
@@ -1644,7 +1661,8 @@ inline bool replaces_levels(const PlotDataOp& old, const PlotDataOp& next) {
     const auto* b = std::get_if<IsosurfaceLevelsEdit>(&next);
     if (!b) return false;
     const auto* a = std::get_if<IsosurfaceLevelsEdit>(&old);
-    return a && a->plane_index < 0 && b->plane_index < 0 && a->seen == b->seen && a->id == b->id &&
+    return a && a->kind == b->kind && a->plane_index < 0 && b->plane_index < 0 &&
+           a->seen == b->seen && a->id == b->id &&
            (a->id || a->plot_index == b->plot_index) && b->valid();
 }
 
@@ -2073,6 +2091,7 @@ void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr,
     objects(dst.lines3d, e.lines3d, inv ? &inv->lines3d : nullptr);
     objects(dst.surface_tri, e.surface_tri, inv ? &inv->surface_tri : nullptr);
     objects(dst.isosurfaces, e.isosurfaces, inv ? &inv->isosurfaces : nullptr);
+    objects(dst.isosurface_tets, e.isosurface_tets, inv ? &inv->isosurface_tets : nullptr);
     objects(dst.texts, e.texts, inv ? &inv->texts : nullptr);
     objects(dst.quivers3d, e.quivers3d, inv ? &inv->quivers3d : nullptr);
     apply_plot_data_ops(dst, e.plot_ops, inv ? &inv->plot_ops : nullptr);
@@ -2246,10 +2265,11 @@ void merge_style_edits(E& dst, const E& src) {
         for (const auto& o : src.lines3d)     upsert(dst.lines3d, o, by_object);
         for (const auto& o : src.surface_tri) upsert(dst.surface_tri, o, by_object);
         // As in style_replaces(), an import can leave the current colour in place.
-        for (const auto& o : src.isosurfaces)
-            upsert(dst.isosurfaces, o, by_object, [](const auto& old, const auto& next) {
-                return !old.opts || (next.opts && (!old.opts->color || next.opts->color));
-            });
+        const auto replaces_iso = [](const auto& old, const auto& next) {
+            return !old.opts || (next.opts && (!old.opts->color || next.opts->color));
+        };
+        for (const auto& o : src.isosurfaces) upsert(dst.isosurfaces, o, by_object, replaces_iso);
+        for (const auto& o : src.isosurface_tets) upsert(dst.isosurface_tets, o, by_object, replaces_iso);
         for (const auto& o : src.texts)       upsert(dst.texts, o, by_object);
         for (const auto& o : src.quivers3d)   upsert(dst.quivers3d, o, by_object);
     }
@@ -2289,7 +2309,8 @@ bool style_edits_empty(const E& e) {
     if constexpr (requires { e.box_style; })
         empty = empty && e.planes.empty()
                 && e.bars3d.empty() && e.surfaces.empty() && e.scatter3d.empty()
-                && e.lines3d.empty() && e.surface_tri.empty() && e.isosurfaces.empty() && e.texts.empty()
+                && e.lines3d.empty() && e.surface_tri.empty() && e.isosurfaces.empty()
+                && e.isosurface_tets.empty() && e.texts.empty()
                 && e.quivers3d.empty();
     return empty;
 }
@@ -2459,6 +2480,7 @@ void compose_axes_inverse(E& older, const E& newer) {
         edits_detail::compose_entries(older.lines3d, newer.lines3d, by_object);
         edits_detail::compose_entries(older.surface_tri, newer.surface_tri, by_object);
         edits_detail::compose_entries(older.isosurfaces, newer.isosurfaces, by_object);
+        edits_detail::compose_entries(older.isosurface_tets, newer.isosurface_tets, by_object);
         edits_detail::compose_entries(older.texts, newer.texts, by_object);
         edits_detail::compose_entries(older.quivers3d, newer.quivers3d, by_object);
     }

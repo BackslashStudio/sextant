@@ -538,6 +538,128 @@ namespace lt {
             check(point.tri.empty() && point.positions.empty(), "tet: a point contact leaves no collapsed face or stray vertex");
         }
 
+        std::string panel_text(const FigureSnapshot& fs);
+
+        void tet_object() {
+            auto fig = Figure::create();
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_color_cycle({Color::Red, Color::Blue});
+            const std::vector<double> x{0, 20, 0, 0}, y{0, 0, 20, 0}, z{0, 0, 0, 20}, levels{4, -1, 4};
+            const std::vector<std::uint32_t> tets{3, 2, 0, 1};
+            const double nan = std::numeric_limits<double>::quiet_NaN();
+            const double bad[]{0, nan, 0, 0}, flat[]{0, 0, 0, 0}, few[]{0, 1, 2};
+            const auto invalid = [](auto call) {
+                try { call(); } catch (const std::invalid_argument&) { return true; }
+                return false;
+            };
+            for (const auto& indices : std::vector<std::vector<std::uint32_t>>{{}, {0, 1, 2}, {0, 1, 2, 4}})
+                check(invalid([&] { ax->isosurface_tet(x, y, z, z, indices, levels); }), "tet: invalid topology rejected");
+            check(invalid([&] { ax->isosurface_tet(few, few, few, few, tets, levels); }) &&
+                  invalid([&] { ax->isosurface_tet(x, few, z, z, tets, levels); }) &&
+                  invalid([&] { ax->isosurface_tet(x, y, z, few, levels); }) &&
+                  invalid([&] { ax->isosurface_tet(bad, y, z, z, tets, levels); }) &&
+                  invalid([&] { ax->isosurface_tet(x, y, flat, z, levels); }) &&
+                  invalid([&] { ax->isosurface_tet(x, y, z, z, tets, {}); }) &&
+                  invalid([&] { ax->isosurface_tet(x, y, z, z, bad); }) && ax->isosurface_tet_count() == 0,
+                  "tet: invalid points, values, Delaunay domain or levels add nothing");
+            ax->isosurface_tet(x, y, z, z, tets, levels);
+            const auto id = ax->last_object();
+            const auto data = ax->isosurface_tet_data(0);
+            check(data.x == x && data.y == y && data.z == z && data.values == z && data.tets == tets &&
+                  data.levels == std::vector<double>{-1, 4} && ax->isosurface_count() == 0 &&
+                  ax->xlim().lo == -1 && ax->ylim().hi == 21 && ax->zlim().hi == 21,
+                  "tet: explicit topology and sorted unique levels, limits from all points");
+            const auto snapshot = [&] { return detail::FigureAccess::impl(*fig).build_figure_snapshot(); };
+            const auto fs = snapshot();
+            const auto& scene = *fs.axes[0].snap3d();
+            const auto text = panel_text(fs);
+            check(text.find("Topology") != std::string::npos && text.find("Tetrahedra: 1") != std::string::npos &&
+                  text.find("4: 1 triangle") != std::string::npos && text.find("Add level") != std::string::npos &&
+                  text.find("4 points") != std::string::npos,
+                  "tet: topology and level counts, level controls and point table share the Data tab");
+            Transform3D tf;
+            tf.xmin = tf.ymin = tf.zmin = -1;
+            tf.xmax = tf.ymax = tf.zmax = 21;
+            Camera3D cam;
+            cam.elevation = 90;
+            cam.projection = Projection::Orthographic;
+            const Projector3D proj(tf, cam, {0, 0, 400, 400}, 0.1f);
+            const auto q = proj.project(1, 1, 4), miss = proj.project(14, 14, 4);
+            const auto hit = find_pick3d(scene, proj, q.x, q.y);
+            check(hit && hit->kind == PickKind::IsosurfaceTet && hit->element == 1 &&
+                  pick_object_id(scene, hit->kind, hit->object) == id &&
+                  format_pick3d(scene, *hit) == "x=0, y=0, z=4, level=4" && !find_pick3d(scene, proj, miss.x, miss.y),
+                  "tet: pick identifies the level after an empty one and reports the nearest crossing");
+            ax->set_isosurface_tet_options(0, {.colormap = true, .colorbar = true, .name = "density", .alpha = 0.4f});
+            const auto yaml = fig->style_yaml();
+            ax->set_isosurface_tet_options(0, {}).set_isosurface_tet_levels(0, std::span(levels).first(1));
+            check(fig->apply_style_yaml(yaml).empty() && ax->isosurface_tet_options(0).alpha == 0.4f &&
+                  ax->isosurface_tet_options(0).color && ax->isosurface_tet_options(0).color->r == Color::Red.r &&
+                  ax->isosurface_tet_data(0).levels == std::vector<double>{4} &&
+                  find_colorbar_requests(*snapshot().axes[0].snap3d()).size() == 1,
+                  "tet: style restores the colour scale but not levels");
+            ax->set_isosurface_tet_visible(0, false);
+            check(!ax->isosurface_tet_visible(0) && ax->xlim().hi == 1, "tet: hidden points do not set limits");
+            ax->set_isosurface_tet_visible(0, true).set_isosurface_tet_data(0, x, y, flat, bad);
+            check(ax->isosurface_tet_data(0).tets == tets && std::isnan(ax->isosurface_tet_data(0).values[1]),
+                  "tet: same count keeps explicit topology even when moving into a plane");
+            const double a[]{0, 20, 0, 0, 2}, b[]{0, 0, 20, 0, 2}, c[]{0, 0, 0, 20, 2};
+            ax->set_isosurface_tet_data(0, a, b, c, c);
+            const auto split = ax->isosurface_tet_data(0);
+            check(split.tets.size() == 16 && split.levels == std::vector<double>{4},
+                  "tet: adding an interior point replaces explicit topology by four Delaunay cells, keeping levels");
+            ax->set_isosurface_tet_data(0, a, b, a, c);
+            check(ax->isosurface_tet_data(0).tets == split.tets, "tet: moving points also keeps generated topology");
+            ax->set_isosurface_tet_data(0, data);
+            auto broken = split;
+            broken.tets.clear();
+            check(invalid([&] { ax->set_isosurface_tet_data(0, broken); }) &&
+                  invalid([&] { ax->set_isosurface_tet_data(0, a, b, a, c); }) &&
+                  invalid([&] { ax->set_isosurface_tet_levels(0, {}); }) && ax->isosurface_tet_data(0).tets == tets &&
+                  ax->isosurface_tet_data(0).levels == data.levels && ax->isosurface_tet_data(0).z == z,
+                  "tet: struct replaces topology and levels; failed updates leave the field intact");
+            check(ax->remove(id) && ax->isosurface_tet_count() == 0 && !ax->remove(id), "tet: remove by original id");
+        }
+
+        void tet_sphere() {
+            auto fig = Figure::create({.width = 380, .height = 320});
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            std::vector<double> axis, x, y, z, values;
+            for (int i = -5; i <= 5; ++i) axis.push_back(i);
+            for (double a : axis) for (double b : axis) for (double c : axis) {
+                x.push_back(a); y.push_back(b); z.push_back(c);
+                values.push_back(a * a + b * b + c * c);
+            }
+            const double levels[]{16.5};
+            ax->set_axis_visible(false).isosurface_tet(x, y, z, values, levels, {.color = Color::Red, .alpha = 0.5f});
+            const auto fs = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+            const auto& p = fs.axes[0].snap3d()->isosurface_tets[0];
+            const auto sheets = isosurface_levels(p);
+            check(sheets.size() == 1, "tet: Delaunay field produces one sheet");
+            if (sheets.empty()) return;
+            const auto& mesh = *sheets[0].mesh;
+            const auto grid_mesh = extract_isosurface(axis, axis, axis, values, levels[0]);
+            const auto area = [](const IsosurfaceMesh& m) {
+                double sum = 0;
+                for (Index i = 0; i < m.tri.size(); i += 3) {
+                    const auto a = m.positions[m.tri[i]];
+                    sum += length(cross(m.positions[m.tri[i + 1]] - a, m.positions[m.tri[i + 2]] - a)) / 2;
+                }
+                return sum;
+            };
+            // Linear interpolation of each squared coordinate over a unit cell errs by at most 1/4.
+            check(closed(mesh, 2, [](Vec3 v) { return v; }) && std::ranges::all_of(mesh.positions, [&](Vec3 v) {
+                      return std::abs(dot(v, v) - levels[0]) <= 0.75 + 1e-12;
+                  }) && std::abs(area(mesh) / area(grid_mesh) - 1) < 0.01,
+                  "tet: Delaunay sphere is closed at the grid level with matching area");
+            const auto svg = fig->render_svg(SvgExportOptions{}.vectorize());
+            check(svg.svg.find("<linearGradient") != std::string::npos && svg.svg.find("<image ") == std::string::npos &&
+                  p.meshes->extractions == 1, "tet: vector SVG shades the shared mesh");
+            const auto lit = fig->render_rgba();
+            ax->set_isosurface_tet_visible(0, false);
+            check(render_differs(lit, fig->render_rgba()), "tet: translucent shell draws");
+        }
+
         void grid_pick() {
             auto fig = Figure::create();
             auto ax = fig->add_subplot3d(1, 1, 1);
@@ -641,7 +763,7 @@ namespace lt {
             check(missing, "grid: missing object throws out_of_range");
         }
 
-        void grid_panel(const FigureSnapshot& fs) {
+        std::string panel_text(const FigureSnapshot& fs) {
             ImGuiContext* ctx = ImGui::CreateContext();
             ImGui::SetCurrentContext(ctx);
             auto& io = ImGui::GetIO();
@@ -667,6 +789,11 @@ namespace lt {
             ImGui::End();
             ImGui::Render();
             ImGui::DestroyContext(ctx);
+            return text;
+        }
+
+        void grid_panel(const FigureSnapshot& fs) {
+            const auto text = panel_text(fs);
             check(text.find("Grid: 2 x 2 x 2") != std::string::npos &&
                   text.find("Value range: -1 to 1") != std::string::npos &&
                   text.find("-0.5: 8 triangles") != std::string::npos &&
@@ -722,7 +849,7 @@ namespace lt {
                   "colour: flat swatch but no scale");
         }
 
-        void translucent_shells() {
+        void translucent_shells(bool tet) {
             auto fig = Figure::create({.width = 380, .height = 320});
             auto ax = fig->add_subplot3d(1, 1, 1);
             ax->set_axis_visible(false).set_xlim(-1, 1).set_ylim(-1, 1).set_zlim(-1, 1);
@@ -731,17 +858,26 @@ namespace lt {
             ax->surface_tri(x, y, z, tri, {.color = Color::Blue, .alpha = 0.5f, .shading = 0});
             const auto sheet = fig->render_rgba();
             const double axis[]{-1, -0.5, 0, 0.5, 1}, levels[]{0.21, 0.81};
-            std::vector<double> field;
-            for (double a : axis) for (double b : axis) for (double c : axis) field.push_back(a * a + b * b + c * c);
-            ax->isosurface(axis, axis, axis, field, levels, {.colormap = true, .cmap = Colormap::Plasma,
-                                                             .alpha = 0.4f, .shading = 0});
+            std::vector<double> px, py, pz, field;
+            for (double a : axis) for (double b : axis) for (double c : axis) {
+                px.push_back(a); py.push_back(b); pz.push_back(c);
+                field.push_back(a * a + b * b + c * c);
+            }
+            const IsosurfaceOptions opts{.colormap = true, .cmap = Colormap::Plasma, .alpha = 0.4f, .shading = 0};
+            std::vector<std::uint32_t> tets;
+            if (tet) {
+                tets = delaunay_tetrahedralize(px, py, pz);
+                ax->isosurface_tet(px, py, pz, field, tets, levels, opts);
+            } else ax->isosurface(axis, axis, axis, field, levels, opts);
             const auto shells = fig->render_rgba();
-            ax->set_isosurface_visible(0, false);
+            if (tet) ax->set_isosurface_tet_visible(0, false);
+            else ax->set_isosurface_visible(0, false);
             // Independent compositing path: submit the same triangles as two ordinary meshes.
             // With lighting off their face normals don't matter. The plane cuts through both,
             // so the middle pixels require five layers with the blue sheet in the middle.
             for (double level : levels) {
-                const auto mesh = extract_isosurface(axis, axis, axis, field, level);
+                const auto mesh = tet ? extract_isosurface_tet(px, py, pz, field, tets, level)
+                                      : extract_isosurface(axis, axis, axis, field, level);
                 SurfaceTriData m;
                 for (Vec3 p : mesh.positions) {
                     m.x.push_back(p.x);
@@ -752,7 +888,8 @@ namespace lt {
                 ax->surface_tri(m.x, m.y, m.z, m.tri, {.color = plasma(level / 3), .alpha = 0.4f, .shading = 0});
             }
             check(render_differs(sheet, shells) && same_render(shells, fig->render_rgba()),
-                  "colour: two translucent levels and an intersecting mesh peel like three explicit meshes");
+                  std::string(tet ? "tet" : "grid") +
+                  ": two translucent levels and an intersecting mesh peel like three explicit meshes");
         }
 
         void grid_render() {
@@ -957,9 +1094,12 @@ namespace lt {
     void test_isosurface() {
         delaunay3d();
         grid_object();
+        tet_object();
+        tet_sphere();
         grid_pick();
         level_colors();
-        translucent_shells();
+        translucent_shells(false);
+        translucent_shells(true);
         grid_render();
         grid();
         exact_faces();

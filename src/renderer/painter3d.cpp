@@ -714,7 +714,7 @@ std::vector<ScenePaint> whole_object_order(const std::vector<Bar3DPolygon>& bars
             else if (s && sd >= md && sd >= gd && sd >= td && sd >= ed && sd >= qd)
                 out.push_back({ ScenePaint::Kind::Surface, ns++, {} });
             else if (t && td >= md && td >= gd && td >= ed && td >= qd)
-                out.push_back({ meshes[nt].isosurface ? ScenePaint::Kind::Isosurface : ScenePaint::Kind::Mesh, nt++, {} });
+                out.push_back({ meshes[nt].isosurface() ? ScenePaint::Kind::Isosurface : ScenePaint::Kind::Mesh, nt++, {} });
             else if (m && md >= gd && md >= ed && md >= qd)
                 out.push_back({ ScenePaint::Kind::Scatter, nm++, {} });
             else if (g && gd >= ed && gd >= qd)
@@ -764,7 +764,7 @@ std::vector<ScenePaint> plan_scene3d(const Projector3D& proj,
             case Kind::Bar:     return scene->bars3d[bars[index].plot].opts.zorder;
             case Kind::Surface: return scene->surfaces[surfaces[index].plot].opts.zorder;
             case Kind::Mesh:    return scene->surface_tri[meshes[index].plot].opts.zorder;
-            case Kind::Isosurface: return scene->isosurfaces[meshes[index].plot].opts.zorder;
+            case Kind::Isosurface: return scene->isosurface_at(meshes[index].source, meshes[index].plot).opts.zorder;
             case Kind::Scatter: return scene->scatter3d[markers[index].plot].opts.zorder;
             case Kind::Line:    return scene->lines3d[segments[index].plot].opts.zorder;
             case Kind::Quiver:  return scene->quivers3d[quivers[index].plot].opts.zorder;
@@ -821,7 +821,7 @@ std::vector<ScenePaint> plan_scene3d(const Projector3D& proj,
         if (meshes[i].box.size() < 2) continue;
         PaintPoly p;
         p.ring    = meshes[i].box;
-        p.kind    = meshes[i].isosurface ? Kind::Isosurface : Kind::Mesh;
+        p.kind    = meshes[i].isosurface() ? Kind::Isosurface : Kind::Mesh;
         p.object  = meshes[i].plot;
         p.element = meshes[i].face;
         p.rank    = i;

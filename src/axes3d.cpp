@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 namespace sextant {
     Axes3D::Axes3D() : d(std::make_unique<Impl>()) {
@@ -208,9 +209,22 @@ namespace sextant {
             return result;
         }
 
-        void check_isosurface_options(const char* who, const IsosurfaceOptions& opts) {
+        void check_isosurface_options(const char* who, const IsosurfaceOptions& opts,
+                                      std::span<const double> values, bool mathtext) {
             if (!std::isfinite(opts.vmin) || !std::isfinite(opts.vmax))
                 throw std::invalid_argument(std::string(who) + ": vmin and vmax must be finite");
+            if (opts.colormap) check_value_norm(opts, values, who);
+            warn_math(mathtext, who, opts.name);
+        }
+
+        void store_field(IsosurfacePlot& p, std::span<const double> x, std::span<const double> y,
+                         std::span<const double> z, std::span<const double> values) {
+            p.x = read_back::own(x);
+            p.y = read_back::own(y);
+            p.z = read_back::own(z);
+            p.values = read_back::own(values);
+            if (p.data_stamp) p.meshes = std::make_shared<IsosurfaceMeshes>();
+            p.data_stamp = p.meshes->field_stamp;
         }
 
         void set_field(IsosurfacePlot& p, const char* who, std::span<const double> x,
@@ -226,29 +240,78 @@ namespace sextant {
             // Divide first so an overflowing product cannot pass the length check.
             if (values.size() / x.size() / y.size() != z.size() || values.size() != x.size() * y.size() * z.size())
                 throw std::invalid_argument(std::string(who) + ": values must have length |x| * |y| * |z|");
-            p.x = read_back::own(x);
-            p.y = read_back::own(y);
-            p.z = read_back::own(z);
-            p.values = read_back::own(values);
-            if (p.data_stamp) p.meshes = std::make_shared<IsosurfaceMeshes>();
-            p.data_stamp = next_snapshot_generation();
+            store_field(p, x, y, z, values);
+        }
+
+        // An omitted index list means Delaunay on ingest or resize. An explicit
+        // list (even an empty one) always goes through the topology checks.
+        void set_field(IsosurfaceTetPlot& p, const char* who, std::span<const double> x,
+                       std::span<const double> y, std::span<const double> z, std::span<const double> values,
+                       std::optional<std::span<const std::uint32_t>> tets = std::nullopt) {
+            if (x.size() < 4 || x.size() != y.size() || x.size() != z.size() || x.size() != values.size())
+                throw std::invalid_argument(std::string(who) + ": x, y, z and values must have equal length, at least four");
+            if (!tets && x.size() != p.x.size()) {
+                p.tets = delaunay_tetrahedralize(x, y, z);
+            } else {
+                for (const auto axis : {x, y, z})
+                    if (!std::ranges::all_of(axis, [](double v) { return std::isfinite(v); }))
+                        throw std::invalid_argument(std::string(who) + ": coordinates must be finite");
+                if (tets) {
+                    if (tets->empty() || tets->size() % 4 != 0 || std::ranges::max(*tets) >= x.size())
+                        throw std::invalid_argument(std::string(who) + ": expected groups of four valid point indices");
+                    p.tets = read_back::own(*tets);
+                }
+            }
+            store_field(p, x, y, z, values);
+        }
+
+        // Stage the field, topology, cache and any replacement levels together.
+        // Unchanged buffers stay shared, including explicit tets on a same-size edit.
+        template <class Plot>
+        void replace_field(Plot& p, const char* who, std::span<const double> x, std::span<const double> y,
+                           std::span<const double> z, std::span<const double> values,
+                           std::optional<std::span<const double>> levels = std::nullopt, auto... topology) {
+            static_assert(std::is_nothrow_move_assignable_v<Plot>);
+            auto next = p;
+            if (levels) next.levels = sorted_levels(who, *levels);
+            set_field(next, who, x, y, z, values, topology...);
+            p = std::move(next);
+        }
+
+        template <class Plot>
+        void add_field(auto& axes, std::vector<Plot>& plots, const char* who, std::span<const double> x,
+                       std::span<const double> y, std::span<const double> z, std::span<const double> values,
+                       std::span<const double> levels, IsosurfaceOptions opts, auto... topology) {
+            Plot p;
+            p.levels = sorted_levels(who, levels);
+            set_field(p, who, x, y, z, values, topology...);
+            check_isosurface_options(who, opts, values, axes.mathtext);
+            axes.cycle->resolve(opts.color, !opts.colormap);
+            p.opts = std::move(opts);
+            p.id = axes.new_id();
+            plots.push_back(std::move(p));
         }
     }
 
     Axes3D& Axes3D::isosurface(std::span<const double> x, std::span<const double> y,
                                std::span<const double> z, std::span<const double> values,
                                std::span<const double> levels, IsosurfaceOptions opts) {
-        const char* who = "Axes3D::isosurface";
-        check_isosurface_options(who, opts);
-        IsosurfacePlot p;
-        p.levels = sorted_levels(who, levels);
-        set_field(p, who, x, y, z, values);
-        if (opts.colormap) check_value_norm(opts, values, who);
-        warn_math(d->mathtext, who, opts.name);
-        d->cycle->resolve(opts.color, !opts.colormap);
-        p.opts = std::move(opts);
-        p.id = d->new_id();
-        d->isosurfaces.push_back(std::move(p));
+        add_field(*d, d->isosurfaces, "Axes3D::isosurface", x, y, z, values, levels, std::move(opts));
+        return *this;
+    }
+
+    Axes3D& Axes3D::isosurface_tet(std::span<const double> x, std::span<const double> y,
+                                   std::span<const double> z, std::span<const double> values,
+                                   std::span<const std::uint32_t> tets, std::span<const double> levels,
+                                   IsosurfaceOptions opts) {
+        add_field(*d, d->isosurface_tets, "Axes3D::isosurface_tet", x, y, z, values, levels, std::move(opts), tets);
+        return *this;
+    }
+
+    Axes3D& Axes3D::isosurface_tet(std::span<const double> x, std::span<const double> y,
+                                   std::span<const double> z, std::span<const double> values,
+                                   std::span<const double> levels, IsosurfaceOptions opts) {
+        add_field(*d, d->isosurface_tets, "Axes3D::isosurface_tet", x, y, z, values, levels, std::move(opts));
         return *this;
     }
 
@@ -939,6 +1002,7 @@ namespace sextant {
     std::size_t Axes3D::bar3d_count() const       { return d->bars3d.size(); }
     std::size_t Axes3D::surface_count() const     { return d->surfaces.size(); }
     std::size_t Axes3D::isosurface_count() const { return d->isosurfaces.size(); }
+    std::size_t Axes3D::isosurface_tet_count() const { return d->isosurface_tets.size(); }
     std::size_t Axes3D::surface_tri_count() const { return d->surface_tri.size(); }
     std::size_t Axes3D::scatter3d_count() const   { return d->scatter3d.size(); }
     std::size_t Axes3D::line3d_count() const      { return d->lines3d.size(); }
@@ -952,6 +1016,9 @@ namespace sextant {
     }
     IsosurfaceData Axes3D::isosurface_data(std::size_t i) const {
         return read_back::to_data(read_back::at(d->isosurfaces, i, "Axes3D::isosurface_data"));
+    }
+    IsosurfaceTetData Axes3D::isosurface_tet_data(std::size_t i) const {
+        return read_back::to_data(read_back::at(d->isosurface_tets, i, "Axes3D::isosurface_tet_data"));
     }
     SurfaceTriData Axes3D::surface_tri_data(std::size_t i) const {
         return read_back::to_data(read_back::at(d->surface_tri, i, "surface_tri_data"));
@@ -1092,21 +1159,39 @@ namespace sextant {
     Axes3D& Axes3D::set_isosurface_data(std::size_t i, const IsosurfaceData& v) {
         const char* who = "Axes3D::set_isosurface_data";
         auto& p = read_back::at(d->isosurfaces, i, who);
-        auto levels = sorted_levels(who, v.levels);
-        set_field(p, who, v.x, v.y, v.z, v.values);
-        p.levels = std::move(levels);
+        replace_field(p, who, v.x, v.y, v.z, v.values, v.levels);
         return *this;
     }
     Axes3D& Axes3D::set_isosurface_data(std::size_t i, std::span<const double> x,
                                         std::span<const double> y, std::span<const double> z,
                                         std::span<const double> values) {
         const char* who = "Axes3D::set_isosurface_data";
-        set_field(read_back::at(d->isosurfaces, i, who), who, x, y, z, values);
+        replace_field(read_back::at(d->isosurfaces, i, who), who, x, y, z, values);
         return *this;
     }
     Axes3D& Axes3D::set_isosurface_levels(std::size_t i, std::span<const double> levels) {
         const char* who = "Axes3D::set_isosurface_levels";
         auto& p = read_back::at(d->isosurfaces, i, who);
+        p.levels = sorted_levels(who, levels);
+        p.levels_stamp = next_snapshot_generation();
+        return *this;
+    }
+    Axes3D& Axes3D::set_isosurface_tet_data(std::size_t i, const IsosurfaceTetData& v) {
+        const char* who = "Axes3D::set_isosurface_tet_data";
+        auto& p = read_back::at(d->isosurface_tets, i, who);
+        replace_field(p, who, v.x, v.y, v.z, v.values, v.levels, std::span{v.tets});
+        return *this;
+    }
+    Axes3D& Axes3D::set_isosurface_tet_data(std::size_t i, std::span<const double> x,
+                                            std::span<const double> y, std::span<const double> z,
+                                            std::span<const double> values) {
+        const char* who = "Axes3D::set_isosurface_tet_data";
+        replace_field(read_back::at(d->isosurface_tets, i, who), who, x, y, z, values);
+        return *this;
+    }
+    Axes3D& Axes3D::set_isosurface_tet_levels(std::size_t i, std::span<const double> levels) {
+        const char* who = "Axes3D::set_isosurface_tet_levels";
+        auto& p = read_back::at(d->isosurface_tets, i, who);
         p.levels = sorted_levels(who, levels);
         p.levels_stamp = next_snapshot_generation();
         return *this;
@@ -1183,6 +1268,9 @@ namespace sextant {
     IsosurfaceOptions Axes3D::isosurface_options(std::size_t i) const {
         return read_back::at(d->isosurfaces, i, "Axes3D::isosurface_options").opts;
     }
+    IsosurfaceOptions Axes3D::isosurface_tet_options(std::size_t i) const {
+        return read_back::at(d->isosurface_tets, i, "Axes3D::isosurface_tet_options").opts;
+    }
     SurfaceTriOptions Axes3D::surface_tri_options(std::size_t i) const {
         return read_back::at(d->surface_tri, i, "Axes3D::surface_tri_options").opts;
     }
@@ -1208,9 +1296,14 @@ namespace sextant {
     Axes3D& Axes3D::set_isosurface_options(std::size_t i, IsosurfaceOptions opts) {
         const char* who = "Axes3D::set_isosurface_options";
         auto& p = read_back::at(d->isosurfaces, i, who);
-        check_isosurface_options(who, opts);
-        if (opts.colormap) check_value_norm(opts, p.values, who);
-        warn_math(d->mathtext, who, opts.name);
+        check_isosurface_options(who, opts, p.values, d->mathtext);
+        read_back::replace_opts(p, std::move(opts));
+        return *this;
+    }
+    Axes3D& Axes3D::set_isosurface_tet_options(std::size_t i, IsosurfaceOptions opts) {
+        const char* who = "Axes3D::set_isosurface_tet_options";
+        auto& p = read_back::at(d->isosurface_tets, i, who);
+        check_isosurface_options(who, opts, p.values, d->mathtext);
         read_back::replace_opts(p, std::move(opts));
         return *this;
     }
@@ -1295,6 +1388,10 @@ namespace sextant {
         read_back::set_visible(d->isosurfaces, i, visible, "Axes3D::set_isosurface_visible");
         return *this;
     }
+    Axes3D& Axes3D::set_isosurface_tet_visible(std::size_t i, bool visible) {
+        read_back::set_visible(d->isosurface_tets, i, visible, "Axes3D::set_isosurface_tet_visible");
+        return *this;
+    }
     Axes3D& Axes3D::set_surface_tri_visible(std::size_t i, bool visible) {
         read_back::set_visible(d->surface_tri, i, visible, "Axes3D::set_surface_tri_visible");
         return *this;
@@ -1324,6 +1421,9 @@ namespace sextant {
     }
     bool Axes3D::isosurface_visible(std::size_t i) const {
         return read_back::visible(d->isosurfaces, i, "Axes3D::isosurface_visible");
+    }
+    bool Axes3D::isosurface_tet_visible(std::size_t i) const {
+        return read_back::visible(d->isosurface_tets, i, "Axes3D::isosurface_tet_visible");
     }
     bool Axes3D::surface_tri_visible(std::size_t i) const {
         return read_back::visible(d->surface_tri, i, "Axes3D::surface_tri_visible");

@@ -532,6 +532,12 @@ namespace sextant {
         std::vector<double> x, y, z, values, levels;
     };
 
+    struct IsosurfaceTetData {
+        std::vector<double> x, y, z, values;
+        std::vector<std::uint32_t> tets; // four indices per tetrahedron, including when generated
+        std::vector<double> levels;
+    };
+
     struct SurfaceTriData {
         std::vector<double> x, y, z;
         // As passed, or the Delaunay triangulation derived from an orientation.
@@ -985,6 +991,25 @@ namespace sextant {
                            std::span<const double> z, std::span<const double> values,
                            std::span<const double> levels, IsosurfaceOptions opts = {});
 
+        // As isosurface(), with values[i] at the point (x[i], y[i], z[i]).
+        // Throws unless all four arrays have the same length (at least four),
+        // coordinates are finite and `tets` holds one or more groups of four
+        // point indices in range, one group per tetrahedron. A NaN value skips
+        // adjoining tetrahedra. Automatic limits use all points.
+        Axes3D& isosurface_tet(std::span<const double> x, std::span<const double> y,
+                               std::span<const double> z, std::span<const double> values,
+                               std::span<const std::uint32_t> tets, std::span<const double> levels,
+                               IsosurfaceOptions opts = {});
+
+        // Without `tets`, compute a Delaunay tetrahedralization once. Coincident
+        // points keep their slots; generated tetrahedra reference only the first
+        // occurrence. isosurface_tet_data() returns the generated indices into the
+        // original arrays. Coplanar input throws. This fills the convex hull;
+        // pass `tets` for a concave domain.
+        Axes3D& isosurface_tet(std::span<const double> x, std::span<const double> y,
+                               std::span<const double> z, std::span<const double> values,
+                               std::span<const double> levels, IsosurfaceOptions opts = {});
+
         // A sheet on a triangulated mesh: vertices (x[i], y[i], z[i]) and `tri`,
         // 3 indices per triangle (row-major, as matplotlib's `triangles`).
         // Throws if a vector is empty or non-finite, the coordinate lengths differ,
@@ -1246,7 +1271,7 @@ namespace sextant {
         Axes3D& set_colorbar_style(ColorbarOptions opts = {});
 
         // As Axes::set_color_cycle(), for bar3d(), surface(), surface_tri(), isosurface(),
-        // scatter3d() and line3d() and the 2D calls on this axes' planes, which
+        // isosurface_tet(), scatter3d(), line3d() and the 2D calls on this axes' planes, which
         // share the cycle. A colormapped object takes the next color without
         // advancing the cycle.
         Axes3D& set_color_cycle(std::vector<Color> colors);
@@ -1315,6 +1340,9 @@ namespace sextant {
         std::size_t isosurface_count() const;
         IsosurfaceData isosurface_data(std::size_t i) const;
 
+        std::size_t isosurface_tet_count() const;
+        IsosurfaceTetData isosurface_tet_data(std::size_t i) const;
+
         std::size_t surface_tri_count() const;
         SurfaceTriData surface_tri_data(std::size_t i) const;
 
@@ -1368,6 +1396,16 @@ namespace sextant {
                                     std::span<const double> y, std::span<const double> z,
                                     std::span<const double> values);
         Axes3D& set_isosurface_levels(std::size_t i, std::span<const double> levels);
+
+        // The struct replaces points, values, tetrahedra and levels. The span
+        // overload keeps the levels and, at the same point count, the tetrahedra.
+        // A changed count runs Delaunay even if the original `tets` were explicit.
+        // set_isosurface_tet_levels() keeps the field and mesh without copying them.
+        Axes3D& set_isosurface_tet_data(std::size_t i, const IsosurfaceTetData& data);
+        Axes3D& set_isosurface_tet_data(std::size_t i, std::span<const double> x,
+                                        std::span<const double> y, std::span<const double> z,
+                                        std::span<const double> values);
+        Axes3D& set_isosurface_tet_levels(std::size_t i, std::span<const double> levels);
 
         Axes3D& set_surface_tri_data(std::size_t i, const SurfaceTriData& data);
 
@@ -1432,6 +1470,7 @@ namespace sextant {
         SurfaceOptions surface_options(std::size_t i) const;
 
         IsosurfaceOptions isosurface_options(std::size_t i) const;
+        IsosurfaceOptions isosurface_tet_options(std::size_t i) const;
         SurfaceTriOptions surface_tri_options(std::size_t i) const;
 
         Scatter3DOptions scatter3d_options(std::size_t i) const;
@@ -1441,6 +1480,7 @@ namespace sextant {
         Axes3D& set_surface_options(std::size_t i, SurfaceOptions opts);
 
         Axes3D& set_isosurface_options(std::size_t i, IsosurfaceOptions opts);
+        Axes3D& set_isosurface_tet_options(std::size_t i, IsosurfaceOptions opts);
         Axes3D& set_surface_tri_options(std::size_t i, SurfaceTriOptions opts);
 
         Axes3D& set_scatter3d_options(std::size_t i, Scatter3DOptions opts);
@@ -1480,6 +1520,8 @@ namespace sextant {
 
         Axes3D& set_isosurface_visible(std::size_t i, bool visible);
         bool isosurface_visible(std::size_t i) const;
+        Axes3D& set_isosurface_tet_visible(std::size_t i, bool visible);
+        bool isosurface_tet_visible(std::size_t i) const;
         Axes3D& set_surface_tri_visible(std::size_t i, bool visible);
         bool surface_tri_visible(std::size_t i) const;
 

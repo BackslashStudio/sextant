@@ -130,6 +130,7 @@ std::optional<RenderSnapshot3D> partition_groups(const RenderSnapshot3D& scene, 
         f(&RenderSnapshot3D::surfaces);
         f(&RenderSnapshot3D::surface_tri);
         f(&RenderSnapshot3D::isosurfaces);
+        f(&RenderSnapshot3D::isosurface_tets);
         f(&RenderSnapshot3D::scatter3d);
         f(&RenderSnapshot3D::lines3d);
         f(&RenderSnapshot3D::quivers3d);
@@ -328,7 +329,8 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
             }
             sd.markers3d       = plan_scatter3d(b.proj, v.scatter3d);
             sd.lines3d         = plan_lines3d(b.proj, v.lines3d);
-            sd.meshes3d        = plan_surface_tri3d(b.proj, v.surface_tri, v.isosurfaces, &level_meshes);
+            sd.meshes3d        = plan_surface_tri3d(b.proj, v.surface_tri, v.isosurfaces, v.isosurface_tets,
+                                                    &level_meshes);
             sd.errbars3d       = plan_errorbars3d(b.proj, v.scatter3d, v.lines3d);
             sd.quivers3d       = plan_quivers3d(b.proj, v.quivers3d);
             // One order across all kinds by Newell's algorithm with splits;

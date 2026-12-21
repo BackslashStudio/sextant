@@ -112,6 +112,7 @@ namespace sextant {
         std::shared_ptr<const IsosurfaceMesh> mesh;
     };
     std::vector<IsosurfaceLevel> isosurface_levels(const IsosurfacePlot& s);
+    std::vector<IsosurfaceLevel> isosurface_levels(const IsosurfaceTetPlot& s);
     float isosurface_shade(Vec3 p, Vec3 n, const Transform3D& tf,
                            const std::array<double, 3>& scale, double shading);
     void surface_tri_draw_order(const IsosurfaceMesh& s, const Projector3D& proj,
@@ -129,7 +130,8 @@ namespace sextant {
 
         // ---- The gradient, for a colormapped mesh or a shaded level -------------
         // On an isosurface, t is the vertex shade and the base colour is fixed.
-        bool isosurface = false;
+        PlotKind source = PlotKind::SurfaceTri;
+        bool isosurface() const { return source != PlotKind::SurfaceTri; }
         Color base{0, 0, 0, 1};
         // The interpolated value is affine in the triangle's plane, so under
         // orthographic one <linearGradient> per triangle is exact. Under
@@ -165,5 +167,6 @@ namespace sextant {
     std::vector<SurfaceTriPolygon> plan_surface_tri3d(const Projector3D& proj,
                                                       const std::vector<SurfaceTriPlot>& meshes,
                                                       const std::vector<IsosurfacePlot>& isosurfaces = {},
+                                                      const std::vector<IsosurfaceTetPlot>& isosurface_tets = {},
                                                       std::vector<std::shared_ptr<const IsosurfaceMesh>>* keep_alive = nullptr);
 } // namespace sextant

@@ -5,6 +5,7 @@
 #include "figure_impl.h"
 #include "widgets/panel_widgets.h"
 #include "style_file.h"
+#include "plot_data_view.h"
 #include "renderer/surface_tri.h"
 
 namespace lt {
@@ -1332,6 +1333,139 @@ namespace lt {
               "Levels: journal never merges across another object or a setter");
     }
 
+    static void test_isosurface_tet_table() {
+        using namespace sextant;
+        auto fig = Figure::create();
+        auto ax = fig->add_subplot3d(1, 1, 1);
+        const double x[]{0, 1, 0, 0}, y[]{0, 0, 1, 0}, z[]{0, 0, 0, 1};
+        const double values[]{0, 0, 0, 2}, levels[]{1};
+        const std::vector<std::uint32_t> tets{2, 0, 1, 3};
+        ax->isosurface_tet(x, y, z, values, tets, levels);
+        const auto frame = detail::FigureAccess::impl(*fig).host_frame();
+        const auto& original = *frame->axes[0].snap3d();
+        const auto tables = collect_plot_data_tables(original);
+        check(tables.size() == 1 && tables[0].kind == PlotKind::IsosurfaceTet && tables[0].rows_fixed &&
+              tables[0].columns.size() == 4 && tables[0].columns[3].values[3] == 2,
+              "isosurface_tet: fixed point rows with a fourth value column");
+        if (tables.empty()) return;
+        auto edited = *frame;
+        auto& dst = *edited.axes[0].snap3d();
+        auto& p = dst.isosurface_tets[0];
+        GLContext context({.width = 320, .height = 260, .title = "layout_test", .visible = false});
+        RenderDevice device;
+        DataRenderer renderer;
+        const auto draw = [&] { return render_figure_rgba(device, renderer, edited, 320, 260); };
+        const auto shown = draw();
+        const auto before = isosurface_levels(p);
+        check(before.size() == 1 && before[0].mesh->face_count() == 1 && isosurface_field_range(p).hi == 2,
+              "isosurface_tet: the original field crosses the level once");
+        const auto& t = tables[0];
+        PlotCellEdit cell{t.kind, t.plot_index, 3, 3, 0.5};
+        cell.id = t.id;
+        cell.seen = t.data_stamp;
+        AxesEdit3D edit, undo;
+        edit.plot_ops.push_back(cell);
+        apply_axes3d_edit(dst, edit, &undo);
+        const auto after = isosurface_levels(p);
+        check(isosurface_field_range(p).hi == 0.5 &&
+              (after.empty() || after[0].mesh->face_count() == 0) && original.isosurface_tets[0].values[3] == 2,
+              "isosurface_tet: a value edit re-extracts without changing the old snapshot");
+        edited.data_generation = next_snapshot_generation();
+        const auto hidden = draw();
+        apply_axes3d_edit(dst, undo);
+        edited.data_generation = next_snapshot_generation();
+        check(render_differs(shown, hidden) && same_render(shown, draw()),
+              "isosurface_tet: a warm renderer drops the edited sheet and draws it again on undo");
+        const auto restored = isosurface_levels(p);
+        check(p.values[3] == 2 && restored.size() == 1 && restored[0].mesh->face_count() == 1,
+              "isosurface_tet: undo restores the value and sheet");
+        // A cell commit and a change of levels can come from the same frame.
+        // Only a program setter, not the other edit, should supersede either.
+        auto& fi = detail::FigureAccess::impl(*fig);
+        IsosurfaceLevelsEdit select{0, std::vector<double>{0.25}, -1, t.kind};
+        select.seen = p.levels_revision();
+        fi.edit_box.update3d(frame->axes[0].slot.index, [&](AxesEdit3D& e) { e.plot_ops = {cell, select}; });
+        FigureEdits inverse;
+        const auto preview = fi.host_frame(&inverse);
+        fi.apply_edits_and_publish();
+        const auto committed = ax->isosurface_tet_data(0);
+        check(preview->axes[0].snap3d()->isosurface_tets[0].levels[0] == 0.25 &&
+              committed.values[3] == 0.5 && committed.levels[0] == 0.25,
+              "isosurface_tet: cell and level edits from one frame both replay");
+        fi.apply_edits(inverse);
+        fi.apply_edits_and_publish();
+        check(ax->isosurface_tet_data(0).values[3] == 2 && ax->isosurface_tet_data(0).levels[0] == 1,
+              "isosurface_tet: undo restores both the point and level on the live axes");
+        cell.column = 0;
+        cell.seen = p.data_stamp;
+        const auto meshes = p.meshes;
+        check(apply_axes3d_data_op(dst, cell).has_value() && p.x[3] == 0.5 && p.tets.get() == tets &&
+              p.meshes != meshes, "isosurface_tet: moving a point refreshes geometry but keeps explicit tets");
+        cell.seen = p.data_stamp;
+        cell.value = std::numeric_limits<double>::quiet_NaN();
+        check(!apply_axes3d_data_op(dst, cell) && p.data_stamp == cell.seen && p.x[3] == 0.5,
+              "isosurface_tet: non-finite positions are refused without invalidation");
+    }
+
+    static void test_isosurface_tet_input() {
+        using namespace sextant;
+        auto fig = Figure::create();
+        auto ax = fig->add_subplot3d(1, 1, 1);
+        const double x[]{0, 1, 0, 0}, y[]{0, 0, 1, 0}, z[]{0, 0, 0, 1};
+        const double values[]{0, 0, 0, 23}, levels[]{1};
+        ax->isosurface_tet(x, y, z, values, levels);
+        auto& fi = detail::FigureAccess::impl(*fig);
+        FigureWindowState st;
+        ImGuiContext* ctx = ImGui::CreateContext();
+        ImGui::SetCurrentContext(ctx);
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(560, 900);
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.Fonts->AddFontDefault();
+        auto frame = [&] {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(520, 860));
+            draw_data_window(*fi.host_frame(), fi.edit_box, st);
+            ImGui::Render();
+        };
+        frame();
+        frame();
+        // Click the last row's value, using the table's actual layout.
+        for (int i = 0; i < ctx->Tables.GetBufSize(); ++i) {
+            const auto* table = ctx->Tables.GetByIndex(i);
+            if (table->ColumnsCount == 5)
+                io.MousePos = ImVec2(table->Columns[4].WorkMinX + 8, (table->RowPosY1 + table->RowPosY2) / 2);
+        }
+        for (bool replace : {false, true}) {
+            io.MouseDown[0] = true;
+            frame();
+            io.MouseDown[0] = false;
+            frame();
+            io.AddInputCharactersUTF8(replace ? "55" : "42");
+            frame();
+            const auto* input = ImGui::GetInputTextState(ImGui::GetActiveID());
+            check(input && std::string(input->TextA.Data) == (replace ? "55" : "42"),
+                  "isosurface_tet: typed value is pending in the active point cell");
+            if (replace) {
+                const double next[]{0, 0, 0, 77};
+                ax->set_isosurface_tet_data(0, x, y, z, next);
+            }
+            fi.apply_edits_and_publish();
+            frame();
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            frame();
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            frame();
+            fi.apply_edits_and_publish();
+            check(ax->isosurface_tet_data(0).values[3] == (replace ? 77 : 42),
+                  replace ? "isosurface_tet: Enter cannot commit old text over a replacement field"
+                          : "isosurface_tet: publishing an unchanged field preserves the active edit");
+        }
+        ImGui::DestroyContext(ctx);
+    }
+
     static void test_isosurface_slider() {
         using namespace sextant;
         auto fig = Figure::create();
@@ -1486,6 +1620,8 @@ namespace lt {
         test_plane_placement_merge();
         test_panel_norm_bounds();
         test_isosurface_replay();
+        test_isosurface_tet_table();
+        test_isosurface_tet_input();
         test_isosurface_slider();
 
         // ---- The tab list: a bar grid on the axes, nothing on plane 0, two

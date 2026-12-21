@@ -464,6 +464,23 @@ std::vector<PlotDataTable> collect_plot_data_tables(const RenderSnapshot3D& snap
         out.push_back(std::move(t));
     }
 
+    // Tetrahedra index the points, so only the individual cells can change.
+    for (std::size_t i = 0; i < snap.isosurface_tets.size(); ++i) {
+        const auto& p = snap.isosurface_tets[i];
+        PlotDataTable t;
+        t.kind = PlotKind::IsosurfaceTet;
+        t.plot_index = static_cast<int>(i);
+        t.data_stamp = p.data_stamp;
+        t.id = p.id;
+        t.label = pick_label(p.opts.name, "isosurface_tet", t.plot_index);
+        t.columns.push_back({"x", p.x.data(), p.x.size()});
+        t.columns.push_back({"y", p.y.data(), p.y.size()});
+        t.columns.push_back({"z", p.z.data(), p.z.size()});
+        t.columns.push_back({"value", p.values.data(), p.values.size()});
+        t.rows_fixed = true;
+        out.push_back(std::move(t));
+    }
+
     push_text_tables(out, snap.texts);
 
     for (std::size_t i = 0; i < snap.planes.size(); ++i) {

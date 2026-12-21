@@ -45,7 +45,8 @@ namespace sextant {
         Pie,                                                  // 2D (Axes::pie()), appended; pick_index = the slice
         Stack,                                                // 2D (stack()), appended; pick_index = the layer
         BarStack,                                             // 2D (bar_stack()), appended; pick_row = the layer, pick_col = the bar
-        Isosurface                                            // 3D; pick_index = the level index
+        Isosurface,                                           // 3D (Axes3D::isosurface()), appended; pick_index = the level index
+        IsosurfaceTet                                         // 3D (Axes3D::isosurface_tet()), appended; pick_index = the level index
     };
 
     // Where an object is now: its kind and its index within the kind, the `i` of
@@ -128,7 +129,7 @@ namespace sextant {
         // fill's segment i, between its points i and i + 1; a heatmap_tri's triangle t
         // (tri[3t] .. tri[3t + 2]); a contour's level index (the line near the press)
         // or a filled contour's band index (level i to i + 1); a pie's slice; a stack's layer;
-        // a bar_stack's flat index (layer * bars + bar); an isosurface's level index;
+        // a bar_stack's flat index (layer * bars + bar); the level index of an isosurface or isosurface_tet;
         // `pick_row`/`pick_col` for those grids (a bar_stack's layer and bar), else -1. `pick_plane` is the
         // plane's ObjectId (Axes3D::plane_index() maps it to the index in
         // plane_at()), or 0 for an object of the axes itself. `pick_index`,

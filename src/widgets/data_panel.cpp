@@ -165,6 +165,9 @@ namespace sextant {
                 ImGui::TableSetupColumn(c.name, ImGuiTableColumnFlags_WidthFixed, 96.0f);
             ImGui::TableHeadersRow();
 
+            // A setter cancels active text instead of committing it to the new
+            // field. Keep the table itself stable so its widths and scroll survive.
+            const auto revision = std::to_string(t.data_stamp);
             ImGuiListClipper clipper;
             clipper.Begin(static_cast<int>(rows));
             while (clipper.Step()) {
@@ -199,6 +202,8 @@ namespace sextant {
                         ImGui::PopID();
                     }
 
+                    ImGui::PushID(revision.c_str());
+                    ImGui::PushID(r);
                     for (int c = 0; c < ncols; ++c) {
                         if (!ImGui::TableSetColumnIndex(c + gutter)) continue;
                         const DataColumn& col = t.columns[c];
@@ -211,7 +216,6 @@ namespace sextant {
                                                 .norm(col.values[r])
                                                 : -1.0f;
                         // TableBeginCell pushes no ID; avoid "##c" collisions.
-                        ImGui::PushID(r);
                         ImGui::PushID(c);
                         double nv;
                         if (edit_cell(col.values[r], fmt, "%.17g", &nv, shade))
@@ -220,8 +224,9 @@ namespace sextant {
                                 static_cast<std::size_t>(r), nv
                             });
                         ImGui::PopID();
-                        ImGui::PopID();
                     }
+                    ImGui::PopID();
+                    ImGui::PopID();
                 }
             }
             ImGui::EndTable();
@@ -2187,7 +2192,10 @@ namespace sextant {
             return enter && std::isfinite(level);
         }
 
-        void draw_levels(const IsosurfacePlot& p, int index, const OpSink& sink) {
+        void draw_levels(const IsosurfacePlot& p, PlotKind kind, int index, const OpSink& sink) {
+            auto replace = [&](std::vector<double> next) {
+                sink(IsosurfaceLevelsEdit{index, std::move(next), -1, kind});
+            };
             const auto& range = isosurface_field_range(p);
             const auto& levels = p.levels;
             const auto add = range.found ? new_level(levels, range.lo, range.hi) : std::nullopt;
@@ -2209,7 +2217,7 @@ namespace sextant {
                     if (value != levels[i]) {
                         auto next = levels.get();
                         next[i] = value;
-                        sink(IsosurfaceLevelsEdit{index, std::move(next)});
+                        replace(std::move(next));
                     }
                 }
                 ImGui::EndDisabled();
@@ -2218,7 +2226,7 @@ namespace sextant {
                 if (ImGui::Button("Remove")) {
                     auto next = levels.get();
                     next.erase(next.begin() + static_cast<std::ptrdiff_t>(i));
-                    sink(IsosurfaceLevelsEdit{index, std::move(next)});
+                    replace(std::move(next));
                 }
                 ImGui::EndDisabled();
                 ImGui::PopID();
@@ -2227,38 +2235,53 @@ namespace sextant {
             if (ImGui::Button("Add level") && add) {
                 auto next = levels.get();
                 next.insert(std::lower_bound(next.begin(), next.end(), *add), *add);
-                sink(IsosurfaceLevelsEdit{index, std::move(next)});
+                replace(std::move(next));
             }
             ImGui::EndDisabled();
             ImGui::PopID();
         }
 
-        void draw_isosurface_tab(DataPanelState& st, FigureEditBox& edit_box, int idx, int index,
-                                 const IsosurfacePlot& p, const OpSink& sink) {
+        template <class Plot>
+        void draw_isosurface_summary(const Plot& p) {
+            if constexpr (requires { p.tets; }) {
+                if (!section("Topology", true)) return;
+                ImGui::Text("Tetrahedra: %zu", p.tets.size() / 4);
+            } else {
+                ImGui::Text("Grid: %zu x %zu x %zu", p.x.size(), p.y.size(), p.z.size());
+            }
             const auto& range = isosurface_field_range(p);
-            ImGui::Text("Grid: %zu x %zu x %zu", p.x.size(), p.y.size(), p.z.size());
             if (range.found) ImGui::Text("Value range: %.6g to %.6g", range.lo, range.hi);
             else ImGui::TextDisabled("No finite values");
             const auto drawn = object_shown(p) ? isosurface_levels(p) : std::vector<IsosurfaceLevel>{};
             auto it = drawn.begin();
             for (double level : p.levels) {
                 if (it != drawn.end() && it->level == level) {
-                    ImGui::Text("%.6g: %zu triangles", level, it->mesh->face_count());
+                    const auto faces = it->mesh->face_count();
+                    ImGui::Text("%.6g: %zu %s", level, faces, faces == 1 ? "triangle" : "triangles");
                     ++it;
                 } else {
                     ImGui::TextDisabled("%.6g: 0 triangles drawn (%s)", level, object_shown(p) ? "masked" : "hidden");
                 }
             }
+        }
+
+        template <class Plot>
+        void draw_isosurface_tab(DataPanelState& st, FigureEditBox& edit_box, int idx, int index,
+                                 const Plot& p, const OpSink& sink) {
+            draw_isosurface_summary(p);
             if (!section("Appearance", true)) return;
-            auto& o = st.isosurfaces_local[static_cast<std::size_t>(index)];
+            constexpr bool tet = requires { p.tets; };
+            auto& local = tet ? st.isosurface_tets_local : st.isosurfaces_local;
+            auto& o = local[static_cast<std::size_t>(index)];
             auto push = [&] {
                 edit_box.update3d(idx, [&](AxesEdit3D& e) {
-                    for (auto er = e.isosurfaces.rbegin(); er != e.isosurfaces.rend(); ++er)
+                    auto& edits = tet ? e.isosurface_tets : e.isosurfaces;
+                    for (auto er = edits.rbegin(); er != edits.rend(); ++er)
                         if (er->plot_index == index) {
                             er->opts = o;
                             return;
                         }
-                    e.isosurfaces.push_back({index, o});
+                    edits.push_back({index, o});
                 });
             };
             visible_toggle(o.visible, push);
@@ -2291,7 +2314,7 @@ namespace sextant {
             }
             if (o.colormap && o.vmin == o.vmax)
                 ImGui::TextDisabled("vmin == vmax: coloured over the field's own range.");
-            draw_levels(p, index, sink);
+            draw_levels(p, tet ? PlotKind::IsosurfaceTet : PlotKind::Isosurface, index, sink);
         }
 
         // A mesh's topology, read only (editing it would re-mesh). Shown so the face
@@ -2869,7 +2892,8 @@ namespace sextant {
         // (plane index -1).
         const RenderSnapshot* cur2d = cur->snap2d() ? selected_layer(ctx.selection, *cur) : nullptr;
         const RenderSnapshot3D* cur3d = cur->snap3d();
-        if (cur3d && cur3d->isosurfaces.empty() && cur3d->planes.empty() && cur3d->bars3d.empty() && cur3d->surfaces.empty()
+        if (cur3d && cur3d->isosurfaces.empty() && cur3d->isosurface_tets.empty()
+            && cur3d->planes.empty() && cur3d->bars3d.empty() && cur3d->surfaces.empty()
             && cur3d->scatter3d.empty() && cur3d->lines3d.empty()
             && cur3d->surface_tri.empty() && cur3d->texts.empty() && cur3d->quivers3d.empty()) {
             ImGui::TextDisabled("3D axes: no plot data.");
@@ -2896,12 +2920,12 @@ namespace sextant {
         // One op sink per table. The lane depends on the slot's kind, not the
         // plane index (a 3D axes' own objects use plane -1 too).
         const bool is3d = (cur3d != nullptr);
-        auto sink_for = [&edit_box, idx, is3d, &st, &requests](const PlotDataTable& t) -> OpSink {
+        auto sink_for = [&edit_box, idx, is3d, &st, &requests](const PlotDataTable& t,
+                                                              unsigned long long seen) -> OpSink {
             // A bound object's cell edits go back to the host; its structural
             // edits (the controls are disabled) are dropped; the rest apply.
             if (st.is_bound(t.id)) {
-                return [&edit_box, idx, is3d, &requests, id = t.id, plane_index = t.plane_index,
-                        seen = t.data_stamp](PlotDataOp op) {
+                return [&edit_box, idx, is3d, &requests, id = t.id, plane_index = t.plane_index, seen](PlotDataOp op) {
                     if (const auto* c = std::get_if<PlotCellEdit>(&op)) {
                         requests.push_back({id, c->kind, c->column, c->element, c->value, plane_index});
                         return;
@@ -2916,7 +2940,6 @@ namespace sextant {
                     else edit_box.update(idx, [&](AxesEdit& e) { e.plot_ops.push_back(std::move(op)); });
                 };
             }
-            const unsigned long long seen = t.data_stamp;
             if (!is3d)
                 return [&edit_box, idx, seen](PlotDataOp op) {
                     std::visit([seen](auto& o) { o.seen = seen; }, op);
@@ -2984,7 +3007,7 @@ namespace sextant {
                         const std::size_t k = static_cast<std::size_t>(t.plot_index);
                         return cur3d && t.plot_index >= 0 && k < v.size() ? &v[k] : nullptr;
                     };
-                    const OpSink sink = sink_for(t);
+                    const OpSink sink = sink_for(t, t.data_stamp);
                     if (t.kind == PlotKind::Isosurface) {
                         draw_isosurface_tab(st, edit_box, idx, t.plot_index, *obj(cur3d->isosurfaces), sink);
                         ImGui::EndTabItem();
@@ -3012,7 +3035,11 @@ namespace sextant {
                     else if (t.kind == PlotKind::SurfaceTri)
                         draw_surface_tri_appearance(st, edit_box, idx, t.plot_index,
                                                     cur3d ? obj(cur3d->surface_tri) : nullptr);
-                    else if (t.kind == PlotKind::Quiver3D)
+                    else if (t.kind == PlotKind::IsosurfaceTet) {
+                        const auto& p = *obj(cur3d->isosurface_tets);
+                        // Level setters supersede slider edits, not point edits.
+                        draw_isosurface_tab(st, edit_box, idx, t.plot_index, p, sink_for(t, p.levels_revision()));
+                    } else if (t.kind == PlotKind::Quiver3D)
                         draw_quiver3d_appearance(st, edit_box, idx, t.plot_index,
                                                  cur3d ? obj(cur3d->quivers3d) : nullptr);
                     else {

@@ -1040,8 +1040,9 @@ namespace sextant {
                         });
                     break;
                 }
-                case PlotKind::Isosurface: {
-                    const auto& opts = snap.isosurfaces[r.index].opts;
+                case PlotKind::Isosurface:
+                case PlotKind::IsosurfaceTet: {
+                    const auto& opts = snap.isosurface_at(r.kind, r.index).opts;
                     if (keyed(opts) && !opts.colormap)
                         entries.push_back({*opts.color, opts.name, LegendKind::Bar, LineStyle::Solid});
                     break;

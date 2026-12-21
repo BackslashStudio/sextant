@@ -34,7 +34,7 @@ namespace sextant {
 // holds none). Append new kinds to keep values stable.
 enum class PlotKind { Line, Scatter, Bar, Heatmap, ScatterZ, Bar3D, Surface, Scatter3D, Line3D,
                       SurfaceTri, Text, AxLine, AxSpan, Fill, Quiver, Poly, Circle, Wedge, HeatmapTri,
-                      Contour, Quiver3D, Pie, Stack, BarStack, Isosurface };
+                      Contour, Quiver3D, Pie, Stack, BarStack, Isosurface, IsosurfaceTet };
 
 // A plot object's (or a plane's) identity, the public ObjectId
 // (sextant/object_id.h): kept by set_*_data(), unchanged by
@@ -512,7 +512,11 @@ inline ValueColoring surface_coloring(const SurfacePlot& s) {
 // Snapshots of the same field can render simultaneously, including a
 // vector export without a GL context. Share only immutable data-space meshes.
 struct IsosurfaceMesh;
+inline unsigned long long next_snapshot_generation();
 struct IsosurfaceMeshes {
+    // A panel cell edit changes the field seen by the GPU, but must not
+    // supersede other journal entries as a program data setter would.
+    const unsigned long long field_stamp = next_snapshot_generation();
     std::mutex mutex;
     std::size_t extractions = 0; // across all renderers and vector exports of this field
     std::map<double, std::weak_ptr<const IsosurfaceMesh>> levels;
@@ -523,8 +527,7 @@ struct IsosurfaceMeshes {
     } linear, positive;
 };
 
-// The stamp names the field, not the selection of levels. A level edit
-// leaves all the other levels' extracted meshes reusable.
+// A level edit leaves the field and the other levels' meshes reusable.
 struct IsosurfacePlot {
     CowVec<double> x, y, z, values, levels;
     IsosurfaceOptions opts{.color = Color::Blue};
@@ -537,6 +540,18 @@ struct IsosurfacePlot {
     unsigned long long zorder_stamp = 0;
     unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
+
+struct IsosurfaceTetPlot : IsosurfacePlot {
+    CowVec<std::uint32_t> tets;
+};
+
+// Keep the concrete field type for extraction and the per-kind index for picks.
+template <class F>
+void for_each_isosurface(const std::vector<IsosurfacePlot>& grids,
+                         const std::vector<IsosurfaceTetPlot>& tets, F&& visit) {
+    for (std::size_t i = 0; i < grids.size(); ++i) visit(grids[i], i, PlotKind::Isosurface);
+    for (std::size_t i = 0; i < tets.size(); ++i) visit(tets[i], i, PlotKind::IsosurfaceTet);
+}
 
 // Scanning a volume on every orbit or slider frame would defeat the mesh cache.
 inline const IsosurfaceMeshes::Range& isosurface_field_range(const IsosurfacePlot& s, bool positive = false) {
@@ -1326,6 +1341,10 @@ struct RenderSnapshot3D {
     std::vector<Line3DPlot> lines3d;
     std::vector<SurfaceTriPlot> surface_tri;
     std::vector<IsosurfacePlot> isosurfaces;
+    std::vector<IsosurfaceTetPlot> isosurface_tets;
+    const IsosurfacePlot& isosurface_at(PlotKind kind, std::size_t index) const {
+        return kind == PlotKind::IsosurfaceTet ? isosurface_tets[index] : isosurfaces[index];
+    }
     std::vector<TextPlot> texts;
     std::vector<Quiver3DPlot> quivers3d;
     // In insertion order; draw order is resolved per frame, this only breaks ties.
@@ -1415,6 +1434,7 @@ inline std::optional<ObjectLocation> to_location(const std::optional<ObjectRef>&
         case PlotKind::Stack:     k = PickKind::Stack;     break;
         case PlotKind::BarStack:  k = PickKind::BarStack;  break;
         case PlotKind::Isosurface:k = PickKind::Isosurface;break;
+        case PlotKind::IsosurfaceTet: k = PickKind::IsosurfaceTet; break;
         case PlotKind::Text: case PlotKind::AxLine: case PlotKind::AxSpan: return std::nullopt;
     }
     return ObjectLocation{ k, r->index };
@@ -1429,7 +1449,7 @@ inline constexpr PlotKind kPlotKinds2D[] = { PlotKind::Line, PlotKind::Scatter, 
 inline constexpr PlotKind kPlotKinds3D[] = { PlotKind::Bar3D, PlotKind::Surface,
                                              PlotKind::Scatter3D, PlotKind::Line3D,
                                              PlotKind::SurfaceTri, PlotKind::Text,
-                                             PlotKind::Quiver3D, PlotKind::Isosurface };
+                                             PlotKind::Quiver3D, PlotKind::Isosurface, PlotKind::IsosurfaceTet };
 
 // Calls `f` with the vector holding `kind` in a 2D holder (RenderSnapshot,
 // Axes::Impl, a plane's sheet) and returns its result, or `none` for a kind
@@ -1471,6 +1491,7 @@ R with_kind(S& s, PlotKind kind, F&& f, R none) {
         case PlotKind::Line3D:     return f(s.lines3d);
         case PlotKind::SurfaceTri: return f(s.surface_tri);
         case PlotKind::Isosurface: return f(s.isosurfaces);
+        case PlotKind::IsosurfaceTet: return f(s.isosurface_tets);
         case PlotKind::Text:       return f(s.texts);
         case PlotKind::Quiver3D:   return f(s.quivers3d);
         default:                   return none;
@@ -1574,7 +1595,7 @@ using PlotObject2D = std::variant<LinePlot, ScatterPlot, BarPlot, HeatmapPlot, S
                                   PolyPlot, CirclePlot, WedgePlot, HeatmapTriPlot, ContourPlot, PiePlot,
                                   StackPlot, BarStackPlot>;
 using PlotObject3D = std::variant<Bar3DPlot, SurfacePlot, Scatter3DPlot, Line3DPlot,
-                                  SurfaceTriPlot, TextPlot, Quiver3DPlot, IsosurfacePlot>;
+                                  SurfaceTriPlot, TextPlot, Quiver3DPlot, IsosurfacePlot, IsosurfaceTetPlot>;
 template <class Object>
 struct RemovedObject {
     std::size_t index = 0;
@@ -1813,13 +1834,14 @@ std::vector<LayerRef> layered_draw_order(std::span<const S* const> layers) {
 inline std::vector<ObjectRef> call_order(const RenderSnapshot3D& s) {
     std::vector<objects_detail::OrderKey> keys;
     keys.reserve(s.bars3d.size() + s.surfaces.size() + s.scatter3d.size() + s.lines3d.size()
-                 + s.surface_tri.size() + s.quivers3d.size() + s.isosurfaces.size());
+                 + s.surface_tri.size() + s.quivers3d.size() + s.isosurfaces.size() + s.isosurface_tets.size());
     objects_detail::add_order_keys(keys, PlotKind::Bar3D, s.bars3d);
     objects_detail::add_order_keys(keys, PlotKind::Surface, s.surfaces);
     objects_detail::add_order_keys(keys, PlotKind::Scatter3D, s.scatter3d);
     objects_detail::add_order_keys(keys, PlotKind::Line3D, s.lines3d);
     objects_detail::add_order_keys(keys, PlotKind::SurfaceTri, s.surface_tri);
     objects_detail::add_order_keys(keys, PlotKind::Isosurface, s.isosurfaces);
+    objects_detail::add_order_keys(keys, PlotKind::IsosurfaceTet, s.isosurface_tets);
     objects_detail::add_order_keys(keys, PlotKind::Quiver3D, s.quivers3d);
     return objects_detail::sorted_refs(keys);
 }
@@ -2065,8 +2087,9 @@ inline std::vector<ColorbarRequest> find_colorbar_requests(const RenderSnapshot3
                 add(sp.opts, lo, hi);
                 break;
             }
-            case PlotKind::Isosurface: {
-                const auto& s = snap.isosurfaces[r.index];
+            case PlotKind::Isosurface:
+            case PlotKind::IsosurfaceTet: {
+                const auto& s = snap.isosurface_at(r.kind, r.index);
                 if (!s.opts.colorbar || !s.opts.colormap) break;
                 const auto vc = isosurface_coloring(s);
                 add(s.opts, vc.vmin, vc.vmax);

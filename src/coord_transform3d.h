@@ -199,7 +199,8 @@ namespace sextant {
                                      const std::array<std::optional<double>, 3>& pins = {},
                                      const std::vector<Quiver3DPlot>& quivers = {},
                                      const std::array<AxisScale, 3>& scales = {},
-                                     const std::vector<IsosurfacePlot>& isosurfaces = {}) {
+                                     const std::vector<IsosurfacePlot>& isosurfaces = {},
+                                     const std::vector<IsosurfaceTetPlot>& isosurface_tets = {}) {
         // Into scale space; NaN (skipped by std::min/max as a second argument)
         // where the scale has no place for v.
         const auto f = [&scales](int a, double v) { return scales[static_cast<std::size_t>(a)].fwd_strict(v); };
@@ -324,12 +325,12 @@ namespace sextant {
         }
 
         // The sample domain stays fixed as the selected levels change.
-        for (const auto& s: isosurfaces) {
-            if (!object_shown(s)) continue;
+        for_each_isosurface(isosurfaces, isosurface_tets, [&](const IsosurfacePlot& s, std::size_t, PlotKind) {
+            if (!object_shown(s)) return;
             for (double x: s.x) grow(0, x);
             for (double y: s.y) grow(1, y);
             for (double z: s.z) grow(2, z);
-        }
+        });
 
         // A 3D quiver: both ends of every arrow drawn (its width and head depend
         // on the box, so they are not included).
