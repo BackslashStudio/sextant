@@ -1118,6 +1118,40 @@ static void test_isosurface() {
     std::printf("\n");
 }
 
+// Scattered points meshed by Delaunay: two merging blobs, inner level colormapped
+// against the outer. Hover a shell for x, y, z and its level. Data > Levels moves
+// a shell; Data > the point table changes a value (the shell re-extracts) or a
+// position (the points move, the tetrahedra stay). Rotating shows the surface
+// smooth (normals from the field), with no gaps across tetrahedra.
+static void test_isosurface_tet() {
+    auto fig = sextant::Figure::create({.width = 680, .height = 760,
+        .title = "sextant - isosurface_tet", .panel_width = 360});
+    auto ax = fig->add_subplot3d(1, 1, 1);
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> u(-1.0, 1.0);
+    std::vector<double> x, y, z, field;
+    for (int n = 0; n < 6000; ++n) {
+        const double px = u(rng), py = u(rng), pz = u(rng);
+        const auto blob = [&](double cx) {
+            const double dx = px - cx;
+            return std::exp(-(dx*dx + py*py + pz*pz) / 0.18);
+        };
+        x.push_back(px), y.push_back(py), z.push_back(pz);
+        field.push_back(blob(-0.4) + blob(0.4));
+    }
+    const double levels[]{0.35, 0.8};
+    ax->isosurface_tet(x, y, z, field, levels, {.colormap = true, .cmap = sextant::Colormap::Viridis,
+        .name = "two blobs", .alpha = 0.6f});
+    ax->set_title("hover a shell; Data > Levels / point table");
+    fig->show(true);
+    if (fig->is_open()) fig->refresh(); // drain panel edits before caller-side export and read-back
+    savefig_and_check_memory(fig, "test_isosurface_tet");
+    std::printf("isosurface_tet: %zu points, %zu tetrahedra, levels:", x.size(),
+                ax->isosurface_tet_data(0).tets.size() / 4);
+    for (double level : ax->isosurface_tet_data(0).levels) std::printf(" %.8g", level);
+    std::printf("\n");
+}
+
 // 3. Non-blocking show — window runs in background while main thread continues
 [[maybe_unused]] static void part_nonblocking() {
     constexpr int N = 100;
@@ -4449,6 +4483,7 @@ int main(int argc, char** argv) {
         {"surface", test_surface},
         {"surface_tri", test_surface_tri},
         {"isosurface", test_isosurface},
+        {"isosurface_tet", test_isosurface_tet},
         {"line3d", test_line3d},
         {"scatter3d", test_scatter3d},
         {"norm3d", test_norm3d},
