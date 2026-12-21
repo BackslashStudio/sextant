@@ -182,6 +182,8 @@ namespace sextant {
     struct IsosurfaceOptions {
         // One color across levels. Unset: see SurfaceOptions::color.
         std::optional<Color> color;
+        // Color each level by `cmap` at the level's value through vmin/vmax and
+        // `norm` instead; a level the norm cannot map is not drawn.
         bool colormap = false;
         Colormap cmap = Colormap::Viridis;
         float vmin = 0.0f, vmax = 0.0f; // equal: the field's finite range
@@ -984,7 +986,8 @@ namespace sextant {
         // One surface per level of a scalar field. Unlike contour(), x varies
         // slowest: values[(i * y.size() + j) * z.size() + k] at (x[i], y[j], z[k]).
         // Each axis must be finite and strictly monotone either way, with at least
-        // two samples. A NaN skips adjoining cells. Levels must be finite and
+        // two samples, and `values` must hold x.size() * y.size() * z.size()
+        // samples. A NaN skips adjoining cells. Levels must be finite and
         // nonempty; they are sorted and duplicates removed. A level outside the
         // field draws nothing. Automatic limits use the whole grid.
         Axes3D& isosurface(std::span<const double> x, std::span<const double> y,
