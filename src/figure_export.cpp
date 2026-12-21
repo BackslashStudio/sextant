@@ -16,6 +16,7 @@
 #include "rich_text.h"
 #include <glad/glad.h>
 #include <algorithm>
+#include <deque>
 #include <map>
 #include <optional>
 #include <set>
@@ -123,15 +124,7 @@ struct SvgGroup {
 // vector plots in the painter, never a polygon per cell of a raster mesh.
 using SvgGroups = std::map<int, SvgGroup>;
 std::optional<RenderSnapshot3D> partition_groups(const RenderSnapshot3D& scene, std::size_t i,
-                                               const SvgModes& modes, SvgGroups& groups, SvgSaveReport* report) {
-    // Until the painter supports isosurfaces, their whole depth group needs
-    // GL, including objects visited before the isosurface itself.
-    for (const auto& s : scene.isosurfaces) {
-        const int z = s.opts.zorder;
-        if (object_shown(s) && modes.resolve(i, z).vector && groups.try_emplace(z).second)
-            svg_warning(report, "SVG: subplot " + std::to_string(i + 1) + ": rasterized zorder " +
-                                std::to_string(z) + " because it contains an isosurface");
-    }
+                                               const SvgModes& modes, SvgGroups& groups) {
     const auto visit = [&](auto f) {
         f(&RenderSnapshot3D::bars3d);
         f(&RenderSnapshot3D::surfaces);
@@ -150,7 +143,7 @@ std::optional<RenderSnapshot3D> partition_groups(const RenderSnapshot3D& scene, 
             }
             const int z = plot.opts.zorder;
             const auto mode = modes.resolve(i, z);
-            if (mode.vector && !groups.contains(z)) continue;
+            if (mode.vector) continue;
             auto& group = groups[z];
             group.dpi = mode.dpi;
             (group.data.*member).push_back(plot);
@@ -302,6 +295,11 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
     fd.suptitle_opts = fsnap.suptitle_opts;
     fd.axes.reserve(fsnap.axes.size());
     std::map<std::size_t, SvgGroups> pending;
+    // Mesh and line gradients borrow their norms until svg_document().
+    // Keep mixed scenes at stable addresses, and their levels available
+    // to other draws for the lifetime of this export.
+    std::deque<RenderSnapshot3D> vector_scenes;
+    std::vector<std::shared_ptr<const IsosurfaceMesh>> level_meshes;
 
     for (std::size_t i = 0; i < fsnap.axes.size(); ++i) {
         SvgAxesData sd;
@@ -314,12 +312,9 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
             const Box3DLayout& b = *sd.layout.box3d;
             sd.box3d           = plan_box3d(b.proj, *s3, b.xticks, b.yticks, b.zticks, b.minors);
             SvgGroups groups;
-            const auto vectors = force_vector ? std::nullopt : partition_groups(*s3, i, modes, groups, report);
-            if (force_vector && any_shown(s3->isosurfaces))
-                svg_warning(report, "SVG: subplot " + std::to_string(i + 1) +
-                                    ": omitted isosurfaces because rasterization is unavailable");
+            auto vectors = force_vector ? std::nullopt : partition_groups(*s3, i, modes, groups);
             if (!groups.empty()) pending.emplace(i, std::move(groups));
-            const auto& v = vectors ? *vectors : *s3;
+            const auto& v = vectors ? vector_scenes.emplace_back(std::move(*vectors)) : *s3;
             sd.bars3d          = plan_bars3d(b.proj, v.bars3d);
             sd.surfaces3d      = plan_surfaces3d(b.proj, v.surfaces);
             sd.planes3d        = plan_planes3d(b.proj, v.planes, {
@@ -333,7 +328,7 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
             }
             sd.markers3d       = plan_scatter3d(b.proj, v.scatter3d);
             sd.lines3d         = plan_lines3d(b.proj, v.lines3d);
-            sd.meshes3d        = plan_surface_tri3d(b.proj, v.surface_tri);
+            sd.meshes3d        = plan_surface_tri3d(b.proj, v.surface_tri, v.isosurfaces, &level_meshes);
             sd.errbars3d       = plan_errorbars3d(b.proj, v.scatter3d, v.lines3d);
             sd.quivers3d       = plan_quivers3d(b.proj, v.quivers3d);
             // One order across all kinds by Newell's algorithm with splits;

@@ -2008,12 +2008,13 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
                           p.fill, p.stroke, p.stroke_width);
                 break;
             }
+            case ScenePaint::Kind::Isosurface:
             case ScenePaint::Kind::Mesh: {
                 if (s.index >= d.meshes3d.size()) break;
                 const SurfaceTriPolygon& p = d.meshes3d[s.index];
                 const std::vector<float>& ring = s.xy.empty() ? p.xy : s.xy;
                  // Wireframe edge or flat mesh: the ordinary ring, `p.filled`.
-                if (!p.filled || !p.colormapped || (p.gx == 0.0f && p.gy == 0.0f)) {
+                if (!p.filled || (p.gx == 0.0f && p.gy == 0.0f)) {
                     emit_ring(ring, p.filled, p.fill, p.stroke, p.stroke_width);
                     break;
                 }
@@ -2050,7 +2051,7 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
                   << "\" gradientUnits=\"userSpaceOnUse\""
                   << " x1=\"" << x1 << "\" y1=\"" << y1
                   << "\" x2=\"" << x2 << "\" y2=\"" << y2 << "\">\n";
-                const uint8_t* lut = colormaps::get(p.cmap);
+                const uint8_t* lut = p.isosurface ? nullptr : colormaps::get(p.cmap);
                 if (p.vc.kind != ColorNorm::Kind::Linear) {
                     // The fit carries the value; along the axis it is
                     // (A + B f) / (C + D f).
@@ -2071,11 +2072,18 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
                     const float num = p.na + p.nx * sx + p.ny * sy;
                     const float den = p.wa + p.wx * sx + p.wy * sy;
                     const float t = den != 0.0f ? num / den : 0.0f;
-                    const int e = colormaps::index(t, p.cmap.is_cyclic());
-                     // Look up, then shade (the shader's order).
-                    const Color c{ lut[e * 4]     / 255.0f * p.shade,
-                                   lut[e * 4 + 1] / 255.0f * p.shade,
-                                   lut[e * 4 + 2] / 255.0f * p.shade, 1.0f };
+                    // Mesh: varying lookup, flat shade. Level: fixed lookup,
+                    // varying shade. Opacity belongs to the polygon in both.
+                    Color c = p.base;
+                    float shade = t;
+                    if (lut) {
+                        const auto* rgb = lut + 4 * colormaps::index(t, p.cmap.is_cyclic());
+                        c = {rgb[0] / 255.0f, rgb[1] / 255.0f, rgb[2] / 255.0f, 1};
+                        shade = p.shade;
+                    }
+                    c.r *= shade;
+                    c.g *= shade;
+                    c.b *= shade;
                     o << "    <stop offset=\"" << f << "\" stop-color=\""
                       << rgb(c) << "\"/>\n";
                 }

@@ -3607,8 +3607,15 @@ void main() {
     // Two phases per group. Keep the original plot indices: they name the
     // GPU caches, even when only one plot of a kind is in this group.
     // -------------------------------------------------------------------------
+    struct DataRenderer::IsosurfaceDraw {
+        IsosurfaceCache* cache;
+        Color color;
+        float shading;
+    };
+
     struct DataRenderer::SceneOrder {
-        std::vector<std::size_t> planes, bars, surfaces, meshes, isosurfaces, clouds, paths, errors, fields;
+        std::vector<std::size_t> planes, bars, surfaces, meshes, clouds, paths, errors, fields;
+        std::vector<IsosurfaceDraw> isosurfaces;
         bool planes_only() const {
             return bars.empty() && surfaces.empty() && meshes.empty() && isosurfaces.empty()
                 && clouds.empty() && paths.empty() && errors.empty() && fields.empty();
@@ -3640,7 +3647,24 @@ void main() {
         collect(snap.bars3d, &SceneOrder::bars, bar3d_translucent);
         collect(snap.surfaces, &SceneOrder::surfaces, surface_translucent);
         collect(snap.surface_tri, &SceneOrder::meshes, surface_tri_translucent);
-        collect(snap.isosurfaces, &SceneOrder::isosurfaces, [](const auto&) { return false; });
+        // Resolve each level once, not once per peel layer. The unpeeled
+        // fallback orders levels individually alongside ordinary meshes.
+        for (const auto& s : snap.isosurfaces) {
+            if (!object_shown(s)) continue;
+            for (const auto& [level, color, mesh] : isosurface_levels(s)) {
+                auto [it, added] = isosurface_cache_.try_emplace({s.data_stamp, level});
+                auto& c = it->second;
+                c.used = true;
+                if (added) {
+                    c.mesh = mesh;
+                    ++isosurface_extractions_;
+                }
+                if (c.mesh->tri.empty()) continue;
+                auto& g = groups[s.opts.zorder];
+                auto& pass = color.a < 1 ? g.translucent : g.opaque;
+                pass.isosurfaces.push_back({&c, color, std::clamp(s.opts.shading, 0.0f, 1.0f)});
+            }
+        }
         collect(snap.scatter3d, &SceneOrder::clouds, scatter3d_translucent);
         collect(snap.lines3d, &SceneOrder::paths, line3d_translucent);
         collect(snap.quivers3d, &SceneOrder::fields, quiver3d_translucent);
@@ -3717,7 +3741,7 @@ void main() {
         draw_bars3d(snap.bars3d, proj, pr, win_w, win_h, order.bars);
         draw_surfaces3d(snap.surfaces, proj, pr, win_w, win_h, order.surfaces);
         draw_surface_tri3d(snap.surface_tri, proj, pr, win_w, win_h, order.meshes);
-        draw_isosurfaces(snap.isosurfaces, proj, pr, win_w, win_h, order.isosurfaces);
+        draw_isosurfaces(order.isosurfaces, proj, pr, win_w, win_h);
         draw_scatter3d(snap.scatter3d, proj, pr, win_w, win_h, order.clouds);
         draw_lines3d(snap.lines3d, proj, pr, win_w, win_h, order.paths);
         draw_errorbars3d(snap, proj, pr, win_w, win_h, pass, order.errors);
@@ -3728,7 +3752,7 @@ void main() {
                                      const PlotRect& pr, float win_w, float win_h, const SceneOrder& order) {
         // ---- Phase 2: all translucent objects far to near (exact only
         // for objects separated in depth).
-        enum class Kind { Plane, Bar, Surface, Mesh, Scatter, Line, ErrorBar, Quiver };
+        enum class Kind { Plane, Bar, Surface, Mesh, Isosurface, Scatter, Line, ErrorBar, Quiver };
         struct Item {
             Kind kind;
             std::size_t index;
@@ -3736,7 +3760,8 @@ void main() {
         };
         std::vector<Item> list;
         list.reserve(order.planes.size() + order.bars.size() + order.surfaces.size() + order.meshes.size() +
-                     order.clouds.size() + order.paths.size() + order.errors.size() + order.fields.size());
+                     order.isosurfaces.size() + order.clouds.size() + order.paths.size() + order.errors.size() +
+                     order.fields.size());
 
         for (auto i : order.planes)
             list.push_back({Kind::Plane, i, plane_distance(snap.planes[i], proj)});
@@ -3746,6 +3771,8 @@ void main() {
             list.push_back({Kind::Surface, i, surface_plot_distance(snap.surfaces[i], proj)});
         for (auto i : order.meshes)
             list.push_back({Kind::Mesh, i, surface_tri_plot_distance(snap.surface_tri[i], proj)});
+        for (std::size_t i = 0; i < order.isosurfaces.size(); ++i)
+            list.push_back({Kind::Isosurface, i, surface_tri_plot_distance(*order.isosurfaces[i].cache->mesh, proj)});
         for (auto i : order.clouds)
             list.push_back({Kind::Scatter, i, scatter3d_plot_distance(snap.scatter3d[i], proj)});
         for (auto i : order.paths)
@@ -3781,6 +3808,9 @@ void main() {
                     break;
                 case Kind::Mesh:
                     draw_surface_tri3d(snap.surface_tri, proj, pr, win_w, win_h, run);
+                    break;
+                case Kind::Isosurface:
+                    for (auto k : run) draw_isosurfaces({&order.isosurfaces[k], 1}, proj, pr, win_w, win_h);
                     break;
                 case Kind::Scatter:
                     draw_scatter3d(snap.scatter3d, proj, pr, win_w, win_h, run);
@@ -4535,120 +4565,91 @@ void main() {
         return true;
     }
 
-    namespace {
-        // A gradient is a covector: take the inverse transpose of the local
-        // data-to-box transform, including each nonlinear scale's derivative.
-        double inverse_slope(const AxisScale& scale, double v) {
-            if (scale.linear()) return 1.0;
-            if (scale.kind == Scale::Log) return v * std::log(scale.base);
-            if (std::abs(v) <= scale.linthresh) return (1.0 - 1.0 / scale.base) / scale.linscale;
-            return std::abs(v) * std::log(scale.base) / scale.linthresh;
-        }
-
-        float isosurface_shade(Vec3 p, Vec3 n, const Transform3D& tf,
-                               const std::array<double, 3>& scale, double shading) {
-            const Vec3 normal{n.x * inverse_slope(tf.xs, p.x) / scale[0],
-                              n.y * inverse_slope(tf.ys, p.y) / scale[1],
-                              n.z * inverse_slope(tf.zs, p.z) / scale[2]};
-            const double len = std::hypot(normal.x, normal.y, normal.z);
-            if (!(len > 0) || !std::isfinite(len)) return 1.0f;
-            const double light = std::abs(dot(normal, normalize(kBar3DLight))) / len;
-            return static_cast<float>(std::clamp(1.0 - shading * (1.0 - light), 0.0, 1.0));
-        }
-    }
-
-    void DataRenderer::draw_isosurfaces(const std::vector<IsosurfacePlot>& plots, const Projector3D& proj,
-                                         const PlotRect& pr, float win_w, float win_h,
-                                         std::span<const std::size_t> order) {
-        if (order.empty()) return;
+    void DataRenderer::draw_isosurfaces(std::span<const IsosurfaceDraw> levels, const Projector3D& proj,
+                                         const PlotRect& pr, float win_w, float win_h) {
+        if (levels.empty()) return;
         begin_pass(pr, win_h);
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
-        glDepthMask(GL_TRUE);
-        glUseProgram(bar3d_program_);
+        const auto& u = peel_.active ? peel_bar3d_u_ : bar3d_u_;
+        glUseProgram(peel_.active ? peel_bar3d_program_ : bar3d_program_);
         glBindVertexArray(bar3d_vao_);
         const auto clip = proj.clip_matrix(win_w, win_h);
-        glUniformMatrix4fv(bar3d_u_.clip, 1, GL_FALSE, clip.data());
+        glUniformMatrix4fv(u.clip, 1, GL_FALSE, clip.data());
         const auto& tf = proj.transform();
         const std::array<AxisScale, 3> scales{tf.xs, tf.ys, tf.zs};
         const auto box = tf.box_scales();
-        for (const auto i: order) {
-            const auto& s = plots[i];
-            const Color color = *s.opts.color;
-            glUniform4f(bar3d_u_.color, color.r, color.g, color.b, 1.0f);
-            const float shading = std::clamp(s.opts.shading, 0.0f, 1.0f);
-            for (double level: s.levels) {
-                auto [it, added] = isosurface_cache_.try_emplace({s.data_stamp, level});
-                auto& c = it->second;
-                c.used = true;
-                if (added) {
-                    c.mesh = extract_isosurface(s.x, s.y, s.z, s.values, level);
-                    ++isosurface_extractions_;
-                }
-                const auto& mesh = c.mesh;
-                if (mesh.tri.empty()) continue;
-                if (!c.vbo || c.scales != scales || !same_box_scales(c.box_scales, box) || c.shading != shading) {
-                    // Unused parts of the grid can be far from this level.
-                    // Centre only its placeable vertices before narrowing to float.
-                    constexpr double inf = std::numeric_limits<double>::infinity();
-                    double lo[]{inf, inf, inf}, hi[]{-inf, -inf, -inf};
-                    for (const auto p : mesh.positions) {
-                        if (!tf.placeable(p.x, p.y, p.z)) continue;
-                        const double xyz[]{p.x, p.y, p.z};
-                        for (int a = 0; a < 3; ++a) {
-                            lo[a] = std::min(lo[a], xyz[a]);
-                            hi[a] = std::max(hi[a], xyz[a]);
-                        }
+        std::vector<std::size_t> order;
+        for (const auto& [cache, color, shading] : levels) {
+            auto& c = *cache;
+            const auto& mesh = *c.mesh;
+            glUniform4f(u.color, color.r, color.g, color.b, color.a);
+            const bool sorted = color.a < 1 && !peel_.active;
+            glDepthMask(sorted ? GL_FALSE : GL_TRUE);
+            if (!c.vbo || c.scales != scales || !same_box_scales(c.box_scales, box) || c.shading != shading) {
+                // Unused parts of the grid can be far from this level.
+                // Centre only its placeable vertices before narrowing to float.
+                constexpr double inf = std::numeric_limits<double>::infinity();
+                double lo[]{inf, inf, inf}, hi[]{-inf, -inf, -inf};
+                for (const auto p : mesh.positions) {
+                    if (!tf.placeable(p.x, p.y, p.z)) continue;
+                    const double xyz[]{p.x, p.y, p.z};
+                    for (int a = 0; a < 3; ++a) {
+                        lo[a] = std::min(lo[a], xyz[a]);
+                        hi[a] = std::max(hi[a], xyz[a]);
                     }
-                    if (lo[0] > hi[0]) continue;
-                    c.anchor = scale_anchor(tf, lo, hi);
-                    std::vector<float> vertices;
-                    vertices.reserve(4 * mesh.positions.size());
-                    for (std::size_t k = 0; k < mesh.positions.size(); ++k) {
-                        const auto p = mesh.positions[k];
-                        vertices.push_back(static_cast<float>(tf.sx(p.x) - c.anchor.x));
-                        vertices.push_back(static_cast<float>(tf.sy(p.y) - c.anchor.y));
-                        vertices.push_back(static_cast<float>(tf.sz(p.z) - c.anchor.z));
-                        vertices.push_back(isosurface_shade(p, mesh.normals[k], tf, box, shading));
-                    }
-                    if (!c.vbo) glGenBuffers(1, &c.vbo);
-                    glBindBuffer(GL_ARRAY_BUFFER, c.vbo);
-                    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertices.size() * sizeof(float)),
-                                 vertices.data(), GL_STATIC_DRAW);
-                    c.shading = shading;
-                    c.box_scales = box;
                 }
-                if (!c.ebo || c.scales != scales) {
-                    const auto placed = [&](std::size_t k) {
-                        const auto p = mesh.positions[k];
-                        return tf.placeable(p.x, p.y, p.z);
-                    };
-                    std::vector<std::uint32_t> indices;
-                    indices.reserve(mesh.tri.size());
-                    for (std::size_t k = 0; k < mesh.tri.size(); k += 3) {
-                        const auto* t = mesh.tri.data() + k;
-                        if (!placed(t[0]) || !placed(t[1]) || !placed(t[2])) continue;
-                        for (int j = 0; j < 3; ++j) indices.push_back(static_cast<std::uint32_t>(t[j]));
-                    }
-                    if (!c.ebo) glGenBuffers(1, &c.ebo);
-                    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, c.ebo);
-                    glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indices.size() * sizeof(std::uint32_t)),
-                                 indices.data(), GL_STATIC_DRAW);
-                    c.indices = static_cast<int>(indices.size());
-                    c.scales = scales;
+                if (lo[0] > hi[0]) continue;
+                c.anchor = scale_anchor(tf, lo, hi);
+                std::vector<float> vertices;
+                vertices.reserve(4 * mesh.positions.size());
+                for (std::size_t k = 0; k < mesh.positions.size(); ++k) {
+                    const auto p = mesh.positions[k];
+                    vertices.push_back(static_cast<float>(tf.sx(p.x) - c.anchor.x));
+                    vertices.push_back(static_cast<float>(tf.sy(p.y) - c.anchor.y));
+                    vertices.push_back(static_cast<float>(tf.sz(p.z) - c.anchor.z));
+                    vertices.push_back(isosurface_shade(p, mesh.normals[k], tf, box, shading));
                 }
-                float scale[3], offset[3];
-                proj.box_affine(c.anchor, scale, offset);
-                glUniform3fv(bar3d_u_.box_scale, 1, scale);
-                glUniform3fv(bar3d_u_.box_offset, 1, offset);
+                if (!c.vbo) glGenBuffers(1, &c.vbo);
                 glBindBuffer(GL_ARRAY_BUFFER, c.vbo);
-                glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
-                glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                                      reinterpret_cast<void *>(3 * sizeof(float)));
-                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, c.ebo);
-                glDrawElements(GL_TRIANGLES, c.indices, GL_UNSIGNED_INT, nullptr);
+                glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertices.size() * sizeof(float)), vertices.data(),
+                             GL_STATIC_DRAW);
+                c.shading = shading;
+                c.box_scales = box;
             }
+            if (!c.ebo || c.scales != scales || sorted || c.sorted) {
+                if (sorted) surface_tri_draw_order(mesh, proj, order);
+                const auto placed = [&](std::size_t k) {
+                    const auto p = mesh.positions[k];
+                    return tf.placeable(p.x, p.y, p.z);
+                };
+                std::vector<std::uint32_t> indices;
+                indices.reserve(mesh.tri.size());
+                for (std::size_t f = 0; f < mesh.face_count(); ++f) {
+                    const auto* t = mesh.tri.data() + 3 * (sorted ? order[f] : f);
+                    if (!placed(t[0]) || !placed(t[1]) || !placed(t[2])) continue;
+                    for (int j = 0; j < 3; ++j) indices.push_back(static_cast<std::uint32_t>(t[j]));
+                }
+                if (!c.ebo) glGenBuffers(1, &c.ebo);
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, c.ebo);
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indices.size() * sizeof(std::uint32_t)),
+                             indices.data(), sorted ? GL_STREAM_DRAW : GL_STATIC_DRAW);
+                c.indices = static_cast<int>(indices.size());
+                c.scales = scales;
+                c.sorted = sorted;
+            }
+            float scale[3], offset[3];
+            proj.box_affine(c.anchor, scale, offset);
+            glUniform3fv(u.box_scale, 1, scale);
+            glUniform3fv(u.box_offset, 1, offset);
+            glBindBuffer(GL_ARRAY_BUFFER, c.vbo);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
+            glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
+                                  reinterpret_cast<void*>(3 * sizeof(float)));
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, c.ebo);
+            glDrawElements(GL_TRIANGLES, c.indices, GL_UNSIGNED_INT, nullptr);
         }
+        glDepthMask(GL_TRUE);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
         glBindVertexArray(0);
         glUseProgram(0);

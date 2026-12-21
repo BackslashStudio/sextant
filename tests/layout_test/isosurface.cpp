@@ -263,6 +263,8 @@ namespace lt {
                   "tet: diagonal stays balanced when a crossing rounds onto the low tip");
         }
 
+        Color plasma(double t);
+
         void scales() {
             const std::vector<double> axis{0, 1};
             const std::vector<double> large{-1e308, -1e308, -1e308, -1e308, 1e308, 1e308, 1e308, 1e308};
@@ -270,6 +272,16 @@ namespace lt {
             check(normals_match(sheet, [](Vec3) { return Vec3{1, 0, 0}; }) &&
                   std::ranges::all_of(sheet.positions, [](Vec3 p) { return p.x == 0.5; }),
                   "grid: finite samples can straddle a level by more than the largest double");
+            auto fig = Figure::create({.width = 320, .height = 240});
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_axis_visible(false);
+            const auto empty = fig->render_rgba();
+            const double levels[]{0};
+            ax->isosurface(axis, axis, axis, large, levels, {.colormap = true, .cmap = Colormap::Plasma, .shading = 0});
+            const auto mapped = fig->render_rgba();
+            ax->set_isosurface_options(0, {.color = plasma(0.5), .shading = 0});
+            check(render_differs(empty, mapped) && same_render(mapped, fig->render_rgba()),
+                  "colour: level zero maps to the midpoint even when the field span overflows");
 
             const std::vector<std::uint32_t> tet{0, 1, 2, 3};
             const std::vector<double> values{1e-17, -1, -1, -1};
@@ -402,6 +414,86 @@ namespace lt {
                   text.find("no plot") == std::string::npos, "grid: Data panel identifies read-only isosurfaces");
         }
 
+        Color plasma(double t) {
+            const auto* rgb = colormaps::get(Colormap::Plasma) + 4 * static_cast<int>(255 * t);
+            return {rgb[0] / 255.0f, rgb[1] / 255.0f, rgb[2] / 255.0f, 1};
+        }
+
+        void level_colors() {
+            auto fig = Figure::create({.width = 380, .height = 320});
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_axis_visible(false).set_xlim(-1, 1).set_ylim(-1, 1).set_zlim(-1, 1);
+            const auto snapshot = [&] { return detail::FigureAccess::impl(*fig).build_figure_snapshot(); };
+            const double axis[]{-1, 1}, x[]{-1, 1, 2}, levels[]{1};
+            const double inf = std::numeric_limits<double>::infinity();
+            const double field[]{-2, -2, -2, -2, 6, 6, 6, 6, inf, inf, inf, inf};
+            IsosurfaceOptions opts{.colormap = true, .cmap = Colormap::Plasma, .shading = 0};
+            ax->isosurface(x, axis, axis, field, levels, opts);
+            const auto single = fig->render_rgba();
+            ax->set_isosurface_options(0, {.color = plasma(3.0 / 8), .shading = 0});
+            check(same_render(single, fig->render_rgba()), "colour: even one level maps over the finite field, not the levels");
+            const double both[]{-1, 1};
+            opts.vmin = 0.1f;
+            opts.vmax = 10;
+            opts.norm = ColorNorm::log();
+            ax->set_isosurface_levels(0, both).set_isosurface_options(0, opts);
+            const auto logarithmic = fig->render_rgba();
+            ax->set_isosurface_levels(0, levels).set_isosurface_options(0, {.color = plasma(0.5), .shading = 0});
+            check(render_differs(single, logarithmic) && same_render(logarithmic, fig->render_rgba()),
+                  "colour: log uses the declared range and omits the nonpositive sheet");
+            opts.colorbar = true;
+            opts.name = "density";
+            ax->set_isosurface_options(0, opts);
+            const auto mapped = snapshot();
+            const auto bars = find_colorbar_requests(*mapped.axes[0].snap3d());
+            check(bars.size() == 1 && bars[0].name == opts.name && bars[0].vmin == opts.vmin && bars[0].vmax == 10 &&
+                  bars[0].cmap == opts.cmap && collect_legend_entries(*mapped.axes[0].snap3d()).empty(),
+                  "colour: named log scale, no single-colour key");
+            opts.vmin = -1;
+            bool rejected = false;
+            try { ax->set_isosurface_options(0, opts); } catch (const std::invalid_argument&) { rejected = true; }
+            check(rejected && ax->isosurface_options(0).vmin > 0, "colour: invalid norm edit preserves the options");
+            ax->set_isosurface_options(0, {.color = Color::Orange, .colorbar = true, .name = "shell"});
+            const auto flat = snapshot();
+            const auto keys = collect_legend_entries(*flat.axes[0].snap3d());
+            check(keys.size() == 1 && keys[0].kind == LegendKind::Bar && keys[0].name == "shell" &&
+                  keys[0].color.g == Color::Orange.g && find_colorbar_requests(*flat.axes[0].snap3d()).empty(),
+                  "colour: flat swatch but no scale");
+        }
+
+        void translucent_shells() {
+            auto fig = Figure::create({.width = 380, .height = 320});
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_axis_visible(false).set_xlim(-1, 1).set_ylim(-1, 1).set_zlim(-1, 1);
+            const double x[]{-1, 1, 1, -1}, y[]{-1, -1, 1, 1}, z[]{0, 0, 0, 0};
+            const std::uint32_t tri[]{0, 1, 2, 0, 2, 3};
+            ax->surface_tri(x, y, z, tri, {.color = Color::Blue, .alpha = 0.5f, .shading = 0});
+            const auto sheet = fig->render_rgba();
+            const double axis[]{-1, -0.5, 0, 0.5, 1}, levels[]{0.21, 0.81};
+            std::vector<double> field;
+            for (double a : axis) for (double b : axis) for (double c : axis) field.push_back(a * a + b * b + c * c);
+            ax->isosurface(axis, axis, axis, field, levels, {.colormap = true, .cmap = Colormap::Plasma,
+                                                             .alpha = 0.4f, .shading = 0});
+            const auto shells = fig->render_rgba();
+            ax->set_isosurface_visible(0, false);
+            // Independent compositing path: submit the same triangles as two ordinary meshes.
+            // With lighting off their face normals don't matter. The plane cuts through both,
+            // so the middle pixels require five layers with the blue sheet in the middle.
+            for (double level : levels) {
+                const auto mesh = extract_isosurface(axis, axis, axis, field, level);
+                SurfaceTriData m;
+                for (Vec3 p : mesh.positions) {
+                    m.x.push_back(p.x);
+                    m.y.push_back(p.y);
+                    m.z.push_back(p.z);
+                }
+                for (auto i : mesh.tri) m.tri.push_back(static_cast<std::uint32_t>(i));
+                ax->surface_tri(m.x, m.y, m.z, m.tri, {.color = plasma(level / 3), .alpha = 0.4f, .shading = 0});
+            }
+            check(render_differs(sheet, shells) && same_render(shells, fig->render_rgba()),
+                  "colour: two translucent levels and an intersecting mesh peel like three explicit meshes");
+        }
+
         void grid_render() {
             constexpr int W = 380, H = 320;
             GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
@@ -523,8 +615,7 @@ namespace lt {
             check(render_differs(narrow, blank) && same_render(wide, narrow),
                   "grid: a distant unused slice does not collapse a local sheet");
 
-            // The explicit x=0.5 sheet is visited before isosurfaces in SVG
-            // partitioning. It must join the forced group, not the vector path.
+            // A mixed-kind group followed by a line-only group.
             ax->set_surface_tri_visible(1, true).line3d(unit, unit, unit, {.zorder = 1});
             const auto scene = snapshot();
             const auto before = draw(scene);
@@ -540,21 +631,35 @@ namespace lt {
                   renderer.isosurface_extractions() == extractions,
                   "grid: a later line-only SVG group does not evict the window mesh");
             const auto vector = SvgExportOptions{}.vectorize();
-            raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& p, float dpi) {
-                const auto& source = *scene.axes[0].snap3d();
-                check(group.isosurfaces.size() == 1 && group.isosurfaces[0].id == source.isosurfaces[0].id &&
-                      group.surface_tri.size() == 1 && group.surface_tri[0].id == source.surface_tri[1].id &&
-                      group.lines3d.empty(), "grid: forced SVG group includes the isosurface and its earlier mesh");
-                return render_svg_group(renderer, group, p, dpi, 1);
+            const auto doc = render_figure_svg(scene, W, H, vector, &report, nullptr, raster);
+            check(!report.raster_fallback && report.warning.empty() && doc.find("<image ") == std::string::npos,
+                  "grid: vector isosurfaces don't require a raster group");
+            const auto retry = render_figure_svg(scene, W, H, {}, &report);
+            check(report.raster_fallback && report.warning.find("isosurface") == std::string::npos && retry == doc,
+                  "grid: unavailable rasterization falls back to the complete vector scene");
+            // A window holds A. Export a different selection B twice, also
+            // exporting B while its outer document is waiting for a raster group.
+            // Count calls at extraction, not just misses in the window's GL cache.
+            const auto& cache = *scene.axes[0].snap3d()->isosurfaces[0].meshes;
+            const auto start = cache.extractions;
+            const double other[]{0.25};
+            ax->set_isosurface_levels(0, other);
+            const auto newer = snapshot();
+            int nested = 0;
+            raster.axes = {ax.get()};
+            raster.draw = [&](const RenderSnapshot3D&, const Projector3D&, float) {
+                if (!render_figure_svg(newer, W, H, vector).empty()) ++nested;
+                return RgbaImage{1, 1, {0, 0, 0, 0}};
             };
-            const auto mixed = render_figure_svg(scene, W, H, vector, &report, nullptr, raster);
-            check(!report.raster_fallback && report.warning.find("isosurface") != std::string::npos &&
-                  mixed.find("<image ") != std::string::npos && mixed.find("<image ") == mixed.rfind("<image ") &&
-                  same_render(svg_image(both), svg_image(mixed)),
-                  "grid: vector SVG rasterizes and reports only the whole isosurface group");
-            render_figure_svg(scene, W, H, vector, &report);
-            check(report.raster_fallback && report.warning.find("isosurface") != std::string::npos,
-                  "grid: unavailable rasterization reports the missing isosurface on vector retry");
+            for (std::size_t n = 1; n <= 2; ++n) {
+                render_figure_svg(newer, W, H, SvgExportOptions{}.vectorize(ax, 0), &report, nullptr, raster);
+                check(report.warning.empty() && cache.extractions == start + n,
+                      "grid: an export shares B with a nested export, then releases it");
+                const auto window = draw(scene);
+                check(same_render(before, window) && cache.extractions == start + n,
+                      "grid: exporting B does not evict the window's A");
+            }
+            check(nested == 2, "grid: each document ran one nested export while rendering its raster group");
             ax->set_isosurface_visible(0, false);
             render_figure_svg(snapshot(), W, H, vector, &report);
             check(!report.raster_fallback && report.warning.empty(), "grid: hidden isosurfaces never force rasterization");
@@ -590,6 +695,8 @@ namespace lt {
 
     void test_isosurface() {
         grid_object();
+        level_colors();
+        translucent_shells();
         grid_render();
         grid();
         exact_faces();

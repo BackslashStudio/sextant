@@ -13,6 +13,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -454,6 +455,9 @@ void value_range_3d(const O& o, const V& v, std::size_t n, double& vmin, double&
     double lo =  std::numeric_limits<double>::max();
     double hi = -std::numeric_limits<double>::max();
     for (std::size_t k = 0; k < n && k < v.size(); ++k) {
+        if constexpr (std::is_same_v<O, IsosurfaceOptions>) {
+            if (!std::isfinite(v[k])) continue;
+        }
         if (log && !(v[k] > 0.0)) continue;
         lo = std::min(lo, v[k]);
         hi = std::max(hi, v[k]);
@@ -504,17 +508,41 @@ inline ValueColoring surface_coloring(const SurfacePlot& s) {
     return s.opts.colormap ? ValueColoring(lo, hi, s.opts.norm) : ValueColoring(lo, hi);
 }
 
+// Snapshots of the same field can render simultaneously, including a
+// vector export without a GL context. Share only immutable data-space meshes.
+struct IsosurfaceMesh;
+struct IsosurfaceMeshes {
+    std::mutex mutex;
+    std::size_t extractions = 0; // across all renderers and vector exports of this field
+    std::map<double, std::weak_ptr<const IsosurfaceMesh>> levels;
+    struct Range {
+        std::once_flag init;
+        double lo = 0, hi = 1;
+    } linear, positive;
+};
+
 // The stamp names the field, not the selection of levels. A level edit
 // leaves all the other levels' extracted meshes reusable.
 struct IsosurfacePlot {
     CowVec<double> x, y, z, values, levels;
     IsosurfaceOptions opts{.color = Color::Blue};
+    std::shared_ptr<IsosurfaceMeshes> meshes = std::make_shared<IsosurfaceMeshes>();
     unsigned long long data_stamp = 0;
     ObjectId id = 0;
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
     unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
+
+inline ValueColoring isosurface_coloring(const IsosurfacePlot& s) {
+    if (!s.opts.colormap) return {};
+    const auto& o = s.opts;
+    if (o.vmin != o.vmax) return {o.vmin, o.vmax, o.norm};
+    // Scanning a volume on every orbit would defeat the mesh cache.
+    auto& range = o.norm.kind == ColorNorm::Kind::Log ? s.meshes->positive : s.meshes->linear;
+    std::call_once(range.init, [&] { value_range_3d(o, s.values, s.values.size(), range.lo, range.hi); });
+    return {range.lo, range.hi, o.norm};
+}
 
 // A sheet on a triangulated mesh: vertices plus `tri` (three indices per
 // triangle, row-major). Delaunay output from ingest is stored here too. Indices
@@ -2020,6 +2048,13 @@ inline std::vector<ColorbarRequest> find_colorbar_requests(const RenderSnapshot3
                 if (!sp.opts.colorbar || !sp.opts.colormap) break;
                 surface_value_range(sp, lo, hi);
                 add(sp.opts, lo, hi);
+                break;
+            }
+            case PlotKind::Isosurface: {
+                const auto& s = snap.isosurfaces[r.index];
+                if (!s.opts.colorbar || !s.opts.colormap) break;
+                const auto vc = isosurface_coloring(s);
+                add(s.opts, vc.vmin, vc.vmax);
                 break;
             }
             case PlotKind::Scatter3D: {

@@ -167,6 +167,9 @@ namespace lt {
             return p && p[0] > 225 && p[0] == p[1] && p[1] == p[2];
         }
 
+    } // namespace
+
+    namespace svg_probe {
         int max_diff(const unsigned char* p, int r, int g, int b) {
             if (!p) return 999;
             return std::max({std::abs(p[0] - r), std::abs(p[1] - g), std::abs(p[2] - b)});
@@ -174,16 +177,15 @@ namespace lt {
 
         // Every <linearGradient> whose id starts with `prefix`: its axis and its
         // stops (offset, r, g, b).
-        struct Grad {
-            float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-            std::vector<std::array<float, 4>> stops;
-        };
         std::vector<Grad> gradients(const std::string& svg, const std::string& prefix) {
             std::vector<Grad> out;
             const std::string open = "<linearGradient id=\"" + prefix;
             for (std::size_t at = svg.find(open); at != std::string::npos; at = svg.find(open, at + 1)) {
                 Grad g;
+                const auto id = at + std::string_view("<linearGradient id=\"").size();
+                g.id = svg.substr(id, svg.find('"', id) - id);
                 const std::size_t end = svg.find("</linearGradient>", at);
+                g.end = end;
                 const std::string body = svg.substr(at, end - at);
                 auto num = [&](const char* key) {
                     const std::size_t k = body.find(key);
@@ -205,7 +207,8 @@ namespace lt {
             }
             return out;
         }
-    } // namespace
+    } // namespace svg_probe
+    using namespace svg_probe;
 
     // --- surface ---
     void test_surface3d_norm() {

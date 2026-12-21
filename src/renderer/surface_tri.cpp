@@ -74,8 +74,7 @@ namespace sextant {
         }
     }
 
-    void surface_tri_draw_order(const SurfaceTriPlot& s, const Projector3D& proj,
-                                std::vector<std::size_t>& out) {
+    static void mesh_draw_order(const auto& s, const Projector3D& proj, std::vector<std::size_t>& out) {
         const std::size_t n = s.face_count();
         out.clear();
         out.reserve(n);
@@ -107,7 +106,15 @@ namespace sextant {
                          [&](std::size_t a, std::size_t b) { return depth[a] > depth[b]; });
     }
 
-    double surface_tri_plot_distance(const SurfaceTriPlot& s, const Projector3D& proj) {
+    void surface_tri_draw_order(const SurfaceTriPlot& s, const Projector3D& proj, std::vector<std::size_t>& out) {
+        mesh_draw_order(s, proj, out);
+    }
+
+    void surface_tri_draw_order(const IsosurfaceMesh& s, const Projector3D& proj, std::vector<std::size_t>& out) {
+        mesh_draw_order(s, proj, out);
+    }
+
+    static double mesh_distance(const auto& s, const Projector3D& proj) {
         if (s.count() == 0) return 0.0;
         const Transform3D& tf = proj.transform();
         // Bounding-box centre (not the vertex mean), as the other kinds.
@@ -132,6 +139,71 @@ namespace sextant {
         }
         const Vec3 c = scale_mid(tf, lo, hi);
         return length(tf.to_box(c.x, c.y, c.z) - eye_coord(proj));
+    }
+
+    double surface_tri_plot_distance(const SurfaceTriPlot& s, const Projector3D& proj) {
+        return mesh_distance(s, proj);
+    }
+
+    double surface_tri_plot_distance(const IsosurfaceMesh& s, const Projector3D& proj) {
+        return mesh_distance(s, proj);
+    }
+
+    static double isosurface_level_t(const ValueColoring& vc, double level) {
+        // Opposite finite field extremes can overflow the linear span.
+        // Halving all three values preserves the level's position.
+        if (vc.kind == ColorNorm::Kind::Linear && std::isinf(vc.vmax - vc.vmin))
+            return (level * 0.5 - vc.vmin * 0.5) / (vc.vmax * 0.5 - vc.vmin * 0.5);
+        return vc.t(level);
+    }
+
+    std::vector<IsosurfaceLevel> isosurface_levels(const IsosurfacePlot& s) {
+        const auto vc = isosurface_coloring(s);
+        std::vector<IsosurfaceLevel> out;
+        auto& cache = *s.meshes;
+        std::lock_guard lock(cache.mutex);
+        // A different snapshot's selection must not evict a mesh still in
+        // use. Only renderers and in-flight exports keep levels alive.
+        std::erase_if(cache.levels, [](const auto& entry) { return entry.second.expired(); });
+        for (double level : s.levels) {
+            if (vc.masks(level)) continue;
+            auto& entry = cache.levels[level];
+            auto mesh = entry.lock();
+            if (!mesh) {
+                ++cache.extractions;
+                mesh = std::make_shared<IsosurfaceMesh>(extract_isosurface(s.x, s.y, s.z, s.values, level));
+                entry = mesh;
+            }
+            Color c = *s.opts.color;
+            if (s.opts.colormap) {
+                const auto t = isosurface_level_t(vc, level);
+                const auto* rgb = colormaps::get(s.opts.cmap) + 4 * colormaps::index(t, s.opts.cmap.is_cyclic());
+                c = {rgb[0] / 255.0f, rgb[1] / 255.0f, rgb[2] / 255.0f, 1};
+            }
+            c.a = std::clamp(c.a * s.opts.alpha, 0.0f, 1.0f);
+            out.push_back({level, c, std::move(mesh)});
+        }
+        return out;
+    }
+
+    // A gradient is a covector: take the inverse transpose of the local
+    // data-to-box transform, including each nonlinear scale's derivative.
+    static double inverse_slope(const AxisScale& scale, double v) {
+        if (scale.linear()) return 1.0;
+        if (scale.kind == Scale::Log) return v * std::log(scale.base);
+        if (std::abs(v) <= scale.linthresh) return (1.0 - 1.0 / scale.base) / scale.linscale;
+        return std::abs(v) * std::log(scale.base) / scale.linthresh;
+    }
+
+    float isosurface_shade(Vec3 p, Vec3 n, const Transform3D& tf,
+                           const std::array<double, 3>& scale, double shading) {
+        const Vec3 normal{n.x * inverse_slope(tf.xs, p.x) / scale[0],
+                          n.y * inverse_slope(tf.ys, p.y) / scale[1],
+                          n.z * inverse_slope(tf.zs, p.z) / scale[2]};
+        const double len = std::hypot(normal.x, normal.y, normal.z);
+        if (!(len > 0) || !std::isfinite(len)) return 1.0f;
+        const double light = std::abs(dot(normal, normalize(kBar3DLight))) / len;
+        return static_cast<float>(std::clamp(1.0 - shading * (1.0 - light), 0.0, 1.0));
     }
 
     bool surface_tri_ray_hit(const SurfaceTriPlot& s, std::size_t f,
@@ -194,10 +266,45 @@ namespace sextant {
             a = static_cast<float>(d2 / det);
             return true;
         }
+
+        // Fit through the unclipped corners: t/w and 1/w are affine in
+        // screen space. The plane's coefficients survive any painter splits.
+        void fit_gradient(SurfaceTriPolygon& poly, const Projector3D& proj, const double tv[3]) {
+            if (tv[0] == tv[1] && tv[1] == tv[2]) return;
+            float px[3], py[3];
+            double num[3], den[3];
+            for (int c = 0; c < 3; ++c) {
+                const Px3 q = proj.project_box(poly.box[c]);
+                if (!(q.w > 0.0f)) return;
+                px[c] = q.x;
+                py[c] = q.y;
+                den[c] = 1.0 / q.w;
+                num[c] = tv[c] * den[c];
+            }
+            const double det = static_cast<double>(px[0]) * (py[1] - py[2])
+                             + static_cast<double>(px[1]) * (py[2] - py[0])
+                             + static_cast<double>(px[2]) * (py[0] - py[1]);
+            if (!fit_affine(px, py, num, det, poly.na, poly.nx, poly.ny) ||
+                !fit_affine(px, py, den, det, poly.wa, poly.wx, poly.wy)) return;
+            // Gradient direction at the centroid; the w^2 denominator only scales it.
+            const float cx = (px[0] + px[1] + px[2]) / 3.0f;
+            const float cy = (py[0] + py[1] + py[2]) / 3.0f;
+            const float nc = poly.na + poly.nx * cx + poly.ny * cy;
+            const float wc = poly.wa + poly.wx * cx + poly.wy * cy;
+            const float gx = poly.nx * wc - nc * poly.wx;
+            const float gy = poly.ny * wc - nc * poly.wy;
+            const float gl = std::hypot(gx, gy);
+            if (gl > 1e-12f) {
+                poly.gx = gx / gl;
+                poly.gy = gy / gl;
+            }
+        }
     } // namespace
 
     std::vector<SurfaceTriPolygon> plan_surface_tri3d(const Projector3D& proj,
-                                                      const std::vector<SurfaceTriPlot>& meshes) {
+                                                      const std::vector<SurfaceTriPlot>& meshes,
+                                                      const std::vector<IsosurfacePlot>& isosurfaces,
+                                                      std::vector<std::shared_ptr<const IsosurfaceMesh>>* keep_alive) {
         std::vector<SurfaceTriPolygon> out;
         const Transform3D& tf = proj.transform();
         // Box units per pixel at the box centre; wireframe widths scale from it.
@@ -258,48 +365,7 @@ namespace sextant {
                     poly.cmap = s.opts.cmap;
                     poly.vc = vc;
 
-                    // Fit through the unclipped corners; the field belongs to the
-                    // triangle's plane, not the clipped ring.
-                    if (poly.colormapped) {
-                        float px[3], py[3];
-                        double num[3], den[3];
-                        bool ok = true;
-                        for (int c = 0; c < 3 && ok; ++c) {
-                            const Px3 q = proj.project_box(box_ring[c]);
-                            if (!(q.w > 0.0f)) {
-                                ok = false;
-                                break;
-                            }
-                            px[c] = q.x;
-                            py[c] = q.y;
-                            // Perspective-correct: t/w and 1/w are affine in screen
-                            // space (w = 1 under ortho).
-                            den[c] = 1.0 / q.w;
-                            num[c] = tv[c] * den[c];
-                        }
-                        const double det = ok
-                                               ? (static_cast<double>(px[0]) * (py[1] - py[2])
-                                                  + static_cast<double>(px[1]) * (py[2] - py[0])
-                                                  + static_cast<double>(px[2]) * (py[0] - py[1]))
-                                               : 0.0;
-                        if (ok && fit_affine(px, py, num, det, poly.na, poly.nx, poly.ny)
-                            && fit_affine(px, py, den, det, poly.wa, poly.wx, poly.wy)) {
-                            // Gradient direction at the centroid; the w^2
-                            // denominator only scales it.
-                            const float cx = (px[0] + px[1] + px[2]) / 3.0f;
-                            const float cy = (py[0] + py[1] + py[2]) / 3.0f;
-                            const float nc = poly.na + poly.nx * cx + poly.ny * cy;
-                            const float wc = poly.wa + poly.wx * cx + poly.wy * cy;
-                            float gx = poly.nx * wc - nc * poly.wx;
-                            float gy = poly.ny * wc - nc * poly.wy;
-                            const float gl = std::hypot(gx, gy);
-                            // Equal values: zero gradient, flat fill.
-                            if (gl > 1e-12f) {
-                                poly.gx = gx / gl;
-                                poly.gy = gy / gl;
-                            }
-                        }
-                    }
+                    if (poly.colormapped) fit_gradient(poly, proj, tv);
 
                     poly.stroke_width = 0.0f;
                     poly.depth = proj.project_box((box_ring[0] + box_ring[1] + box_ring[2])
@@ -339,6 +405,54 @@ namespace sextant {
                 }
             }
         }
+        const auto mesh_count = out.size();
+        const auto scales = tf.box_scales();
+        for (std::size_t i = 0; i < isosurfaces.size(); ++i) {
+            const auto& s = isosurfaces[i];
+            if (!object_shown(s)) continue;
+            const float shading = std::clamp(s.opts.shading, 0.0f, 1.0f);
+            for (const auto& [level, base, mesh] : isosurface_levels(s)) {
+                if (keep_alive) keep_alive->push_back(mesh);
+                const auto depth = static_cast<float>(mesh_distance(*mesh, proj));
+                mesh_draw_order(*mesh, proj, order);
+                for (auto f : order) {
+                    double shade[3]{};
+                    box_ring.clear();
+                    for (int j = 0; j < 3; ++j) {
+                        const auto k = mesh->tri[3 * f + j];
+                        const Vec3 p = mesh->positions[k];
+                        if (!tf.placeable(p.x, p.y, p.z)) break;
+                        box_ring.push_back(tf.to_box(p.x, p.y, p.z));
+                        shade[j] = isosurface_shade(p, mesh->normals[k], tf, scales, shading);
+                    }
+                    if (box_ring.size() != 3) continue;
+                    proj.project_polygon(box_ring, ring);
+                    if (ring.size() < 3) continue;
+                    SurfaceTriPolygon poly;
+                    poly.box = box_ring;
+                    for (const auto& q : ring) {
+                        poly.xy.push_back(q.x);
+                        poly.xy.push_back(q.y);
+                    }
+                    poly.isosurface = true;
+                    poly.base = base;
+                    poly.alpha = base.a;
+                    const float mean = static_cast<float>((shade[0] + shade[1] + shade[2]) / 3);
+                    poly.fill = {base.r * mean, base.g * mean, base.b * mean, base.a};
+                    fit_gradient(poly, proj, shade);
+                    poly.depth = proj.project_box((box_ring[0] + box_ring[1] + box_ring[2]) * (1.0 / 3.0)).depth;
+                    poly.plot_depth = depth;
+                    poly.plot = i;
+                    poly.face = f;
+                    out.push_back(std::move(poly));
+                }
+            }
+        }
+        // The whole-object painter merges this stream by plot depth.
+        if (out.size() != mesh_count)
+            std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
+                return a.plot_depth > b.plot_depth;
+            });
         return out;
     }
 } // namespace sextant

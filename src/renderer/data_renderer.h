@@ -81,6 +81,8 @@ public:
     // with: a per-view cache like the GL ones here (keyed by position, so a
     // renderer shared by two figures would trace every frame).
     ContourCache& contour_cache() { return contour_cache_; }
+    // Levels acquired on this renderer's cache misses. Another view or a
+    // vector export may already have computed the shared data-space mesh.
     std::size_t isosurface_extractions() const { return isosurface_extractions_; }
 
 private:
@@ -123,10 +125,11 @@ private:
     void draw_scatter3d(const std::vector<Scatter3DPlot>& points, const Projector3D& proj,
                         const PlotRect& pr, float win_w, float win_h, std::span<const std::size_t> order);
 
+    struct IsosurfaceDraw;
+    void draw_isosurfaces(std::span<const IsosurfaceDraw> levels, const Projector3D& proj,
+                          const PlotRect& pr, float win_w, float win_h);
     // Triangulated meshes: color value per vertex, looked up per fragment.
     // Translucent unpeeled face order is a heuristic.
-    void draw_isosurfaces(const std::vector<IsosurfacePlot>& plots, const Projector3D& proj,
-                          const PlotRect& pr, float win_w, float win_h, std::span<const std::size_t> order);
     void draw_surface_tri3d(const std::vector<SurfaceTriPlot>& meshes,
                             const Projector3D& proj, const PlotRect& pr,
                             float win_w, float win_h, std::span<const std::size_t> order);
@@ -511,8 +514,8 @@ private:
     // Data-space mesh per field stamp and level. Only the GPU copy depends
     // on scales and lighting.
     struct IsosurfaceCache {
-        IsosurfaceMesh mesh;
-        bool used = false;
+        std::shared_ptr<const IsosurfaceMesh> mesh;
+        bool used = false, sorted = false;
         unsigned int vbo = 0, ebo = 0;
         int indices = 0;
         Vec3 anchor{};

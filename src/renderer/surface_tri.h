@@ -1,6 +1,7 @@
 #pragma once
 #include "../coord_transform3d.h"
 #include "../plot_objects.h"
+#include "../isosurface.h"
 #include "bar3d.h"
 #include "surface.h"
 #include <algorithm>
@@ -99,6 +100,20 @@ namespace sextant {
                              float& depth, std::size_t& vertex,
                              const ValueColoring* vc = nullptr);
 
+    // Each extracted level is an indexed mesh with a constant base colour
+    // and one shade per vertex, shared by GL and the vector mesh plan.
+    struct IsosurfaceLevel {
+        double level;
+        Color color;
+        std::shared_ptr<const IsosurfaceMesh> mesh;
+    };
+    std::vector<IsosurfaceLevel> isosurface_levels(const IsosurfacePlot& s);
+    float isosurface_shade(Vec3 p, Vec3 n, const Transform3D& tf,
+                           const std::array<double, 3>& scale, double shading);
+    void surface_tri_draw_order(const IsosurfaceMesh& s, const Projector3D& proj,
+                                std::vector<std::size_t>& out);
+    double surface_tri_plot_distance(const IsosurfaceMesh& s, const Projector3D& proj);
+
     // One projected face for the SVG path.
     struct SurfaceTriPolygon {
         std::vector<float> xy; // pixel ring, x,y pairs
@@ -108,7 +123,10 @@ namespace sextant {
         float stroke_width = 0.0f; // 0 = no wireframe
         bool filled = true; // false = one two-point wireframe edge
 
-        // ---- The gradient, for a colormapped mesh -------------------------------
+        // ---- The gradient, for a colormapped mesh or a shaded level -------------
+        // On an isosurface, t is the vertex shade and the base colour is fixed.
+        bool isosurface = false;
+        Color base{0, 0, 0, 1};
         // The interpolated value is affine in the triangle's plane, so under
         // orthographic one <linearGradient> per triangle is exact. Under
         // perspective it is a ratio of affine functions of pixel position:
@@ -141,5 +159,7 @@ namespace sextant {
     // wireframe) by its three edges; shared edges appear twice. Anything behind
     // the eye is clipped.
     std::vector<SurfaceTriPolygon> plan_surface_tri3d(const Projector3D& proj,
-                                                      const std::vector<SurfaceTriPlot>& meshes);
+                                                      const std::vector<SurfaceTriPlot>& meshes,
+                                                      const std::vector<IsosurfacePlot>& isosurfaces = {},
+                                                      std::vector<std::shared_ptr<const IsosurfaceMesh>>* keep_alive = nullptr);
 } // namespace sextant

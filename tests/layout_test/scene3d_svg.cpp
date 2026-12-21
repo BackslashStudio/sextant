@@ -734,8 +734,92 @@ namespace lt {
         return ink > 1000 && misses * 100 <= percent * ink;
     }
 
+    static void isosurface_svg() {
+        using namespace sextant;
+        constexpr int w = 360;
+        auto fig = Figure::create({.width = w, .height = w, .dpi = 96, .margins = {0, 0, 0, 0},
+                                   .background = {0, 0, 0, 0}, .supersample = 1});
+        auto ax = fig->add_subplot3d(1, 1, 1);
+        ax->set_axis_visible(false).set_xlim(-1, 1).set_ylim(-1, 1).set_zlim(-1, 1);
+        ax->set_camera({.azimuth = 0, .elevation = 0, .projection = Projection::Orthographic});
+        // Single-valued along the view direction, with varying vertex normals.
+        const double axis[]{-1, 0, 1}, levels[]{0.25};
+        std::vector<double> field;
+        for (double x : axis) for (double y : axis) for (double z : axis) field.push_back(x + y * y + z * z);
+        ax->isosurface(axis, axis, axis, field, levels, {.colormap = true, .shading = 1});
+        const auto ref = fig->render_rgba();
+        const auto doc = fig->render_svg(SvgExportOptions{}.vectorize());
+        const auto& svg = doc.svg;
+        const auto grads = svg_probe::gradients(svg, "meshGrad");
+        int worst = 0, varied = 0;
+        std::size_t tested = 0;
+        for (const auto& g : grads) {
+            const auto pos = svg.find("<polygon points=\"", g.end);
+            float x[3], y[3];
+            if (pos == std::string::npos || std::sscanf(svg.c_str() + pos,
+                "<polygon points=\"%f,%f %f,%f %f,%f", x, y, x+1, y+1, x+2, y+2) != 6) continue;
+            if (svg.find("fill=\"url(#" + g.id + ")\"", pos) >= svg.find('>', pos)) continue;
+            const double dx = g.x2 - g.x1, dy = g.y2 - g.y1;
+            const auto along = [&](int i) { return x[i] * dx + y[i] * dy; };
+            const auto [lo, hi] = std::minmax({0, 1, 2}, [&](int a, int b) { return along(a) < along(b); });
+            // Barycentric weights .7/.15/.15 near opposite ends of the ramp.
+            // A flat mean shade would agree at the centroid but not here.
+            const auto probe = [&](int i) -> const unsigned char* {
+                const int u = static_cast<int>(0.15 * (x[0] + x[1] + x[2]) + 0.55 * x[i]);
+                const int v = static_cast<int>(0.15 * (y[0] + y[1] + y[2]) + 0.55 * y[i]);
+                if (u < 0 || v < 0 || u >= w || v >= w) return nullptr;
+                const double t = ((u + 0.5 - g.x1) * dx + (v + 0.5 - g.y1) * dy) / (dx * dx + dy * dy);
+                for (std::size_t j = 1; j < g.stops.size(); ++j) {
+                    const auto& a = g.stops[j - 1];
+                    const auto& b = g.stops[j];
+                    if (!(a[0] <= t && t <= b[0] && a[0] < b[0])) continue;
+                    const auto channel = [&](int k) {
+                        return static_cast<int>(std::lround(a[k] + (b[k] - a[k]) * (t - a[0]) / (b[0] - a[0])));
+                    };
+                    const auto* pixel = &ref.pixels[4 * (v * w + u)];
+                    worst = std::max(worst, svg_probe::max_diff(pixel, channel(1), channel(2), channel(3)));
+                    return pixel;
+                }
+                return nullptr;
+            };
+            const auto* a = probe(lo);
+            const auto* b = probe(hi);
+            if (!a || !b) continue;
+            ++tested;
+            if (svg_probe::max_diff(a, b[0], b[1], b[2]) >= 20) ++varied;
+        }
+        std::printf("  isosurface SVG: %zu pairs, %d varied, worst %d/255 from raster\n", tested, varied, worst);
+        check(doc.report.warning.empty() && svg.find("<image ") == std::string::npos &&
+              tested == grads.size() && varied > 8 && worst <= 6, "SVG: polygons use the matching Gouraud ramp at both probes");
+        ax->set_isosurface_options(0, {.color = Color::Orange, .alpha = 0.5f});
+        const auto raster = fig->render_svg(SvgExportOptions{}.raster_res(96));
+        auto embedded = svg_image(raster.svg);
+        premultiply(embedded);
+        check(!raster.report.raster_fallback && embedded.width == w && same_render(embedded, fig->render_rgba()),
+              "SVG: a translucent isosurface raster group matches PNG");
+        ax->line3d(axis, axis, axis, {.zorder = 1});
+        const auto mixed = fig->render_svg(SvgExportOptions{}.vectorize(ax, 0));
+        check(mixed.report.warning.empty() && mixed.svg.find("fill-opacity=\"0.5\"") < mixed.svg.find("<image ") &&
+              mixed.svg.find("<image ") != std::string::npos && mixed.svg.find("<image ") == mixed.svg.rfind("<image "),
+              "SVG: vector shell with its opacity before the higher raster group");
+
+        // Leave only the mesh's three-band gradient. The mixed plan borrows
+        // the norm from a partitioned snapshot until the document is written.
+        ax->set_isosurface_options(0, {.shading = 0});
+        const double x[]{0.75, 0.75, 0.75}, y[]{-0.8, 0.8, -0.8}, z[]{-0.8, -0.8, 0.8}, values[]{0, 9, 0};
+        const std::uint32_t tri[]{0, 1, 2};
+        ax->surface_tri(x, y, z, tri, values, {.norm = ColorNorm::boundaries({0, 3, 6, 9}), .shading = 0});
+        const auto all = svg_probe::gradients(fig->render_svg(SvgExportOptions{}.vectorize()).svg, "meshGrad");
+        const auto partitioned = fig->render_svg(SvgExportOptions{}.vectorize(ax, 0));
+        const auto bands = svg_probe::gradients(partitioned.svg, "meshGrad");
+        check(partitioned.svg.find("<image ") != std::string::npos && all.size() == 1 && bands.size() == 1 &&
+              all[0].stops.size() == 6 && bands[0].stops == all[0].stops,
+              "SVG: mixed vector mesh keeps the all-vector boundary colours and stops");
+    }
+
     void test_svg_modes() {
         using namespace sextant;
+        isosurface_svg();
         auto fig = Figure::create({.width = 240, .height = 180, .dpi = 144,
                                    .margins = {0, 0, 0, 0}, .background = {0, 0, 0, 0}});
         auto ax = fig->add_subplot3d(1, 1, 1);

@@ -1040,6 +1040,12 @@ namespace sextant {
                         });
                     break;
                 }
+                case PlotKind::Isosurface: {
+                    const auto& opts = snap.isosurfaces[r.index].opts;
+                    if (keyed(opts) && !opts.colormap)
+                        entries.push_back({*opts.color, opts.name, LegendKind::Bar, LineStyle::Solid});
+                    break;
+                }
                 case PlotKind::SurfaceTri: {
                     // A mesh follows the surface rule: keyed only when flat.
                     const auto& sm = snap.surface_tri[r.index];

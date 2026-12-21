@@ -27,7 +27,7 @@ namespace sextant {
 
         // Provenance (kind, object, element): finds the payload after a split and
         // makes the order checkable.
-        enum class Kind { Plane, Bar, Surface, Scatter, Line, Mesh, ErrorBar, Quiver };
+        enum class Kind { Plane, Bar, Surface, Scatter, Line, Mesh, Isosurface, ErrorBar, Quiver };
 
         Kind kind = Kind::Bar;
         std::size_t object = 0; // index within its kind

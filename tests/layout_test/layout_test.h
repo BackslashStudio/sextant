@@ -445,6 +445,18 @@ namespace lt {
 
     // plane2d_render.cpp
     sextant::RgbaImage svg_image(const std::string& svg, std::size_t from = 0);
+
+    // Read a gradient and locate the shape it paints in the SVG.
+    namespace svg_probe {
+        struct Grad {
+            std::string id;
+            float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+            std::vector<std::array<float, 4>> stops; // offset, r, g, b
+            std::size_t end = 0;
+        };
+        std::vector<Grad> gradients(const std::string& svg, const std::string& prefix);
+        int max_diff(const unsigned char* p, int r, int g, int b);
+    }
     bool plane_image_matches(sextant::FigureSnapshot fs, int w, int h);
     void test_plane2d_render();
 

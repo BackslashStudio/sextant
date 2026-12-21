@@ -230,6 +230,7 @@ namespace sextant {
             p.y = read_back::own(y);
             p.z = read_back::own(z);
             p.values = read_back::own(values);
+            if (p.data_stamp) p.meshes = std::make_shared<IsosurfaceMeshes>();
             p.data_stamp = next_snapshot_generation();
         }
     }
@@ -242,6 +243,7 @@ namespace sextant {
         IsosurfacePlot p;
         p.levels = sorted_levels(who, levels);
         set_field(p, who, x, y, z, values);
+        if (opts.colormap) check_value_norm(opts, values, who);
         warn_math(d->mathtext, who, opts.name);
         d->cycle->resolve(opts.color, !opts.colormap);
         p.opts = std::move(opts);
@@ -1206,6 +1208,7 @@ namespace sextant {
         const char* who = "Axes3D::set_isosurface_options";
         auto& p = read_back::at(d->isosurfaces, i, who);
         check_isosurface_options(who, opts);
+        if (opts.colormap) check_value_norm(opts, p.values, who);
         warn_math(d->mathtext, who, opts.name);
         read_back::replace_opts(p, std::move(opts));
         return *this;
