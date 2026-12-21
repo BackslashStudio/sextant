@@ -812,6 +812,7 @@ std::optional<PlotDataOp> apply_plot_data_op(T& t, const PlotCellEdit& e) {
             return cell_undo(e, t.heatmaps, hp, old);
         }
         case PlotKind::Bar3D:
+        case PlotKind::Isosurface:
         case PlotKind::Surface:
         case PlotKind::Scatter3D:
         case PlotKind::Line3D:
@@ -1285,6 +1286,7 @@ std::optional<PlotDataOp> apply_plot_data_op(T& t, const PlotRowEdit& e) {
         case PlotKind::Bar3D:
             // Not point-addressable; MatrixLineEdit handles these.
             return std::nullopt;
+        case PlotKind::Isosurface:
         case PlotKind::Surface:
         case PlotKind::Scatter3D:
         case PlotKind::Line3D:

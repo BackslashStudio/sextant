@@ -122,7 +122,7 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
         data.draw_plots(*s2, c.tr, c.frame);
     }
 
-    data.polar().end_frame();
+    data.end_frame();
 
     // Pass 3 — NanoVG: borders, ticks, labels, texts, legend, colorbar, suptitle.
     dev.begin_nvg_frame(iw, ih, ratio);

@@ -504,9 +504,19 @@ SvgRender Figure::Impl::render_svg(const SvgExportOptions& o, int w, int h) {
     raster.batch = [this, ss = opts.supersample](const SvgRasterContext::Batch& batch) {
         if (open.load() && window_thread) {
             bool unserved = false;
-            batch([&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
+            batch([&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi, bool last) {
                 auto img = render_via_window([&](RenderDevice&, DataRenderer& data) {
-                    return render_svg_group(data, group, proj, dpi, ss);
+                    // The window's export renderer persists across documents.
+                    // Retire meshes once, not between groups of the same SVG.
+                    RgbaImage image;
+                    try {
+                        image = render_svg_group(data, group, proj, dpi, ss);
+                    } catch (...) {
+                        data.end_frame();
+                        throw;
+                    }
+                    if (last || image.pixels.empty()) data.end_frame();
+                    return image;
                 });
                 if (img) return std::move(*img);
                 unserved = true;
@@ -517,7 +527,7 @@ SvgRender Figure::Impl::render_svg(const SvgExportOptions& o, int w, int h) {
         }
         // One headless session for all groups the window didn't serve.
         render_headless([&](RenderDevice&, DataRenderer& data) {
-            batch([&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
+            batch([&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi, bool) {
                 return render_svg_group(data, group, proj, dpi, ss);
             });
             return RgbaImage{};

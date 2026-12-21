@@ -33,7 +33,7 @@ namespace sextant {
 // holds none). Append new kinds to keep values stable.
 enum class PlotKind { Line, Scatter, Bar, Heatmap, ScatterZ, Bar3D, Surface, Scatter3D, Line3D,
                       SurfaceTri, Text, AxLine, AxSpan, Fill, Quiver, Poly, Circle, Wedge, HeatmapTri,
-                      Contour, Quiver3D, Pie, Stack, BarStack };
+                      Contour, Quiver3D, Pie, Stack, BarStack, Isosurface };
 
 // A plot object's (or a plane's) identity, the public ObjectId
 // (sextant/object_id.h): kept by set_*_data(), unchanged by
@@ -503,6 +503,18 @@ inline ValueColoring surface_coloring(const SurfacePlot& s) {
     surface_value_range(s, lo, hi);
     return s.opts.colormap ? ValueColoring(lo, hi, s.opts.norm) : ValueColoring(lo, hi);
 }
+
+// The stamp names the field, not the selection of levels. A level edit
+// leaves all the other levels' extracted meshes reusable.
+struct IsosurfacePlot {
+    CowVec<double> x, y, z, values, levels;
+    IsosurfaceOptions opts{.color = Color::Blue};
+    unsigned long long data_stamp = 0;
+    ObjectId id = 0;
+    unsigned long long visible_stamp = 0;
+    unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
+};
 
 // A sheet on a triangulated mesh: vertices plus `tri` (three indices per
 // triangle, row-major). Delaunay output from ingest is stored here too. Indices
@@ -1270,6 +1282,7 @@ struct RenderSnapshot3D {
     std::vector<Scatter3DPlot> scatter3d;
     std::vector<Line3DPlot> lines3d;
     std::vector<SurfaceTriPlot> surface_tri;
+    std::vector<IsosurfacePlot> isosurfaces;
     std::vector<TextPlot> texts;
     std::vector<Quiver3DPlot> quivers3d;
     // In insertion order; draw order is resolved per frame, this only breaks ties.
@@ -1358,6 +1371,7 @@ inline std::optional<ObjectLocation> to_location(const std::optional<ObjectRef>&
         case PlotKind::Pie:       k = PickKind::Pie;       break;
         case PlotKind::Stack:     k = PickKind::Stack;     break;
         case PlotKind::BarStack:  k = PickKind::BarStack;  break;
+        case PlotKind::Isosurface:
         case PlotKind::Text: case PlotKind::AxLine: case PlotKind::AxSpan: return std::nullopt;
     }
     return ObjectLocation{ k, r->index };
@@ -1372,7 +1386,7 @@ inline constexpr PlotKind kPlotKinds2D[] = { PlotKind::Line, PlotKind::Scatter, 
 inline constexpr PlotKind kPlotKinds3D[] = { PlotKind::Bar3D, PlotKind::Surface,
                                              PlotKind::Scatter3D, PlotKind::Line3D,
                                              PlotKind::SurfaceTri, PlotKind::Text,
-                                             PlotKind::Quiver3D };
+                                             PlotKind::Quiver3D, PlotKind::Isosurface };
 
 // Calls `f` with the vector holding `kind` in a 2D holder (RenderSnapshot,
 // Axes::Impl, a plane's sheet) and returns its result, or `none` for a kind
@@ -1413,6 +1427,7 @@ R with_kind(S& s, PlotKind kind, F&& f, R none) {
         case PlotKind::Scatter3D:  return f(s.scatter3d);
         case PlotKind::Line3D:     return f(s.lines3d);
         case PlotKind::SurfaceTri: return f(s.surface_tri);
+        case PlotKind::Isosurface: return f(s.isosurfaces);
         case PlotKind::Text:       return f(s.texts);
         case PlotKind::Quiver3D:   return f(s.quivers3d);
         default:                   return none;
@@ -1516,7 +1531,7 @@ using PlotObject2D = std::variant<LinePlot, ScatterPlot, BarPlot, HeatmapPlot, S
                                   PolyPlot, CirclePlot, WedgePlot, HeatmapTriPlot, ContourPlot, PiePlot,
                                   StackPlot, BarStackPlot>;
 using PlotObject3D = std::variant<Bar3DPlot, SurfacePlot, Scatter3DPlot, Line3DPlot,
-                                  SurfaceTriPlot, TextPlot, Quiver3DPlot>;
+                                  SurfaceTriPlot, TextPlot, Quiver3DPlot, IsosurfacePlot>;
 template <class Object>
 struct RemovedObject {
     std::size_t index = 0;
@@ -1755,12 +1770,13 @@ std::vector<LayerRef> layered_draw_order(std::span<const S* const> layers) {
 inline std::vector<ObjectRef> call_order(const RenderSnapshot3D& s) {
     std::vector<objects_detail::OrderKey> keys;
     keys.reserve(s.bars3d.size() + s.surfaces.size() + s.scatter3d.size() + s.lines3d.size()
-                 + s.surface_tri.size() + s.quivers3d.size());
+                 + s.surface_tri.size() + s.quivers3d.size() + s.isosurfaces.size());
     objects_detail::add_order_keys(keys, PlotKind::Bar3D, s.bars3d);
     objects_detail::add_order_keys(keys, PlotKind::Surface, s.surfaces);
     objects_detail::add_order_keys(keys, PlotKind::Scatter3D, s.scatter3d);
     objects_detail::add_order_keys(keys, PlotKind::Line3D, s.lines3d);
     objects_detail::add_order_keys(keys, PlotKind::SurfaceTri, s.surface_tri);
+    objects_detail::add_order_keys(keys, PlotKind::Isosurface, s.isosurfaces);
     objects_detail::add_order_keys(keys, PlotKind::Quiver3D, s.quivers3d);
     return objects_detail::sorted_refs(keys);
 }

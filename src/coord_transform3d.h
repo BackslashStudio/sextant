@@ -185,8 +185,7 @@ namespace sextant {
 
     // `pins` (origin pins, per box axis) are folded in before padding, like data.
     // Heatmaps on planes are not padded along their plane's two axes; see
-    // AutoAxis. `quivers` and `scales` last, so callers without them leave them
-    // out. Worked out in each axis' scale space (a value the scale has no place
+    // AutoAxis. Worked out in each axis' scale space (a value the scale has no place
     // for, <= 0 on log, widens nothing), settled and padded there, then mapped
     // back: a log axis pads by a share of its decades and an empty one reads
     // 1..base.
@@ -199,7 +198,8 @@ namespace sextant {
                                      double pad = kAutoScalePad,
                                      const std::array<std::optional<double>, 3>& pins = {},
                                      const std::vector<Quiver3DPlot>& quivers = {},
-                                     const std::array<AxisScale, 3>& scales = {}) {
+                                     const std::array<AxisScale, 3>& scales = {},
+                                     const std::vector<IsosurfacePlot>& isosurfaces = {}) {
         // Into scale space; NaN (skipped by std::min/max as a second argument)
         // where the scale has no place for v.
         const auto f = [&scales](int a, double v) { return scales[static_cast<std::size_t>(a)].fwd_strict(v); };
@@ -321,6 +321,14 @@ namespace sextant {
                 grow(1, m.y[i]);
                 grow(2, m.z[i]);
             }
+        }
+
+        // The sample domain stays fixed as the selected levels change.
+        for (const auto& s: isosurfaces) {
+            if (!object_shown(s)) continue;
+            for (double x: s.x) grow(0, x);
+            for (double y: s.y) grow(1, y);
+            for (double z: s.z) grow(2, z);
         }
 
         // A 3D quiver: both ends of every arrow drawn (its width and head depend

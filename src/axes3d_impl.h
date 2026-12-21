@@ -19,6 +19,7 @@ namespace sextant {
         std::vector<Scatter3DPlot> scatter3d;
         std::vector<Line3DPlot> lines3d;
         std::vector<SurfaceTriPlot> surface_tri;
+        std::vector<IsosurfacePlot> isosurfaces;
         std::vector<TextPlot> texts;
         std::vector<Quiver3DPlot> quivers3d;
 
@@ -141,6 +142,7 @@ namespace sextant {
             s.scatter3d = scatter3d;
             s.lines3d = lines3d;
             s.surface_tri = surface_tri;
+            s.isosurfaces = isosurfaces;
             s.texts = texts;
             s.quivers3d = quivers3d;
             s.planes.reserve(planes.size());

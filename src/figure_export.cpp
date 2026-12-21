@@ -123,11 +123,20 @@ struct SvgGroup {
 // vector plots in the painter, never a polygon per cell of a raster mesh.
 using SvgGroups = std::map<int, SvgGroup>;
 std::optional<RenderSnapshot3D> partition_groups(const RenderSnapshot3D& scene, std::size_t i,
-                                               const SvgModes& modes, SvgGroups& groups) {
+                                               const SvgModes& modes, SvgGroups& groups, SvgSaveReport* report) {
+    // Until the painter supports isosurfaces, their whole depth group needs
+    // GL, including objects visited before the isosurface itself.
+    for (const auto& s : scene.isosurfaces) {
+        const int z = s.opts.zorder;
+        if (object_shown(s) && modes.resolve(i, z).vector && groups.try_emplace(z).second)
+            svg_warning(report, "SVG: subplot " + std::to_string(i + 1) + ": rasterized zorder " +
+                                std::to_string(z) + " because it contains an isosurface");
+    }
     const auto visit = [&](auto f) {
         f(&RenderSnapshot3D::bars3d);
         f(&RenderSnapshot3D::surfaces);
         f(&RenderSnapshot3D::surface_tri);
+        f(&RenderSnapshot3D::isosurfaces);
         f(&RenderSnapshot3D::scatter3d);
         f(&RenderSnapshot3D::lines3d);
         f(&RenderSnapshot3D::quivers3d);
@@ -141,7 +150,7 @@ std::optional<RenderSnapshot3D> partition_groups(const RenderSnapshot3D& scene, 
             }
             const int z = plot.opts.zorder;
             const auto mode = modes.resolve(i, z);
-            if (mode.vector) continue;
+            if (mode.vector && !groups.contains(z)) continue;
             auto& group = groups[z];
             group.dpi = mode.dpi;
             (group.data.*member).push_back(plot);
@@ -305,7 +314,10 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
             const Box3DLayout& b = *sd.layout.box3d;
             sd.box3d           = plan_box3d(b.proj, *s3, b.xticks, b.yticks, b.zticks, b.minors);
             SvgGroups groups;
-            const auto vectors = force_vector ? std::nullopt : partition_groups(*s3, i, modes, groups);
+            const auto vectors = force_vector ? std::nullopt : partition_groups(*s3, i, modes, groups, report);
+            if (force_vector && any_shown(s3->isosurfaces))
+                svg_warning(report, "SVG: subplot " + std::to_string(i + 1) +
+                                    ": omitted isosurfaces because rasterization is unavailable");
             if (!groups.empty()) pending.emplace(i, std::move(groups));
             const auto& v = vectors ? *vectors : *s3;
             sd.bars3d          = plan_bars3d(b.proj, v.bars3d);
@@ -463,7 +475,7 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
         // Keep only encoded images, not a document's worth of RGBA buffers.
         // Consume each group only after encoding it, so another provider can
         // resume at the first unserved group if the window closes.
-        const auto draw_all = [&](const SvgRasterContext::Draw& draw) {
+        const auto draw_all = [&](const SvgRasterContext::BatchDraw& draw) {
             while (!pending.empty()) {
                 auto& [i, groups] = *pending.begin();
                 auto& sd = fd.axes[i];
@@ -473,7 +485,8 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
                 const Projector3D proj(sd.layout.box3d->proj.transform(), scene.camera, local, scene.box_style.margin);
                 while (!groups.empty()) {
                     const auto& [z, group] = *groups.begin();
-                    const auto img = draw(group.data, proj, group.dpi);
+                    const bool last = pending.size() == 1 && groups.size() == 1;
+                    const auto img = draw(group.data, proj, group.dpi, last);
                     if (img.pixels.empty()) return;
                     sd.raster3d.emplace_back(z, write_png_to_memory(img.width, img.height, img.pixels));
                     groups.erase(groups.begin());
@@ -482,7 +495,9 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
             }
         };
         if (raster.batch) raster.batch(draw_all);
-        else if (raster.draw) draw_all(raster.draw);
+        else if (raster.draw) draw_all([&](const auto& group, const auto& proj, float dpi, bool) {
+            return raster.draw(group, proj, dpi);
+        });
         if (!pending.empty()) return std::nullopt;
     }
     return svg_document(fd);

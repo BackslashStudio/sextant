@@ -43,7 +43,9 @@ struct SvgRasterContext {
     Draw draw{}; // already-current context
     // Synchronous: a second call resumes at the first group that returned
     // an empty image. No call if GL is unavailable or all groups are vector.
-    using Batch = std::function<void(const Draw&)>;
+    // Only the last group across all axes completes the export renderer's frame.
+    using BatchDraw = std::function<RgbaImage(const RenderSnapshot3D&, const Projector3D&, float, bool last)>;
+    using Batch = std::function<void(const BatchDraw&)>;
     std::function<void(const Batch&)> batch{};
 };
 

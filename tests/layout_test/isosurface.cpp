@@ -1,6 +1,7 @@
 // Isosurface extraction: level, gradient, welding and topology on both kinds of input.
 #include "layout_test.h"
 #include "isosurface.h"
+#include "figure_impl.h"
 
 #include <array>
 #include <map>
@@ -320,9 +321,276 @@ namespace lt {
             const auto point = extract_isosurface_tet(x, y, z, values, tets, 1);
             check(point.tri.empty() && point.positions.empty(), "tet: a point contact leaves no collapsed face or stray vertex");
         }
+
+        void grid_object() {
+            auto fig = Figure::create();
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_color_cycle({Color::Red, Color::Blue});
+            const std::vector<double> x{30, 20, 10}, y{-5, 15}, z{12, 13, 32};
+            std::vector<double> values(18, 1.0);
+            const std::vector<double> levels{8, -1, 8, 4, -1};
+            const double nan = std::numeric_limits<double>::quiet_NaN();
+            const auto invalid = [](auto call) {
+                try { call(); } catch (const std::invalid_argument&) { return true; }
+                return false;
+            };
+            for (const auto& bad : std::vector<std::vector<double>>{{0}, {0, 0, 1}, {0, 2, 1}, {2, nan, 0}})
+                check(invalid([&] { ax->isosurface(bad, y, z, values, levels); }), "grid: invalid axis rejected");
+            check(invalid([&] { ax->isosurface(x, y, z, x, levels); }), "grid: wrong field length rejected");
+            check(invalid([&] { ax->isosurface(x, y, z, values, {}); }), "grid: empty levels rejected");
+            const double bad_levels[]{0, nan};
+            check(invalid([&] { ax->isosurface(x, y, z, values, bad_levels); }) && ax->isosurface_count() == 0,
+                  "grid: non-finite level rejected, no objects added on error");
+            ax->isosurface(x, y, z, values, levels);
+            const auto id = ax->last_object();
+            const auto data = ax->isosurface_data(0);
+            check(ax->isosurface_count() == 1 && data.x == x && data.y == y && data.z == z && data.values == values &&
+                  data.levels == std::vector<double>{-1, 4, 8}, "grid: one object, levels sorted and unique");
+            check(ax->xlim().lo == 9 && ax->xlim().hi == 31 && ax->ylim().lo == -6 && ax->ylim().hi == 16 &&
+                  ax->zlim().lo == 11 && ax->zlim().hi == 33, "grid: padded extent even with no crossings");
+            ax->set_isosurface_options(0, {.name = "field", .shading = 0.7f, .zorder = 4});
+            const auto opts = ax->isosurface_options(0);
+            check(opts.color && opts.color->r == Color::Red.r && opts.name == "field" && opts.shading == 0.7f &&
+                  opts.zorder == 4, "grid: rejected calls take no cycle colour and option replacement preserves it");
+            ax->set_isosurface_visible(0, false);
+            check(!ax->isosurface_visible(0) && ax->xlim().lo == 0 && ax->xlim().hi == 1,
+                  "grid: hiding removes the field from automatic limits");
+            ax->set_isosurface_visible(0, true);
+            values[3] = nan;
+            ax->set_isosurface_data(0, x, y, z, values);
+            check(std::isnan(ax->isosurface_data(0).values[3]) && ax->isosurface_data(0).levels == data.levels,
+                  "grid: span replacement takes holes and keeps levels");
+            auto replacement = data;
+            replacement.levels = {7, 5, 7};
+            ax->set_isosurface_data(0, replacement);
+            replacement.levels.clear();
+            replacement.x[0] = 50;
+            check(invalid([&] { ax->set_isosurface_data(0, replacement); }) &&
+                  invalid([&] { ax->set_isosurface_data(0, x, y, z, y); }) &&
+                  invalid([&] { ax->set_isosurface_levels(0, bad_levels); }) &&
+                  ax->isosurface_data(0).levels == std::vector<double>{5, 7} &&
+                  ax->isosurface_data(0).x == x && ax->isosurface_data(0).values == data.values,
+                  "grid: struct replaces both; bad setters change neither");
+            check(ax->remove(id) && ax->isosurface_count() == 0 && !ax->remove(id), "grid: remove by original id");
+            bool missing = false;
+            try { ax->set_isosurface_levels(0, levels); } catch (const std::out_of_range&) { missing = true; }
+            check(missing, "grid: missing object throws out_of_range");
+        }
+
+        void grid_panel(const FigureSnapshot& fs) {
+            ImGuiContext* ctx = ImGui::CreateContext();
+            ImGui::SetCurrentContext(ctx);
+            auto& io = ImGui::GetIO();
+            io.DisplaySize = ImVec2(500, 300);
+            io.IniFilename = nullptr;
+            io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+            io.Fonts->AddFontDefault();
+            FigureWindowState st;
+            FigureEditBox box;
+            auto panel = panel_ctx(fs, box, st);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowSize(io.DisplaySize);
+            ImGui::Begin("Data");
+            ImGui::LogToBuffer();
+            draw_data_panel(panel, st.data);
+            const std::string text = ctx->LogBuffer.c_str();
+            ImGui::LogFinish();
+            ImGui::End();
+            ImGui::Render();
+            ImGui::DestroyContext(ctx);
+            check(text.find("Isosurface") != std::string::npos && text.find("read-only") != std::string::npos &&
+                  text.find("no plot") == std::string::npos, "grid: Data panel identifies read-only isosurfaces");
+        }
+
+        void grid_render() {
+            constexpr int W = 380, H = 320;
+            GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
+            RenderDevice dev;
+            DataRenderer renderer;
+            auto fig = Figure::create({.width = W, .height = H});
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_axis_visible(false).grid(false).set_xlim(-1, 1).set_ylim(-1, 1).set_zlim(-1, 1);
+            ax->set_camera({.azimuth = -60, .elevation = 35, .projection = Projection::Orthographic});
+            const auto snapshot = [&] { return detail::FigureAccess::impl(*fig).build_figure_snapshot(); };
+            const auto draw = [&](const FigureSnapshot& s) { return render_figure_rgba(dev, renderer, s, W, H); };
+            const auto cold = [&] {
+                DataRenderer fresh;
+                return render_figure_rgba(dev, fresh, snapshot(), W, H);
+            };
+            const std::vector<double> axis{-1, 1};
+            // Two sheets, gradient toward -x. Compare with explicitly triangulated planes:
+            // their two-sided face lighting must equal the constant vertex lighting.
+            const std::vector<double> v{1, 1, 1, 1, -1, -1, -1, -1}, levels{-0.5, 0.5};
+            ax->isosurface(axis, axis, axis, v, levels, {.color = Color::Red, .shading = 1});
+            const auto first = snapshot();
+            grid_panel(first);
+            const auto original = draw(first);
+            check(renderer.isosurface_extractions() == 2, "grid: two levels extracted on first draw");
+            ax->set_isosurface_visible(0, false);
+            check(render_differs(original, cold()), "grid: visible sheets paint the frame");
+            const double y[]{-1, 1, 1, -1}, z[]{-1, -1, 1, 1};
+            const std::uint32_t tri[]{0, 1, 2, 0, 2, 3};
+            for (double a : levels) {
+                const double x[]{a, a, a, a};
+                ax->surface_tri(x, y, z, tri, {.color = Color::Red, .shading = 1});
+            }
+            check(same_render(original, cold()), "grid: shaded sheets match two explicit surface_tri planes");
+            ax->set_surface_tri_visible(0, false).set_surface_tri_visible(1, false).set_isosurface_visible(0, true);
+            ax->set_xlim(-0.7, 1.3);
+            auto pan = snapshot();
+            pan.data_generation = first.data_generation;
+            const auto moved = draw(pan);
+            check(render_differs(original, moved) && same_render(moved, cold()) && renderer.isosurface_extractions() == 2,
+                  "grid: pan changes projection without extracting");
+            const double changed[]{0.9, 0.5, 0.9};
+            ax->set_isosurface_levels(0, changed);
+            const auto edited = snapshot();
+            check(edited.axes[0].snap3d()->isosurfaces[0].values.data() ==
+                  first.axes[0].snap3d()->isosurfaces[0].values.data() &&
+                  ax->isosurface_data(0).levels == std::vector<double>{0.5, 0.9},
+                  "grid: level edit shares the volume across snapshots");
+            const auto sheets = draw(edited);
+            check(render_differs(moved, sheets) && same_render(sheets, cold()) && renderer.isosurface_extractions() == 3,
+                  "grid: one new level extracted even when the retained level changes index");
+            const double vy[]{-1, -1, 1, 1, -1, -1, 1, 1};
+            ax->set_isosurface_data(0, axis, axis, axis, vy);
+            const auto replaced = draw(snapshot());
+            check(render_differs(sheets, replaced) && same_render(replaced, cold()) && renderer.isosurface_extractions() == 5,
+                  "grid: replacing an equal-sized field re-extracts both levels");
+
+            // Only the centre is below the level. The coarse shell has radial
+            // vertex normals that differ markedly from its planar face normals.
+            IsosurfaceData sphere;
+            sphere.x = sphere.y = sphere.z = {-2, -1, 0, 1, 2};
+            sphere.levels = {0.85};
+            for (double a : sphere.x) for (double b : sphere.y) for (double c : sphere.z)
+                sphere.values.push_back(a * a + b * b + c * c);
+            ax->set_xlim(-1, 1).set_isosurface_data(0, sphere);
+            const auto shell = snapshot();
+            const auto lit = draw(shell);
+            // The front octant's y,x,z step order cuts a triangle at -Y, +X
+            // and halfway from +X to +Z. Its normals are radial. Orthographic
+            // projection preserves barycentric weights, so probe two interior
+            // pixels with very different blends of the three vertex shades.
+            const auto layout = compute_figure_layout(shell, W, H);
+            const auto& proj = layout.cells[0].box3d->proj;
+            const auto light = normalize(kBar3DLight);
+            const auto interpolated = [&](double wx, double wxz) {
+                const auto q = proj.project(0.85 * (wx + wxz / 2), -0.85 * 0.2, 0.85 * wxz / 2);
+                const int u = static_cast<int>(q.x), vpx = static_cast<int>(q.y);
+                if (u < 0 || u >= W || vpx < 0 || vpx >= H) return false;
+                const double shade = -0.2 * light.y + wx * light.x + wxz * (light.x + light.z) / std::sqrt(2.0);
+                const double red = lit.pixels[4 * (vpx * W + u)] / 255.0;
+                return std::abs(red - Color::Red.r * shade) < 0.02;
+            };
+            check(interpolated(0.6, 0.2) && interpolated(0.2, 0.6),
+                  "grid: interior pixels interpolate unequal vertex shades, not one shade per triangle");
+            ax->set_box_aspect({1, 1, 0.5});
+            const auto squashed = draw(snapshot());
+            check(render_differs(lit, squashed) && same_render(squashed, cold()) && renderer.isosurface_extractions() == 6,
+                  "grid: box aspect refreshes vertex shading without extracting");
+            ax->set_isosurface_options(0, {.shading = 0});
+            const auto unlit = draw(snapshot());
+            const auto mesh = extract_isosurface(sphere.x, sphere.y, sphere.z, sphere.values, sphere.levels[0]);
+            SurfaceTriData reference;
+            for (auto p : mesh.positions) {
+                reference.x.push_back(p.x);
+                reference.y.push_back(p.y);
+                reference.z.push_back(p.z);
+            }
+            for (auto k : mesh.tri) reference.tri.push_back(static_cast<std::uint32_t>(k));
+            ax->set_isosurface_visible(0, false).set_surface_tri_data(0, reference).set_surface_tri_visible(0, true);
+            check(render_differs(squashed, cold()), "grid: Gouraud shading differs from flat face lighting");
+            ax->set_surface_tri_options(0, {.shading = 0});
+            check(same_render(unlit, cold()) && renderer.isosurface_extractions() == 6,
+                  "grid: unlit shell matches surface_tri with the same triangles; shading edit reuses mesh");
+            ax->set_surface_tri_visible(0, false);
+            const auto blank = cold();
+            const double outside[]{100};
+            ax->set_isosurface_visible(0, true).set_isosurface_levels(0, outside);
+            check(render_differs(unlit, blank) && same_render(draw(snapshot()), blank),
+                  "grid: changing to a level without crossings leaves no geometry");
+
+            // The last slice has no geometry. Including it in the float anchor
+            // would collapse the entire sheet along x.
+            const double nan = std::numeric_limits<double>::quiet_NaN();
+            const std::vector<double> unit{0, 1};
+            ax->set_xlim(0, 1).set_ylim(0, 1).set_zlim(0, 1);
+            ax->set_isosurface_data(0, {{0, 1, 1e9}, unit, unit, {0, 0, 1, 1, 0, 0, 1, 1, nan, nan, nan, nan}, {0.5}});
+            const auto wide = draw(snapshot());
+            ax->set_isosurface_data(0, {unit, unit, unit, {0, 0, 1, 1, 0, 0, 1, 1}, {0.5}});
+            const auto narrow = cold();
+            check(render_differs(narrow, blank) && same_render(wide, narrow),
+                  "grid: a distant unused slice does not collapse a local sheet");
+
+            // The explicit x=0.5 sheet is visited before isosurfaces in SVG
+            // partitioning. It must join the forced group, not the vector path.
+            ax->set_surface_tri_visible(1, true).line3d(unit, unit, unit, {.zorder = 1});
+            const auto scene = snapshot();
+            const auto before = draw(scene);
+            const auto extractions = renderer.isosurface_extractions();
+            SvgRasterContext raster;
+            raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& p, float dpi) {
+                return render_svg_group(renderer, group, p, dpi, 1);
+            };
+            SvgSaveReport report;
+            const auto both = render_figure_svg(scene, W, H, {}, &report, nullptr, raster);
+            const auto after = draw(scene);
+            check(both.find("<image ") < both.rfind("<image ") && same_render(before, after) &&
+                  renderer.isosurface_extractions() == extractions,
+                  "grid: a later line-only SVG group does not evict the window mesh");
+            const auto vector = SvgExportOptions{}.vectorize();
+            raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& p, float dpi) {
+                const auto& source = *scene.axes[0].snap3d();
+                check(group.isosurfaces.size() == 1 && group.isosurfaces[0].id == source.isosurfaces[0].id &&
+                      group.surface_tri.size() == 1 && group.surface_tri[0].id == source.surface_tri[1].id &&
+                      group.lines3d.empty(), "grid: forced SVG group includes the isosurface and its earlier mesh");
+                return render_svg_group(renderer, group, p, dpi, 1);
+            };
+            const auto mixed = render_figure_svg(scene, W, H, vector, &report, nullptr, raster);
+            check(!report.raster_fallback && report.warning.find("isosurface") != std::string::npos &&
+                  mixed.find("<image ") != std::string::npos && mixed.find("<image ") == mixed.rfind("<image ") &&
+                  same_render(svg_image(both), svg_image(mixed)),
+                  "grid: vector SVG rasterizes and reports only the whole isosurface group");
+            render_figure_svg(scene, W, H, vector, &report);
+            check(report.raster_fallback && report.warning.find("isosurface") != std::string::npos,
+                  "grid: unavailable rasterization reports the missing isosurface on vector retry");
+            ax->set_isosurface_visible(0, false);
+            render_figure_svg(snapshot(), W, H, vector, &report);
+            check(!report.raster_fallback && report.warning.empty(), "grid: hidden isosurfaces never force rasterization");
+        }
     } // namespace
 
+    // A shown figure has a dedicated export renderer. Its SVG groups arrive
+    // as separate window submissions, but must age the cache as one document.
+    void test_isosurface_windowed() {
+        using namespace sextant;
+        auto fig = Figure::create({.width = 320, .height = 240});
+        auto ax = fig->add_subplot3d(1, 1, 1);
+        const double axis[]{0, 1}, field[]{0, 0, 0, 0, 1, 1, 1, 1}, fixed[]{0.1};
+        ax->isosurface(axis, axis, axis, field, fixed);
+        ax->isosurface(axis, axis, axis, field, fixed, {.zorder = 1});
+        fig->show(false);
+        bool rendered = true;
+        for (double level : {0.2, 0.4, 0.6, 0.2}) {
+            ax->set_isosurface_levels(1, std::span(&level, 1));
+            const auto result = fig->render_svg(SvgExportOptions{}.raster_res(96));
+            rendered &= !result.report.raster_fallback && result.svg.find("<image ") < result.svg.rfind("<image ");
+        }
+        std::size_t extractions = 0;
+        detail::FigureAccess::impl(*fig).render_via_window([&](RenderDevice&, DataRenderer& data) {
+            extractions = data.isosurface_extractions();
+            return RgbaImage{};
+        });
+        fig->close();
+        // Four if stale meshes accumulate, eight if every group sweeps its peers.
+        check(rendered && extractions == 5,
+              "grid: SVG exports keep the fixed level but re-extract a retired level on return");
+    }
+
     void test_isosurface() {
+        grid_object();
+        grid_render();
         grid();
         exact_faces();
         uneven_steps();

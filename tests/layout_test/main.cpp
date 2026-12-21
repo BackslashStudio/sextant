@@ -307,6 +307,7 @@ namespace {
         {"describe", test_describe},
         {"headless_export", test_svg_window_close},
         {"memory_export", test_memory_export_windowed},
+        {"isosurface", test_isosurface_windowed},
         {"window_wait", test_wait_closed},
         {"window_wait", test_run_until_closed},
         {"window_wait", test_frame_stats_any_thread},

@@ -6,10 +6,12 @@
 #include "../coord_transform3d.h"
 #include "plane2d.h"
 #include "../contour.h"
+#include "../isosurface.h"
 #include "../shape_geometry.h"
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <span>
 #include <unordered_map>
@@ -48,6 +50,9 @@ public:
     // A polar cell's objects (polar_renderer.h), on the same GL context.
     PolarRenderer& polar() { return *polar_; }
 
+    // Retire unused data after a complete frame, not a partial export.
+    void end_frame();
+
     // A 2D sheet's plot objects (an axes', or a plane's into its raster), each
     // with its error bars, in draw_order(): by zorder, a later call over an earlier
     // one whatever their kinds. A bar or line object's error bars go over it, a
@@ -76,6 +81,7 @@ public:
     // with: a per-view cache like the GL ones here (keyed by position, so a
     // renderer shared by two figures would trace every frame).
     ContourCache& contour_cache() { return contour_cache_; }
+    std::size_t isosurface_extractions() const { return isosurface_extractions_; }
 
 private:
     // Partial: a lone alpha-1 plane's partial texels. SortedOpaque uses
@@ -119,6 +125,8 @@ private:
 
     // Triangulated meshes: color value per vertex, looked up per fragment.
     // Translucent unpeeled face order is a heuristic.
+    void draw_isosurfaces(const std::vector<IsosurfacePlot>& plots, const Projector3D& proj,
+                          const PlotRect& pr, float win_w, float win_h, std::span<const std::size_t> order);
     void draw_surface_tri3d(const std::vector<SurfaceTriPlot>& meshes,
                             const Projector3D& proj, const PlotRect& pr,
                             float win_w, float win_h, std::span<const std::size_t> order);
@@ -499,6 +507,21 @@ private:
         std::vector<std::uint32_t> slot;
     };
     std::unordered_map<CacheKey, SurfaceTriCache, CacheKeyHash> surface_tri_cache_;
+
+    // Data-space mesh per field stamp and level. Only the GPU copy depends
+    // on scales and lighting.
+    struct IsosurfaceCache {
+        IsosurfaceMesh mesh;
+        bool used = false;
+        unsigned int vbo = 0, ebo = 0;
+        int indices = 0;
+        Vec3 anchor{};
+        std::array<AxisScale, 3> scales{};
+        std::array<double, 3> box_scales{};
+        float shading = 0;
+    };
+    std::map<std::pair<unsigned long long, double>, IsosurfaceCache> isosurface_cache_;
+    std::size_t isosurface_extractions_ = 0;
 
     // 3D scatter: one instance per point (centre - anchor, size, RGBA). No
     // camera in the key; `depthshade` and `marker` are uniforms.

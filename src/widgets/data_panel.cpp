@@ -2697,7 +2697,8 @@ namespace sextant {
         // (plane index -1).
         const RenderSnapshot* cur2d = cur->snap2d() ? selected_layer(ctx.selection, *cur) : nullptr;
         const RenderSnapshot3D* cur3d = cur->snap3d();
-        if (cur3d && cur3d->planes.empty() && cur3d->bars3d.empty() && cur3d->surfaces.empty()
+        const bool has_isosurfaces = cur3d && !cur3d->isosurfaces.empty();
+        if (cur3d && !has_isosurfaces && cur3d->planes.empty() && cur3d->bars3d.empty() && cur3d->surfaces.empty()
             && cur3d->scatter3d.empty() && cur3d->lines3d.empty()
             && cur3d->surface_tri.empty() && cur3d->texts.empty() && cur3d->quivers3d.empty()) {
             ImGui::TextDisabled("3D axes: no plot data.");
@@ -2715,8 +2716,9 @@ namespace sextant {
                                     : collect_plot_data_tables(*cur3d);
         // A 3D slot with a plane always has something to show (the plane's tab).
         const std::size_t nplanes = cur3d ? cur3d->planes.size() : 0;
+        if (has_isosurfaces) ImGui::TextDisabled("Isosurface data is read-only.");
         if (tables.empty() && nplanes == 0) {
-            ImGui::TextDisabled("This axes has no plot objects.");
+            if (!has_isosurfaces) ImGui::TextDisabled("This axes has no plot objects.");
             return requests;
         }
         const std::vector<DataPanelTab> tabs = data_panel_tabs(tables, nplanes);

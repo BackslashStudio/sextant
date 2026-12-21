@@ -179,6 +179,24 @@ namespace sextant {
         int zorder = 0;
     };
 
+    struct IsosurfaceOptions {
+        // One color across levels. Unset: see SurfaceOptions::color.
+        std::optional<Color> color;
+        bool colormap = false;
+        Colormap cmap = Colormap::Viridis;
+        float vmin = 0.0f, vmax = 0.0f; // equal: the field's finite range
+        ColorNorm norm;
+        bool colorbar = false;
+        std::string name;
+        bool show_legend = true;
+        bool visible = true;
+        float alpha = 1.0f;
+        // Two-sided illumination at each vertex from the field gradient,
+        // interpolated across the triangle. 0 = unshaded.
+        float shading = 0.45f;
+        int zorder = 0;
+    };
+
     // A sheet on a triangulated mesh, for data without a `u x v` grid.
     //
     // Color is per vertex and interpolates across a triangle; shading is flat per
@@ -508,6 +526,10 @@ namespace sextant {
     struct SurfaceData {
         PlaneOrientation orient = PlaneOrientation::XY;
         std::vector<double> u, v, heights;
+    };
+
+    struct IsosurfaceData {
+        std::vector<double> x, y, z, values, levels;
     };
 
     struct SurfaceTriData {
@@ -953,6 +975,16 @@ namespace sextant {
                         std::span<const double> u, std::span<const double> v,
                         std::span<const double> heights, SurfaceOptions opts = {});
 
+        // One surface per level of a scalar field. Unlike contour(), x varies
+        // slowest: values[(i * y.size() + j) * z.size() + k] at (x[i], y[j], z[k]).
+        // Each axis must be finite and strictly monotone either way, with at least
+        // two samples. A NaN skips adjoining cells. Levels must be finite and
+        // nonempty; they are sorted and duplicates removed. A level outside the
+        // field draws nothing. Automatic limits use the whole grid.
+        Axes3D& isosurface(std::span<const double> x, std::span<const double> y,
+                           std::span<const double> z, std::span<const double> values,
+                           std::span<const double> levels, IsosurfaceOptions opts = {});
+
         // A sheet on a triangulated mesh: vertices (x[i], y[i], z[i]) and `tri`,
         // 3 indices per triangle (row-major, as matplotlib's `triangles`).
         // Throws if a vector is empty or non-finite, the coordinate lengths differ,
@@ -1213,7 +1245,7 @@ namespace sextant {
         // plot objects on planes). A colorbar is requested by the plot object.
         Axes3D& set_colorbar_style(ColorbarOptions opts = {});
 
-        // As Axes::set_color_cycle(), for bar3d(), surface(), surface_tri(),
+        // As Axes::set_color_cycle(), for bar3d(), surface(), surface_tri(), isosurface(),
         // scatter3d() and line3d() and the 2D calls on this axes' planes, which
         // share the cycle. A colormapped object takes the next color without
         // advancing the cycle.
@@ -1280,6 +1312,9 @@ namespace sextant {
         std::size_t surface_count() const;
         SurfaceData surface_data(std::size_t i) const;
 
+        std::size_t isosurface_count() const;
+        IsosurfaceData isosurface_data(std::size_t i) const;
+
         std::size_t surface_tri_count() const;
         SurfaceTriData surface_tri_data(std::size_t i) const;
 
@@ -1325,6 +1360,14 @@ namespace sextant {
         Axes3D& set_surface_data(std::size_t i, PlaneOrientation orient,
                                  std::span<const double> u, std::span<const double> v,
                                  std::span<const double> heights);
+
+        // The struct replaces the field and levels. The span overload keeps
+        // the levels; set_isosurface_levels() keeps the field without copying it.
+        Axes3D& set_isosurface_data(std::size_t i, const IsosurfaceData& data);
+        Axes3D& set_isosurface_data(std::size_t i, std::span<const double> x,
+                                    std::span<const double> y, std::span<const double> z,
+                                    std::span<const double> values);
+        Axes3D& set_isosurface_levels(std::size_t i, std::span<const double> levels);
 
         Axes3D& set_surface_tri_data(std::size_t i, const SurfaceTriData& data);
 
@@ -1388,6 +1431,7 @@ namespace sextant {
         // plotting call, an unset `color` and the `hint_labels` kept.
         SurfaceOptions surface_options(std::size_t i) const;
 
+        IsosurfaceOptions isosurface_options(std::size_t i) const;
         SurfaceTriOptions surface_tri_options(std::size_t i) const;
 
         Scatter3DOptions scatter3d_options(std::size_t i) const;
@@ -1396,6 +1440,7 @@ namespace sextant {
 
         Axes3D& set_surface_options(std::size_t i, SurfaceOptions opts);
 
+        Axes3D& set_isosurface_options(std::size_t i, IsosurfaceOptions opts);
         Axes3D& set_surface_tri_options(std::size_t i, SurfaceTriOptions opts);
 
         Axes3D& set_scatter3d_options(std::size_t i, Scatter3DOptions opts);
@@ -1433,6 +1478,8 @@ namespace sextant {
         Axes3D& set_surface_visible(std::size_t i, bool visible);
         bool surface_visible(std::size_t i) const;
 
+        Axes3D& set_isosurface_visible(std::size_t i, bool visible);
+        bool isosurface_visible(std::size_t i) const;
         Axes3D& set_surface_tri_visible(std::size_t i, bool visible);
         bool surface_tri_visible(std::size_t i) const;
 

@@ -198,6 +198,58 @@ namespace sextant {
         return *this;
     }
 
+    namespace {
+        std::vector<double> sorted_levels(const char* who, std::span<const double> levels) {
+            if (levels.empty() || !std::ranges::all_of(levels, [](double v) { return std::isfinite(v); }))
+                throw std::invalid_argument(std::string(who) + ": levels must be non-empty and finite");
+            auto result = read_back::own(levels);
+            std::ranges::sort(result);
+            result.erase(std::unique(result.begin(), result.end()), result.end());
+            return result;
+        }
+
+        void check_isosurface_options(const char* who, const IsosurfaceOptions& opts) {
+            if (!std::isfinite(opts.vmin) || !std::isfinite(opts.vmax))
+                throw std::invalid_argument(std::string(who) + ": vmin and vmax must be finite");
+        }
+
+        void set_field(IsosurfacePlot& p, const char* who, std::span<const double> x,
+                       std::span<const double> y, std::span<const double> z, std::span<const double> values) {
+            for (const auto axis: {x, y, z}) {
+                if (axis.size() < 2)
+                    throw std::invalid_argument(std::string(who) + ": each axis needs at least two samples");
+                const bool rising = axis[1] > axis[0];
+                for (std::size_t i = 0; i < axis.size(); ++i)
+                    if (!std::isfinite(axis[i]) || (i && (rising ? axis[i] <= axis[i - 1] : axis[i] >= axis[i - 1])))
+                        throw std::invalid_argument(std::string(who) + ": axes must be finite and strictly monotone");
+            }
+            // Divide first so an overflowing product cannot pass the length check.
+            if (values.size() / x.size() / y.size() != z.size() || values.size() != x.size() * y.size() * z.size())
+                throw std::invalid_argument(std::string(who) + ": values must have length |x| * |y| * |z|");
+            p.x = read_back::own(x);
+            p.y = read_back::own(y);
+            p.z = read_back::own(z);
+            p.values = read_back::own(values);
+            p.data_stamp = next_snapshot_generation();
+        }
+    }
+
+    Axes3D& Axes3D::isosurface(std::span<const double> x, std::span<const double> y,
+                               std::span<const double> z, std::span<const double> values,
+                               std::span<const double> levels, IsosurfaceOptions opts) {
+        const char* who = "Axes3D::isosurface";
+        check_isosurface_options(who, opts);
+        IsosurfacePlot p;
+        p.levels = sorted_levels(who, levels);
+        set_field(p, who, x, y, z, values);
+        warn_math(d->mathtext, who, opts.name);
+        d->cycle->resolve(opts.color, !opts.colormap);
+        p.opts = std::move(opts);
+        p.id = d->new_id();
+        d->isosurfaces.push_back(std::move(p));
+        return *this;
+    }
+
     // Vertex validation shared by every surface_tri() overload and
     // set_surface_tri_data().
     namespace {
@@ -884,6 +936,7 @@ namespace sextant {
 
     std::size_t Axes3D::bar3d_count() const       { return d->bars3d.size(); }
     std::size_t Axes3D::surface_count() const     { return d->surfaces.size(); }
+    std::size_t Axes3D::isosurface_count() const { return d->isosurfaces.size(); }
     std::size_t Axes3D::surface_tri_count() const { return d->surface_tri.size(); }
     std::size_t Axes3D::scatter3d_count() const   { return d->scatter3d.size(); }
     std::size_t Axes3D::line3d_count() const      { return d->lines3d.size(); }
@@ -894,6 +947,9 @@ namespace sextant {
     }
     SurfaceData Axes3D::surface_data(std::size_t i) const {
         return read_back::to_data(read_back::at(d->surfaces, i, "surface_data"));
+    }
+    IsosurfaceData Axes3D::isosurface_data(std::size_t i) const {
+        return read_back::to_data(read_back::at(d->isosurfaces, i, "Axes3D::isosurface_data"));
     }
     SurfaceTriData Axes3D::surface_tri_data(std::size_t i) const {
         return read_back::to_data(read_back::at(d->surface_tri, i, "surface_tri_data"));
@@ -1031,6 +1087,27 @@ namespace sextant {
                                          PlaneOrientation orient) {
         return set_surface_tri_data(i, x, y, z, orient, std::span<const double>{});
     }
+    Axes3D& Axes3D::set_isosurface_data(std::size_t i, const IsosurfaceData& v) {
+        const char* who = "Axes3D::set_isosurface_data";
+        auto& p = read_back::at(d->isosurfaces, i, who);
+        auto levels = sorted_levels(who, v.levels);
+        set_field(p, who, v.x, v.y, v.z, v.values);
+        p.levels = std::move(levels);
+        return *this;
+    }
+    Axes3D& Axes3D::set_isosurface_data(std::size_t i, std::span<const double> x,
+                                        std::span<const double> y, std::span<const double> z,
+                                        std::span<const double> values) {
+        const char* who = "Axes3D::set_isosurface_data";
+        set_field(read_back::at(d->isosurfaces, i, who), who, x, y, z, values);
+        return *this;
+    }
+    Axes3D& Axes3D::set_isosurface_levels(std::size_t i, std::span<const double> levels) {
+        const char* who = "Axes3D::set_isosurface_levels";
+        auto& p = read_back::at(d->isosurfaces, i, who);
+        p.levels = sorted_levels(who, levels);
+        return *this;
+    }
     Axes3D& Axes3D::set_surface_tri_data(std::size_t i, const SurfaceTriData& v) {
         return set_surface_tri_data(i, v.x, v.y, v.z, v.tri, v.colors);
     }
@@ -1100,6 +1177,9 @@ namespace sextant {
     SurfaceOptions Axes3D::surface_options(std::size_t i) const {
         return read_back::at(d->surfaces, i, "Axes3D::surface_options").opts;
     }
+    IsosurfaceOptions Axes3D::isosurface_options(std::size_t i) const {
+        return read_back::at(d->isosurfaces, i, "Axes3D::isosurface_options").opts;
+    }
     SurfaceTriOptions Axes3D::surface_tri_options(std::size_t i) const {
         return read_back::at(d->surface_tri, i, "Axes3D::surface_tri_options").opts;
     }
@@ -1118,6 +1198,14 @@ namespace sextant {
         if (!std::isfinite(opts.vmin) || !std::isfinite(opts.vmax))
             throw std::invalid_argument(std::string(who) + ": vmin and vmax must be finite");
         if (opts.colormap) check_value_norm(opts, std::span<const double>(p.heights.data(), p.heights.size()), who);
+        warn_math(d->mathtext, who, opts.name);
+        read_back::replace_opts(p, std::move(opts));
+        return *this;
+    }
+    Axes3D& Axes3D::set_isosurface_options(std::size_t i, IsosurfaceOptions opts) {
+        const char* who = "Axes3D::set_isosurface_options";
+        auto& p = read_back::at(d->isosurfaces, i, who);
+        check_isosurface_options(who, opts);
         warn_math(d->mathtext, who, opts.name);
         read_back::replace_opts(p, std::move(opts));
         return *this;
@@ -1199,6 +1287,10 @@ namespace sextant {
         read_back::set_visible(d->surfaces, i, visible, "Axes3D::set_surface_visible");
         return *this;
     }
+    Axes3D& Axes3D::set_isosurface_visible(std::size_t i, bool visible) {
+        read_back::set_visible(d->isosurfaces, i, visible, "Axes3D::set_isosurface_visible");
+        return *this;
+    }
     Axes3D& Axes3D::set_surface_tri_visible(std::size_t i, bool visible) {
         read_back::set_visible(d->surface_tri, i, visible, "Axes3D::set_surface_tri_visible");
         return *this;
@@ -1225,6 +1317,9 @@ namespace sextant {
     }
     bool Axes3D::surface_visible(std::size_t i) const {
         return read_back::visible(d->surfaces, i, "Axes3D::surface_visible");
+    }
+    bool Axes3D::isosurface_visible(std::size_t i) const {
+        return read_back::visible(d->isosurfaces, i, "Axes3D::isosurface_visible");
     }
     bool Axes3D::surface_tri_visible(std::size_t i) const {
         return read_back::visible(d->surface_tri, i, "Axes3D::surface_tri_visible");
