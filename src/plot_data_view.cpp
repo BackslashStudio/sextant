@@ -307,7 +307,7 @@ std::vector<PlotDataTable> tables_of(const RenderSnapshot& snap, bool polar) {
         out.push_back(std::move(t));
     }
 
-    // contour / contourf: z, one row per grid point (row-major), values only:
+    // contour / contourf: z, one row per grid point (x slowest), values only:
     // the grid's x and y are set through set_contour_data(). Always a tab, as
     // a heatmap's.
     for (std::size_t i = 0; i < snap.contours.size(); ++i) {

@@ -1064,9 +1064,9 @@ struct HeatmapTriPlot {
 // levels and colours, and traced lines.
 struct ContourGeometry;
 
-// Axes::contour() / contourf(): z over a grid of points, x one per column and
-// y one per row. `geom` is rebuilt by contour_rebuild() whenever the data or
-// the options change (ingest, set_contour_data(), a style edit).
+// Axes::contour(): z[i * y.size() + j] at (x[i], y[j]). `geom` is rebuilt by
+// contour_rebuild() whenever the data or the options change (ingest,
+// set_contour_data(), a style edit).
 struct ContourPlot {
     CowVec<double> x, y, z;
     ContourOptions opts;
@@ -1080,9 +1080,6 @@ struct ContourPlot {
     unsigned long long bands_stamp = 0;
 
     std::shared_ptr<const ContourGeometry> geom;
-
-    int rows() const { return static_cast<int>(y.size()); }
-    int cols() const { return static_cast<int>(x.size()); }
 };
 
 // Derives `p.geom` from its data and options (contour_plot.cpp).

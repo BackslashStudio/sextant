@@ -107,10 +107,9 @@ namespace sextant {
         Axes& heatmap_tri(std::span<const double> x, std::span<const double> y,
                           std::span<const double> values, HeatmapTriOptions opts = {});
 
-        // Contour lines over a grid of points, as matplotlib's contour(X, Y, Z) with 1D
-        // X and Y: z is row-major, y.size() rows of x.size() values, z[i * cols + j]
-        // at (x[j], y[i]). x and y are finite and strictly monotone (either way), at
-        // least 2 each; z may hold NaN, which leaves out the squares it touches.
+        // Contour lines over a sample grid. x varies slowest: z[i * y.size() + j]
+        // at (x[i], y[j]). x and y are finite and strictly monotone (either way),
+        // at least 2 each; z may hold NaN, which leaves out the squares it touches.
         // Each square is split into four triangles around its centre (the corner
         // mean), and the lines are the levels' crossings of that surface, straight
         // on screen between grid edges. ContourOptions picks the levels (or their

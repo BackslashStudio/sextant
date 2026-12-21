@@ -1268,10 +1268,9 @@ namespace sextant {
         std::vector<std::uint32_t> tri;
     };
 
-    // A contour(), lines or filled: x (one per column), y (one per row), z row-major
-    // (y.size() rows of x.size()), the levels drawn (contour_data(): resolved;
-    // set_contour_data(): empty re-resolves from the options) and whether it
-    // is filled.
+    // A contour's sample grid (z[i * y.size() + j] at (x[i], y[j])), levels
+    // and fill flag. contour_data() returns the resolved levels; empty levels
+    // in set_contour_data() resolve again from the options.
     struct ContourData {
         std::vector<double> x, y, z;
         std::vector<double> levels;

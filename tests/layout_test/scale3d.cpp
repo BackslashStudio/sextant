@@ -810,8 +810,7 @@ namespace lt {
             auto fig = log_x_plane_fig(ax, pl);
             V cx, cy{0.0, 1.0}, cz;
             for (int i = 0; i <= 30; ++i) cx.push_back(std::pow(10.0, i / 10.0));
-            for (int j = 0; j < 2; ++j)
-                for (double xv: cx) cz.push_back(std::log10(xv));
+            for (double xv: cx) cz.insert(cz.end(), cy.size(), std::log10(xv));
             pl->contour(cx, cy, cz, {.levels = {0.0, 1.0, 2.0, 3.0}, .filled = true, .cmap = Colormap::Gray});
             const PlaneCase c = plane_case(*fig);
             const std::vector<PlanePlanItem> plan = c.plan();

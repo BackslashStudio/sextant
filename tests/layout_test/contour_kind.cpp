@@ -8,6 +8,7 @@
 #include "figure_edits.h"
 #include "figure_impl.h"
 #include "hint.h"
+#include "plot_data_view.h"
 
 namespace lt {
     using namespace sextant;
@@ -91,8 +92,10 @@ namespace lt {
         // z = x over x 0..n-1 and y {0, 1}.
         ContourPlot ramp(int n, ContourOptions o) {
             std::vector<double> x(static_cast<std::size_t>(n)), z;
-            for (int j = 0; j < n; ++j) x[static_cast<std::size_t>(j)] = j;
-            for (int i = 0; i < 2; ++i) z.insert(z.end(), x.begin(), x.end());
+            for (int i = 0; i < n; ++i) {
+                x[static_cast<std::size_t>(i)] = i;
+                z.insert(z.end(), 2, i);
+            }
             return make_contour(x, {0, 1}, z, std::move(o));
         }
     } // namespace
@@ -121,15 +124,32 @@ namespace lt {
 
         // ---- The four-triangle split.
         {
-            const ContourPlot p = make_contour({0, 1, 2}, {0, 1, 2}, {0, 1, 2, 3, 4, 5, 6, 7, 8}, {.filled = true});
+            const ContourPlot p = make_contour({0, 1, 2}, {0, 1, 2}, {0, 3, 6, 1, 4, 7, 2, 5, 8}, {.filled = true});
             const HeatmapTriPlot& f = p.geom->fill;
             check(f.x.size() == 13 && f.tri.size() == 48 && std::abs(f.values[9] - 2.0) < 1e-12
                       && f.x[9] == 0.5 && f.y[9] == 0.5,
                   "split: 3x3 points give 4 squares of 4 triangles, each centre the corner mean");
-            const ContourPlot q = make_contour({0, 1, 2}, {0, 1, 2}, {0, 1, 2, 3, kNaN, 5, 6, 7, 8}, {.filled = true});
+            const ContourPlot q = make_contour({0, 1, 2}, {0, 1, 2}, {0, 3, 6, 1, kNaN, 7, 2, 5, 8}, {.filled = true});
             check(q.geom->fill.tri.empty(), "split: a NaN point leaves out every square it touches");
             check(f.opts.norm == ColorNorm::boundaries(p.geom->levels) && f.band_t == p.geom->band_t,
                   "split: the fill is a boundary norm of the levels in the bands' colours");
+        }
+
+        // ---- A ridge along x on a non-square grid: both flanks span the full width.
+        {
+            auto fig = Figure::create();
+            auto ax = fig->add_subplot(1, 1, 1);
+            const std::vector<double> x{0, 1, 2, 3}, y{0, 1, 2}, z{0, 2, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0};
+            ax->contour(x, y, z, {.levels = {1}});
+            const auto fs = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+            const auto& flanks = std::get<RenderSnapshot>(fs.axes[0].snap).contours[0].geom->lines;
+            auto spans = [](const ContourLine& l, float height) {
+                return !l.x.empty() && std::abs(l.x.back() - l.x.front()) == 3.0f
+                       && std::all_of(l.y.begin(), l.y.end(), [height](float v) { return v == height; });
+            };
+            check(flanks.size() == 2 && ((spans(flanks[0], 0.5f) && spans(flanks[1], 1.5f))
+                                         || (spans(flanks[1], 0.5f) && spans(flanks[0], 1.5f))),
+                  "lines: a 4x3 ridge along x gives horizontal lines at y = 0.5 and 1.5");
         }
 
         // ---- Lines.
@@ -154,8 +174,8 @@ namespace lt {
             std::vector<double> x(9), y(7), z;
             for (int j = 0; j < 9; ++j) x[static_cast<std::size_t>(j)] = j * 0.5;
             for (int i = 0; i < 7; ++i) y[static_cast<std::size_t>(i)] = i * 0.7;
-            for (double yy : y)
-                for (double xx : x) z.push_back(std::sin(xx) * std::cos(yy * 0.8));
+            for (double xx : x)
+                for (double yy : y) z.push_back(std::sin(xx) * std::cos(yy * 0.8));
             const ContourPlot lines = make_contour(x, y, z, {.levels = {0.3}});
             const ContourPlot fill = make_contour(x, y, z, {.levels = {-1, 0.3, 1}, .filled = true});
             double worst = 0.0;
@@ -186,9 +206,9 @@ namespace lt {
 
         // ---- GL.
         RenderSnapshot filled = limits(0, 1, 0, 1);
-        filled.contours.push_back(make_contour({0, 1}, {0, 1}, {0, 1, 0, 1}, {.levels = {0, 0.5, 1}, .filled = true}));
+        filled.contours.push_back(make_contour({0, 1}, {0, 1}, {0, 0, 1, 1}, {.levels = {0, 0.5, 1}, .filled = true}));
         RenderSnapshot inside = limits(0, 1, 0, 1);
-        inside.contours.push_back(make_contour({0, 1}, {0, 1}, {0, 1, 0, 1}, {.levels = {0.2, 0.8}, .filled = true}));
+        inside.contours.push_back(make_contour({0, 1}, {0, 1}, {0, 0, 1, 1}, {.levels = {0.2, 0.8}, .filled = true}));
         RenderSnapshot lines = limits(0, 4, 0, 1);
         lines.contours.push_back(ramp(5, {.levels = {1, 2, 3}, .linewidth = 4.0f}));
         // A heatmap over the lines: in zorder, the lines under it, then over it.
@@ -212,8 +232,8 @@ namespace lt {
             std::vector<double> x(9), y(5), z;
             for (int j = 0; j < 9; ++j) x[static_cast<std::size_t>(j)] = j * 0.5;
             for (int i = 0; i < 5; ++i) y[static_cast<std::size_t>(i)] = i * 0.25;
-            for (double yy : y)
-                for (double xx : x) z.push_back(std::sin(xx * 1.3) + yy);
+            for (double xx : x)
+                for (double yy : y) z.push_back(std::sin(xx * 1.3) + yy);
             both.contours.push_back(make_contour(x, y, z, {.filled = true, .colorbar = true}));
             both.contours.push_back(make_contour(x, y, z, {.line_color = Color::Black, .linewidth = 1.0f, .labels = true}));
             both.contours[1].id = 902;
@@ -291,7 +311,7 @@ namespace lt {
         {
             auto fig = Figure::create();
             auto ax = fig->add_subplot(1, 1, 1);
-            const std::vector<double> x{0, 1, 2}, y{0, 1}, z{0, 1, 2, 3, 4, 5};
+            const std::vector<double> x{0, 1, 2}, y{0, 1}, z{0, 3, 1, 4, 2, 5};
             check(throws([&] { ax->contour(std::vector<double>{0}, y, std::vector<double>{0, 1}); })
                       && throws([&] { ax->contour(std::vector<double>{0, 2, 1}, y, z); })
                       && throws([&] { ax->contour(x, y, std::vector<double>{0, 1, 2}); })
@@ -313,8 +333,14 @@ namespace lt {
             ax->set_contour_data(0, ContourData{x, y, z, {}, true});
             check(ax->contour_data(0).filled && ax->contour_data(0).levels.size() > 2,
                   "api: set_contour_data with empty levels resolves them again; filled follows");
-            ax->set_contour_data(0, x, y, std::vector<double>{0, 0, 0, 0, 0, 10});
+            const std::vector<double> peak{0, 0, 10, 0, 0, 0};
+            ax->set_contour_data(0, x, y, peak);
             check(ax->contour_data(0).levels.back() == 10.0, "api: the span form keeps the options");
+            const auto fs = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+            const auto& updated = std::get<RenderSnapshot>(fs.axes[0].snap).contours[0];
+            const auto top = contour_fill_at(updated, {}, {}, 1, 0);
+            check(ax->contour_data(0).z == peak && top && top->value == 10,
+                  "api: set_contour_data reads back and draws sample 2 at (1, 0) on a 3x2 grid");
             check(throws([&] { ax->set_contour_data(0, x, y, std::vector<double>{1}); }), "api: and checks the grid");
             ax->set_contour_visible(1, false);
             check(!ax->contour_visible(1), "api: visibility");
@@ -348,14 +374,17 @@ namespace lt {
             apply_plot_style_edit(s, e);
             check(s.contours[0].geom->levels == std::vector<double>{2.5} && s.contours[0].geom->lines.size() == 1,
                   "edit: a style edit re-derives levels and lines");
-            PlotCellEdit c;
-            c.kind = PlotKind::Contour;
-            c.plot_index = 0;
-            c.column = 0;
-            c.element = 0;
-            c.value = 9.0;
-            check(apply_plot_data_op(s, c) && s.contours[0].z[0] == 9.0 && s.contours[0].geom->fill.values[0] == 9.0,
-                  "edit: a z cell edit, and the triangles follow");
+            const auto tables = collect_plot_data_tables(s);
+            const auto& t = tables.at(0);
+            check(t.rows_fixed && t.columns.size() == 1 && t.columns[0].count == 10 && t.columns[0].values[3] == 1,
+                  "panel: row 3 of the 5x2 ramp is the z sample at (1, 1)");
+            const PlotCellEdit c{t.kind, t.plot_index, 0, 3, 9.0, t.plane_index, t.data_stamp};
+            const auto undo = apply_plot_data_op(s, c);
+            const auto& mesh = s.contours[0].geom->fill;
+            const auto changed = heatmap_tri_at(mesh, {}, {}, 1, 1);
+            const auto other = heatmap_tri_at(mesh, {}, {}, 1, 0);
+            check(undo && s.contours[0].z[3] == 9.0 && changed && changed->value == 9.0 && other && other->value == 1.0,
+                  "edit: changing row 3 moves the triangles at (1, 1), not (1, 0)");
         }
 
         // ---- The panel draws a tab of each.

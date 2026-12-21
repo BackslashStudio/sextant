@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -155,8 +156,11 @@ void check_contour(std::span<const double> x, std::span<const double> y, std::sp
     const std::string w = who;
     check_axis(x, w, "x");
     check_axis(y, w, "y");
+    // The mesh indexes the grid's points and one centre per square in uint32.
+    if (x.size() > std::numeric_limits<std::uint32_t>::max() / 2 / y.size())
+        throw std::invalid_argument(w + ": the grid is too large");
     if (z.size() != x.size() * y.size())
-        throw std::invalid_argument(w + ": z needs x.size() * y.size() values (row-major, one row per y)");
+        throw std::invalid_argument(w + ": z needs x.size() * y.size() values (x varies slowest)");
     for (double v : o.levels)
         if (!std::isfinite(v)) throw std::invalid_argument(w + ": contour levels must be finite");
     sort_levels(o.levels);
@@ -186,22 +190,20 @@ void contour_rebuild(ContourPlot& p) {
         g->band_t.push_back(pos(0.5 * (g->levels[i] + g->levels[i + 1])));
 
     // The triangles: grid points, then one centre per square drawn.
-    const int rows = p.rows(), cols = p.cols();
-    if (rows >= 2 && cols >= 2 && p.z.size() == static_cast<std::size_t>(rows) * cols) {
-        const std::size_t n = static_cast<std::size_t>(rows) * cols;
-        std::vector<double> vx(n), vy(n), vv(n);
-        for (int i = 0; i < rows; ++i)
-            for (int j = 0; j < cols; ++j) {
-                const std::size_t k = static_cast<std::size_t>(i) * cols + j;
-                vx[k] = p.x[static_cast<std::size_t>(j)];
-                vy[k] = p.y[static_cast<std::size_t>(i)];
-                vv[k] = p.z[k];
+    const std::size_t nx = p.x.size(), ny = p.y.size();
+    if (nx >= 2 && ny >= 2 && z.size() == nx * ny) {
+        std::vector<double> vx(z.size()), vy(z.size()), vv(z.begin(), z.end());
+        for (std::size_t i = 0; i < nx; ++i)
+            for (std::size_t j = 0; j < ny; ++j) {
+                const std::size_t k = i * ny + j;
+                vx[k] = p.x[i];
+                vy[k] = p.y[j];
             }
         std::vector<std::uint32_t> tri;
-        for (int i = 0; i + 1 < rows; ++i)
-            for (int j = 0; j + 1 < cols; ++j) {
-                const auto id = [cols](int r, int c) { return static_cast<std::uint32_t>(r * cols + c); };
-                const std::uint32_t bl = id(i, j), br = id(i, j + 1), tl = id(i + 1, j), tr = id(i + 1, j + 1);
+        const auto id = [ny](std::size_t i, std::size_t j) { return static_cast<std::uint32_t>(i * ny + j); };
+        for (std::size_t i = 0; i + 1 < nx; ++i)
+            for (std::size_t j = 0; j + 1 < ny; ++j) {
+                const std::uint32_t bl = id(i, j), br = id(i + 1, j), tl = id(i, j + 1), tr = id(i + 1, j + 1);
                 if (std::isnan(vv[bl]) || std::isnan(vv[br]) || std::isnan(vv[tl]) || std::isnan(vv[tr])) continue;
                 const auto c = static_cast<std::uint32_t>(vx.size());
                 vx.push_back(0.5 * (vx[bl] + vx[br]));

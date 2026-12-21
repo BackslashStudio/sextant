@@ -653,7 +653,7 @@ namespace sextant {
                              std::span<const double> values, HeatmapTriOptions opts = {});
 
         // Contour lines, or filled contours with ContourOptions::filled, as
-        // Axes::contour().
+        // Axes::contour(): z[i * y.size() + j] at (x[i], y[j]).
         Plane2D& contour(std::span<const double> x, std::span<const double> y, std::span<const double> z,
                          ContourOptions opts = {});
 
@@ -983,7 +983,7 @@ namespace sextant {
                         std::span<const double> u, std::span<const double> v,
                         std::span<const double> heights, SurfaceOptions opts = {});
 
-        // One surface per level of a scalar field. Unlike contour(), x varies
+        // One surface per level of a scalar field. As in contour(), x varies
         // slowest: values[(i * y.size() + j) * z.size() + k] at (x[i], y[j], z[k]).
         // Each axis must be finite and strictly monotone either way, with at least
         // two samples, and `values` must hold x.size() * y.size() * z.size()

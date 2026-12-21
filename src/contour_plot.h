@@ -31,7 +31,7 @@ struct ContourGeometry {
     // Each level's colormap position (a line's colour) and each band's (its
     // midpoint's); NaN: the norm gives it no colour, so it is not drawn.
     std::vector<double> level_t, band_t;
-    // The triangles: the grid's points (row-major) then the centres of the
+    // The triangles: the grid's points (x slowest) then the centres of the
     // squares drawn. Its norm is boundaries(levels), band_t its colours (no
     // fill with fewer than two levels).
     HeatmapTriPlot fill;

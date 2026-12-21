@@ -3413,14 +3413,16 @@ static void test_isosurface_tet() {
 // contourf (also on a plane).
 [[maybe_unused]] static void part_contours() {
     constexpr int NX = 61, NY = 41;
-    std::vector<double> gx(NX), gy(NY), field, holed;
-    for (int j = 0; j < NX; ++j) gx[j] = -3.0 + 6.0 * j / (NX - 1);
-    for (int i = 0; i < NY; ++i) gy[i] = -2.0 + 4.0 * i / (NY - 1);
-    for (double y : gy)
-        for (double x : gx) {
+    std::vector<double> gx(NX), gy(NY), field, holed, image(NY * NX);
+    for (int i = 0; i < NX; ++i) gx[i] = -3.0 + 6.0 * i / (NX - 1);
+    for (int j = 0; j < NY; ++j) gy[j] = -2.0 + 4.0 * j / (NY - 1);
+    for (int i = 0; i < NX; ++i)
+        for (int j = 0; j < NY; ++j) {
+            const double x = gx[i], y = gy[j];
             const double v = std::exp(-((x - 1) * (x - 1) + y * y)) - 0.7 * std::exp(-((x + 1.2) * (x + 1.2) + (y - 0.5) * (y - 0.5)) / 0.6);
             field.push_back(v);
             holed.push_back(x * x + y * y < 0.5 ? std::nan("") : v);
+            image[j * NX + i] = v;  // heatmap takes one row per y.
         }
 
     // A mesh: log-spaced columns, a decaying ridge.
@@ -3467,7 +3469,7 @@ static void test_isosurface_tet() {
         a->set_title("heatmap_rec, log-spaced edges, with contours");
     }
     fig->add_subplot(2, 3, 4)
-            ->heatmap(field, NY, NX, {-3, 3}, {-2, 2},
+            ->heatmap(image, NY, NX, {-3, 3}, {-2, 2},
                       {.cmap = sextant::Colormap::Viridis, .norm = ColorNorm::boundaries({-0.7, -0.3, 0, 0.1, 0.5, 1}),
                        .colorbar = true, .name = "bands"})
             .set_title("heatmap, boundary norm (uneven bands, stepped bar)");
@@ -4328,8 +4330,8 @@ static void test_isosurface_tet() {
     V cx, cy, cz;
     for (int i = 0; i < CX; ++i) cx.push_back(std::pow(10.0, 3.0 * i / (CX - 1)));
     for (int j = 0; j < CY; ++j) cy.push_back(j / double(CY - 1));
-    for (double y: cy)
-        for (double x: cx) cz.push_back(std::log10(x) + 0.1 * y);
+    for (double x: cx)
+        for (double y: cy) cz.push_back(std::log10(x) + 0.1 * y);
 
     auto draw = [&](auto& t, int k) {
         switch (k) {
