@@ -634,7 +634,8 @@ namespace sextant {
         int zorder = 0;      // see LineOptions::zorder
 
         // Where y index 0 is drawn: "lower" (bottom, the default) or "upper" (top, as
-        // an image). Anything else throws std::invalid_argument.
+        // an image). Anything else throws std::invalid_argument, and so does "upper" on
+        // a heatmap_rec(), whose y index 0 is always at its first y edge.
         std::string origin = "lower";
 
         // Contour levels in data units (not the vmin/vmax scale); empty = none.

@@ -1675,17 +1675,21 @@ void Axes::Impl::set_heatmap_data(std::size_t i, std::span<const double> data, i
         throw std::invalid_argument(w + ": heatmap " + std::to_string(i) + " is an even grid; "
                                     "it takes xrange and yrange, not edges");
     if (p.mesh()) std::tie(xrange, yrange) = mesh_extent(*x_edges, *y_edges, nx, ny, w);
-    std::vector<float> cells = heatmap_cells(data, nx, ny, xrange, yrange, w, p.channels);
+    // Everything that can throw runs before the first change.
+    CowVec<float> cells = heatmap_cells(data, nx, ny, xrange, yrange, w, p.channels);
+    CowVec<double> xe = p.x_edges, ye = p.y_edges;
+    if (p.mesh()) {
+        xe = *x_edges;
+        ye = *y_edges;
+    }
     read_back::keep_aligned(p, nx == p.cols && ny == p.rows);
     p.data = std::move(cells);
     p.rows = ny;
     p.cols = nx;
     p.xrange = xrange;
     p.yrange = yrange;
-    if (p.mesh()) {
-        p.x_edges = *x_edges;
-        p.y_edges = *y_edges;
-    }
+    p.x_edges = std::move(xe);
+    p.y_edges = std::move(ye);
 }
 
 void Axes::Impl::set_contour_data(std::size_t i, std::span<const double> x, std::span<const double> y,
@@ -1879,6 +1883,10 @@ void Axes::Impl::set_bar_options(std::size_t i, BarOptions o, const char* who) {
 void Axes::Impl::set_heatmap_options(std::size_t i, HeatmapOptions o, const char* who) {
     HeatmapPlot& p = read_back::at(heatmaps, i, who);
     const std::string w = who;
+    // A heatmap_rec()'s y index 0 is at its first y edge, whatever the edges' order.
+    if (p.mesh() && o.origin != "lower")
+        throw std::invalid_argument(w + ": heatmap " + std::to_string(i) + " is a heatmap_rec(); its y index 0 "
+                                    "is at the first y edge, so origin must be \"lower\"");
     check_origin(o.origin, w);
     check_norm(o.norm, o.vmin, o.vmax, who);
     sort_contour_levels(o.contours, w);

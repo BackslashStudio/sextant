@@ -364,6 +364,31 @@ Node plots_node(const D& d) {
     return m;
 }
 
+// A heatmap's origin from a file. A heatmap_rec() is always "lower": its
+// entry is read without the key (no message, whatever the value). Elsewhere an
+// unknown or malformed origin is reported and the current one kept (readers
+// test == "lower"); an omitted one resets to the default, like any field.
+template <class P>
+void heatmap_opts_read(const Node& n, HeatmapOptions& fresh, const P& cur, Issues& is, const std::string& at) {
+    if (cur.mesh()) {
+        if (n.find("origin")) {
+            Node rest = n;
+            std::erase_if(rest.map, [](const auto& kv) { return kv.first == "origin"; });
+            read_opts(rest, fresh, is, at);
+        } else {
+            read_opts(n, fresh, is, at);
+        }
+        fresh.origin = "lower";
+        return;
+    }
+    if (n.find("origin")) fresh.origin = cur.opts.origin;
+    read_opts(n, fresh, is, at);
+    if (fresh.origin != "lower" && fresh.origin != "upper") {
+        is.add(join(at, "origin") + ": unknown value '" + fresh.origin + "', one of: lower upper");
+        fresh.origin = cur.opts.origin;
+    }
+}
+
 // `plane` = -1: the axes itself, else the plane of a 3D axes.
 template <class D>
 void plots_read(const Node& n, const D& cur, int plane, std::vector<PlotStyleEdit>& out,
@@ -390,7 +415,10 @@ void plots_read(const Node& n, const D& cur, int plane, std::vector<PlotStyleEdi
             // An omitted zorder resets to zero; an invalid one leaves the current value alone.
             if constexpr (!std::is_same_v<O, TextStyle>)
                 if (list->seq[i].find("zorder")) fresh.zorder = v[i].opts.zorder;
-            read_opts(list->seq[i], fresh, is, at_index(here, i));
+            if constexpr (std::is_same_v<O, HeatmapOptions>)
+                heatmap_opts_read(list->seq[i], fresh, v[i], is, at_index(here, i));
+            else
+                read_opts(list->seq[i], fresh, is, at_index(here, i));
             PlotStyleEdit pe;
             pe.plot_index = static_cast<int>(i);
             pe.plane_index = plane;

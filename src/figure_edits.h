@@ -1799,6 +1799,9 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
         // Likewise a quiver's `scale`, set since the call.
         if constexpr (requires { p->opts.amp.has_value(); })
             if (!p->opts.amp) p->opts.amp = r.old.amp;
+        // A heatmap_rec() stays "lower" (set_heatmap_options() refuses anything else).
+        if constexpr (requires { p->mesh(); p->opts.origin; })
+            if (p->mesh()) p->opts.origin = "lower";
         if (kept) visible_flag(p->opts) = *kept;
         if (kept_z) zorder_field(p->opts) = *kept_z;
         // A bar stack's bars follow its options, as a stack's (its bottom is

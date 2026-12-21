@@ -4,6 +4,7 @@
 // and the refusals. Part of sextant_layout_test; see layout_test.h.
 #include "layout_test.h"
 #include "heatmap_pixels.h"
+#include "figure_edits.h"
 #include "figure_impl.h"
 
 namespace lt {
@@ -306,6 +307,62 @@ namespace lt {
             bad.x_edges = {0, 1, 1, 3, 4};
             check(throws([&] { ax->set_heatmap_data(0, bad); }) && ax->heatmap_data(0).x_edges == w2.x_edges,
                   "set data: bad edges throw and change nothing");
+
+            // Every field of a refused mesh update is left alone, not only x_edges.
+            HeatmapData short_y = w2;
+            short_y.nx = 5;
+            short_y.data.assign(10, 2.0);
+            short_y.x_edges = {0, 1, 2, 3, 4, 5};
+            short_y.y_edges = {0, 1};
+            check(throws([&] { ax->set_heatmap_data(0, short_y); }), "set data: a wrong y edge count throws");
+            const HeatmapData kept = ax->heatmap_data(0);
+            check(kept.nx == w2.nx && kept.ny == w2.ny && kept.data == w2.data && kept.x_edges == w2.x_edges
+                      && kept.y_edges == w2.y_edges && kept.xrange.lo == w2.xrange.lo
+                      && kept.xrange.hi == w2.xrange.hi && kept.yrange.lo == w2.yrange.lo
+                      && kept.yrange.hi == w2.yrange.hi,
+                  "set data: and sizes, data, ranges and both edge lists are as they were");
+
+            // A heatmap_rec()'s y index 0 is at its first y edge: origin stays "lower".
+            HeatmapOptions up = ax->heatmap_options(0);
+            up.origin = "upper";
+            check(throws([&] { ax->set_heatmap_options(0, up); }) && ax->heatmap_options(0).origin == "lower",
+                  "options: origin \"upper\" on a heatmap_rec throws and changes nothing");
+            up.origin = "lower";
+            up.cmap = Colormap::Viridis;
+            check(!throws([&] { ax->set_heatmap_options(0, up); }) && ax->heatmap_options(0).cmap == Colormap::Viridis,
+                  "options: \"lower\" is accepted");
+            HeatmapOptions even_up = ax->heatmap_options(1);
+            even_up.origin = "upper";
+            check(!throws([&] { ax->set_heatmap_options(1, even_up); }) && ax->heatmap_options(1).origin == "upper",
+                  "options: an even grid still takes \"upper\"");
+            {
+                auto fig3 = Figure::create();
+                auto ax3 = fig3->add_subplot3d(1, 1, 1);
+                auto pl = ax3->plane(PlaneOrientation::XY, 0.0);
+                pl->heatmap_rec(v, xe, ye);
+                HeatmapOptions po = pl->heatmap_options(0);
+                po.origin = "upper";
+                check(throws([&] { pl->set_heatmap_options(0, po); }) && pl->heatmap_options(0).origin == "lower",
+                      "options: and on a plane's heatmap_rec");
+            }
+            {
+                // An appearance edit carrying "upper" (made for an even grid, say) that lands on a
+                // heatmap_rec(): the rest applies, the origin stays "lower".
+                const FigureSnapshot fs = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+                RenderSnapshot s = std::get<RenderSnapshot>(fs.axes[0].snap);
+                for (const int k : {0, 1}) {
+                    HeatmapOptions o = s.heatmaps[static_cast<std::size_t>(k)].opts;
+                    o.origin = "upper";
+                    o.cmap = Colormap::Inferno;
+                    PlotStyleEdit e;
+                    e.plot_index = k;
+                    e.opts = o;
+                    apply_plot_style_edit(s, e);
+                }
+                check(s.heatmaps[0].opts.origin == "lower" && s.heatmaps[0].opts.cmap == Colormap::Inferno,
+                      "edit: an appearance edit keeps a heatmap_rec's origin \"lower\", the rest applies");
+                check(s.heatmaps[1].opts.origin == "upper", "edit: and an even grid takes the edit's origin");
+            }
 
             const std::vector<double> nan_edges{0, std::nan(""), 2, 3};
             check(throws([&] { ax->heatmap_rec(v, std::vector<double>{0}, ye); }),

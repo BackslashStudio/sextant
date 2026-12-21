@@ -222,6 +222,35 @@ namespace lt {
             check(throws_invalid([&] { f->apply_style_yaml("sextant_style: abc\n"); }), "document: a bad version throws");
         }
 
+        // A heatmap's origin from a file: dropped on a heatmap_rec(), checked elsewhere.
+        {
+            auto f = Figure::create();
+            auto ax = f->add_subplot(1, 1, 1);
+            ax->heatmap_rec(V{0, 1, 2, 3, 4, 5}, V{0, 1, 3, 7}, V{10, 5, 0});
+            ax->heatmap(V{0, 1, 2, 3, 4, 5}, {0, 3}, {0, 2}, 3, 2, {.origin = "upper"});
+            const auto apply = [&](const std::string& mesh, const std::string& even) {
+                return f->apply_style_yaml("sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes\n    plots:\n"
+                                           "      heatmap:\n        - origin: " + mesh + "\n          cmap: magma\n"
+                                           "        - origin: " + even + "\n");
+            };
+            auto msgs = apply("upper", "sideways");
+            std::string all = joined(msgs);
+            check(ax->heatmap_options(0).origin == "lower" && ax->heatmap_options(0).cmap == Colormap::Magma,
+                  "heatmap origin: a heatmap_rec keeps \"lower\", the rest of its entry applies");
+            check(msgs.size() == 1 && all.find("heatmap[1].origin") != std::string::npos
+                      && all.find("sideways") != std::string::npos,
+                  "heatmap origin: only an unknown value is a message");
+            check(ax->heatmap_options(1).origin == "upper", "heatmap origin: and it keeps the current one");
+            if (msgs.size() != 1) std::printf("%s", all.c_str());
+
+            msgs = apply("[upper]", "[lower]");
+            all = joined(msgs);
+            check(msgs.size() == 1 && all.find("heatmap[1].origin") != std::string::npos
+                      && ax->heatmap_options(0).origin == "lower" && ax->heatmap_options(1).origin == "upper",
+                  "heatmap origin: a malformed one is dropped on a heatmap_rec, reported and kept elsewhere");
+            if (msgs.size() != 1) std::printf("%s", all.c_str());
+        }
+
         // Older files wrote zorder as a double. Skip a bad value, not the rest of the plot.
         {
             auto f = Figure::create();
