@@ -153,13 +153,13 @@ namespace lt {
         template <class H>
         std::vector<ObjectId> make_kinds(H& h, bool with_refs) {
             const std::vector<double> x{ 1.0, 2.0, 3.0 }, y{ 1.0, 2.0, 3.0 }, z{ 0.0, 0.5, 1.0 };
-            const std::vector<double> cells{ 0.0, 1.0, 2.0, 3.0 };
+            const std::vector<double> cells{ 0.0, 2.0, 1.0, 3.0 };
             std::vector<ObjectId> ids;
             h.line(x, y);          ids.push_back(h.last_object());
             h.scatter(x, y);       ids.push_back(h.last_object());
             h.scatter_z(x, y, z);  ids.push_back(h.last_object());
             h.bar(x, y);           ids.push_back(h.last_object());
-            h.heatmap(cells, 2, 2, { 0.0, 1.0 }, { 0.0, 1.0 }); ids.push_back(h.last_object());
+            h.heatmap(cells, { 0.0, 1.0 }, { 0.0, 1.0 }, 2, 2); ids.push_back(h.last_object());
             h.fill(x, y, 0.0);     ids.push_back(h.last_object());
             h.quiver(x, y, y, x);  ids.push_back(h.last_object());
             if constexpr (std::is_same_v<H, Axes>) {
@@ -542,7 +542,7 @@ namespace lt {
             lo.color = kRed;
             lo.linewidth = 6.0f;
             ax->line(lx, ly, lo);
-            ax->heatmap(cells, 2, 2, { 0.0, 10.0 }, { 0.0, 10.0 }, { .zorder = heat_z });
+            ax->heatmap(cells, { 0.0, 10.0 }, { 0.0, 10.0 }, 2, 2, { .zorder = heat_z });
             return fig->render_rgba();
         };
         check(reds(line_and_heat(0)) < 20 && reds(line_and_heat(-1)) > 300,

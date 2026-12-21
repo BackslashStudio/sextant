@@ -330,15 +330,15 @@ namespace lt {
             auto fig = Figure::create();
             auto ax = fig->add_subplot(1, 1, 1);
             const std::vector<double> z4{1, 2, 3, 4};
-            check(throws([&] { ax->heatmap(z4, 2, 2, {0, 1}, {0, 1}, {.norm = ColorNorm::boundaries({1, 0})}); })
+            check(throws([&] { ax->heatmap(z4, {0, 1}, {0, 1}, 2, 2, {.norm = ColorNorm::boundaries({1, 0})}); })
                       && throws([&] { ax->scatter_z(z4, z4, z4, {.norm = ColorNorm::boundaries({1})}); })
                       && ax->heatmap_count() == 0,
                   "api: unusable boundaries throw and add nothing");
-            ax->heatmap(z4, 2, 2, {0, 1}, {0, 1}, {.vmin = 3.0f, .vmax = 3.0f, .norm = ColorNorm::boundaries({0, 2, 4})});
+            ax->heatmap(std::vector<double>{1, 3, 2, 4}, {0, 1}, {0, 1}, 2, 2, {.vmin = 3.0f, .vmax = 3.0f, .norm = ColorNorm::boundaries({0, 2, 4})});
             check(ax->heatmap_count() == 1, "api: usable boundaries are taken whatever vmin/vmax are");
             auto fig3 = Figure::create();
             auto pl = fig3->add_subplot3d(1, 1, 1)->plane(PlaneOrientation::XY, 0.5);
-            check(throws([&] { pl->heatmap(z4, 2, 2, {0, 1}, {0, 1}, {.norm = ColorNorm::boundaries({0, 0})}); }),
+            check(throws([&] { pl->heatmap(z4, {0, 1}, {0, 1}, 2, 2, {.norm = ColorNorm::boundaries({0, 0})}); }),
                   "api: Plane2D checks the same");
         }
 
@@ -347,7 +347,7 @@ namespace lt {
             const HeatmapPlot g = heatmap_tri_grid(square(0.0, 3.0, ColorNorm::boundaries({0, 1, 2, 3})), 6);
             bool ok = g.opts.vmin == 0.0f && g.opts.vmax == 1.0f && g.opts.norm == ColorNorm::linear();
             for (float v : g.data) ok = ok && (std::isnan(v) || v == 0.0f || v == 0.5f || v == 1.0f);
-            check(ok && g.data[0] == 0.0f && g.data[5] == 1.0f,
+            check(ok && g.data[0] == 0.0f && g.data[5 * 6] == 1.0f,
                   "plane: the resampled grid holds band positions over a linear 0..1");
         }
     }

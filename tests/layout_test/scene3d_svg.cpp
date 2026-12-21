@@ -75,7 +75,7 @@ namespace lt {
             std::vector<float> hv(576, 0.0f);
             for (int r = 0; r < 24; ++r)
                 for (int c = 0; c < 24; ++c)
-                    hv[static_cast<std::size_t>(r) * 24 + c] =
+                    hv[static_cast<std::size_t>(c) * 24 + r] =
                             static_cast<float>(std::sin(0.4 * c) * std::cos(0.4 * r));
             hp.data = CowVec<float>(std::move(hv));
             hp.xrange = {-3.0, 3.0};
@@ -928,7 +928,7 @@ namespace lt {
         auto left = pair->add_subplot3d(1, 2, 1);
         auto right = pair->add_subplot3d(1, 2, 2);
         left->scatter3d(u, v, u, {.color = Color{1, 0, 0, 1}});
-        right->plane(PlaneOrientation::XY, 0)->heatmap(std::vector<double>(16, 1), 4, 4, {0, 1}, {0, 1});
+        right->plane(PlaneOrientation::XY, 0)->heatmap(std::vector<double>(16, 1), {0, 1}, {0, 1}, 4, 4);
         auto at = [&](float dpi) {
             return pair->render_svg(SvgExportOptions{}.vectorize(left).raster_res(dpi)).svg;
         };
@@ -965,7 +965,7 @@ namespace lt {
                 a->bar3d(PlaneOrientation::XY, xy, xy, std::vector<double>(n * n, 1),
                          {.width = 0.7f, .depth = 0.7f, .bottom = -1, .zorder = z});
                 a->plane(PlaneOrientation::YZ, 0, {.alpha = 0.6f, .zorder = z})
-                    ->heatmap(std::vector<double>(4, 1), 2, 2, {-3, 3}, {-1, 1});
+                    ->heatmap(std::vector<double>(4, 1), {-3, 3}, {-1, 1}, 2, 2);
             }
             const auto snap = detail::FigureAccess::impl(*grids).build_figure_snapshot();
             const auto rules = SvgExportOptions{.max_splits = 1}.vectorize(a, 1);
@@ -1036,7 +1036,7 @@ namespace lt {
             // group's source does not; it must not reuse the first texture.
             right->set_axis_visible(false);
             auto sheet = right->plane(PlaneOrientation::XY, 1, {.zorder = 1});
-            sheet->heatmap(std::vector<double>(2 * 651, 0), 2, 651, {0, 1}, {0, 1}, {.cmap = Colormap::Gray});
+            sheet->heatmap(std::vector<double>(2 * 651, 0), {0, 1}, {0, 1}, 651, 2, {.cmap = Colormap::Gray});
             sheet->line(u, v, {.color = Color{1, 0, 1, 1}, .linewidth = 8, .show_legend = false});
             const auto sheets = detail::FigureAccess::impl(*pair).build_figure_snapshot();
             const auto sheets_vector = pair->render_svg(SvgExportOptions{}.vectorize());
@@ -1144,9 +1144,9 @@ namespace lt {
             // A heatmap on the plane (an empty plane emits nothing to order).
             std::vector<double> m(16 * 16);
             for (std::size_t k = 0; k < m.size(); ++k)
-                m[k] = std::sin(0.4 * static_cast<double>(k));
+                m[(k % 16) * 16 + k / 16] = std::sin(0.4 * static_cast<double>(k));
             ax->plane(PlaneOrientation::YZ, 0.0, {.alpha = 0.6f})
-                    ->heatmap(m, 16, 16, {-3.0, 3.0}, {-1.0, 1.2});
+                    ->heatmap(m, {-3.0, 3.0}, {-1.0, 1.2}, 16, 16);
             return fig;
         };
 
@@ -1462,7 +1462,7 @@ namespace lt {
             std::vector<float> hv(64, 0.0f);
             for (int r = 0; r < 8; ++r)
                 for (int c = 0; c < 8; ++c)
-                    hv[static_cast<std::size_t>(r) * 8 + c] =
+                    hv[static_cast<std::size_t>(c) * 8 + r] =
                             static_cast<float>((r + c) % 4) / 3.0f;
             hp.data = CowVec<float>(std::move(hv));
             hp.xrange = {-3.0, 3.0};

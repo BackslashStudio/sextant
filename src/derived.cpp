@@ -2,6 +2,7 @@
 // and hands it to a public plotting call; nothing here touches Axes::Impl.
 #include "sextant/derived.h"
 #include "hist2d.h"
+#include "image_grid.h"
 #include <algorithm>
 #include <cstddef>
 #include <utility>
@@ -58,8 +59,8 @@ Axes& hist2d(Axes& ax, std::span<const double> x, std::span<const double> y, His
         ho.name = std::move(opts.name);
         ho.visible = opts.visible;
         ho.zorder = opts.zorder;
-        return ax.heatmap(b.values, b.rows(), b.cols(), Range{ b.x_edges.front(), b.x_edges.back() },
-                          Range{ b.y_edges.front(), b.y_edges.back() }, std::move(ho));
+        return ax.heatmap(b.values, Range{ b.x_edges.front(), b.x_edges.back() },
+                          Range{ b.y_edges.front(), b.y_edges.back() }, b.nx(), b.ny(), std::move(ho));
     }
     HeatmapRecOptions ro;
     ro.cmap = opts.cmap;
@@ -70,23 +71,25 @@ Axes& hist2d(Axes& ax, std::span<const double> x, std::span<const double> y, His
     ro.name = std::move(opts.name);
     ro.visible = opts.visible;
     ro.zorder = opts.zorder;
-    return ax.heatmap_rec(b.values, b.rows(), b.cols(), b.x_edges, b.y_edges, std::move(ro));
+    return ax.heatmap_rec(b.values, b.x_edges, b.y_edges, std::move(ro));
 }
 
-// heatmap() over the index extent: one unit per cell, origin at (0,0). Clamped
-// so an invalid shape reports heatmap()'s rows/cols error rather than a range
-// error.
+// heatmap() over the index extent: one unit per cell, origin at (0,0).
+template<class Sheet>
+static Sheet& show_image(Sheet& ax, std::span<const double> data, int rows, int cols, HeatmapOptions opts) {
+    const auto grid = image_grid<double>(data, rows, cols, 1, "imshow");
+    image_grid_labels(opts.hint_labels, rows, cols);
+    return ax.heatmap(grid, {0.0, static_cast<double>(cols)}, {0.0, static_cast<double>(rows)},
+                      cols, rows, std::move(opts));
+}
+
 Axes& imshow(Axes& ax, std::span<const double> data, int rows, int cols, HeatmapOptions opts) {
-    const Range xr{ 0.0, static_cast<double>(std::max(cols, 1)) };
-    const Range yr{ 0.0, static_cast<double>(std::max(rows, 1)) };
-    return ax.heatmap(data, rows, cols, xr, yr, std::move(opts));
+    return show_image(ax, data, rows, cols, std::move(opts));
 }
 
 Plane2D& imshow(Plane2D& plane, std::span<const double> data, int rows, int cols,
                 HeatmapOptions opts) {
-    const Range xr{ 0.0, static_cast<double>(std::max(cols, 1)) };
-    const Range yr{ 0.0, static_cast<double>(std::max(rows, 1)) };
-    return plane.heatmap(data, rows, cols, xr, yr, std::move(opts));
+    return show_image(plane, data, rows, cols, std::move(opts));
 }
 
 } // namespace sextant

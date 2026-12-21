@@ -222,7 +222,7 @@ inline Color bar_edge(const BarPlot& p) {
     return c;
 }
 
-// Row-major rows x cols values, mapped through vmin/vmax and the colormap. The
+// X slowest. rows and cols describe the raster (ny and nx), not the stride. The
 // grid spans xrange x yrange uniformly (ranges are outer edges), or, for a
 // heatmap_rec(), runs through x_edges / y_edges; use the accessors below for
 // cell positions. Rows count from yrange.lo; the origin flip is applied where
@@ -234,6 +234,10 @@ struct HeatmapPlot {
     HeatmapOptions opts;
     unsigned long long data_stamp = 0;
     ObjectId id = 0;
+
+    std::size_t index(int x, int y) const {
+        return static_cast<std::size_t>(x) * rows + y;
+    }
 
     // An even grid's cell size; a mesh's average.
     double cell_w() const { return cols > 0 ? (xrange.hi - xrange.lo) / cols : 0.0; }
@@ -274,8 +278,8 @@ struct HeatmapPlot {
     unsigned long long zorder_stamp = 0;
     unsigned long long opts_stamp = 0, refresh_stamp = 0;
 
-    // 1: `data` is rows x cols values through opts.cmap. 3 or 4: an
-    // imshow_rgb() image, rows x cols x channels colours in [0, 1]; the
+    // 1: `data` is nx x ny values through opts.cmap. 3 or 4: an
+    // imshow_rgb() image, nx x ny x channels colours in [0, 1]; the
     // colormap, colorbar and contours of opts are unused.
     int channels = 1;
     bool colormapped() const { return channels == 1; }

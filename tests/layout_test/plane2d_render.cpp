@@ -104,7 +104,7 @@ namespace lt {
                     const unsigned char* p = px + (yi * w + xi) * 4;
                     const unsigned char* e =
                             lut + static_cast<int>(
-                                std::clamp(data[static_cast<std::size_t>(r) * C + c], 0.0f, 1.0f)
+                                std::clamp(data[static_cast<std::size_t>(c) * R + r], 0.0f, 1.0f)
                                 * 255.0f) * 4;
                     if (p[0] == e[0] && p[1] == e[1] && p[2] == e[2]) ++hits;
                     else ++misses;
@@ -1405,7 +1405,7 @@ namespace lt {
             hp.data.mut().resize(64);
             for (int r = 0; r < 8; ++r)
                 for (int col = 0; col < 8; ++col)
-                    hp.data.mut()[static_cast<std::size_t>(r) * 8 + col] =
+                    hp.data.mut()[static_cast<std::size_t>(col) * 8 + r] =
                             static_cast<float>(col) / 7.0f;
             hp.xrange = {0.0, 8.0};
             hp.yrange = {0.0, 8.0};

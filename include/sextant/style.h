@@ -633,7 +633,7 @@ namespace sextant {
         bool visible = true; // see LineOptions::visible
         int zorder = 0;      // see LineOptions::zorder
 
-        // Where row 0 is drawn: "lower" (bottom, the default) or "upper" (top, as
+        // Where y index 0 is drawn: "lower" (bottom, the default) or "upper" (top, as
         // an image). Anything else throws std::invalid_argument.
         std::string origin = "lower";
 
@@ -648,7 +648,7 @@ namespace sextant {
         bool contour_labels = false;
         float contour_fontsize = 10.0f; // pixels as drawn; not AxesStyle's
 
-        // See LineOptions::hint_labels. Row-major, index = row*cols + col.
+        // See LineOptions::hint_labels. Index i*ny + j (imshow input: row*cols + col).
         std::vector<std::string> hint_labels;
     };
 
@@ -671,7 +671,7 @@ namespace sextant {
     };
 
     // A heatmap over cells of any size (Axes::heatmap_rec()): HeatmapOptions
-    // without `origin` (row 0 is at the first y edge).
+    // without `origin` (y index 0 is at the first y edge).
     struct HeatmapRecOptions {
         Colormap cmap = Colormap::Viridis;
         float vmin = 0.0f;
@@ -690,7 +690,7 @@ namespace sextant {
         bool contour_labels = false;
         float contour_fontsize = 10.0f;
 
-        // See LineOptions::hint_labels. Row-major, index = row*cols + col.
+        // See LineOptions::hint_labels. Index i*ny + j, as for the values.
         std::vector<std::string> hint_labels;
     };
 
@@ -1246,16 +1246,15 @@ namespace sextant {
         std::vector<double> bottom;
     };
 
-    // Row-major rows x cols, as passed. Values are stored in single precision,
-    // so they come back rounded to float. `channels` is 1 for a heatmap (values
-    // through the colormap) and 3 or 4 for an imshow_rgb() image, whose `data`
-    // is then rows x cols x channels, each in [0, 1] (bytes come back / 255).
-    // A heatmap_rec() has its cell edges in x_edges (cols + 1) and y_edges
-    // (rows + 1), and xrange / yrange are its first and last edges; for the
+    // X slowest, even for images: data[i*ny + j] for a scalar (channels = 1),
+    // data[(i*ny + j)*channels + c] for imshow_rgb() (channels = 3 or 4).
+    // Values come back rounded to float; bytes come back / 255.
+    // A heatmap_rec() has its cell edges in x_edges (nx + 1) and y_edges
+    // (ny + 1), and xrange / yrange are its first and last edges; for the
     // other kinds the edges are empty.
     struct HeatmapData {
         std::vector<double> data;
-        int rows = 0, cols = 0;
+        int nx = 0, ny = 0;
         Range xrange, yrange;
         int channels = 1;
         std::vector<double> x_edges, y_edges;

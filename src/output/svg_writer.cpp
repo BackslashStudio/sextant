@@ -716,7 +716,7 @@ static void emit_heatmap_cells(std::ostringstream& o, const SvgAxesData& d, cons
                 const std::size_t cc = static_cast<std::size_t>(c);
                 const float x0 = std::min(ex[cc], ex[cc + 1]), x1 = std::max(ex[cc], ex[cc + 1]);
                 if (!(x1 > x0)) continue;
-                const Color fill = px.color(static_cast<std::size_t>(r) * hp.cols + cc);
+                const Color fill = px.color(hp.index(c, r));
                 if (fill.a <= 0.0f) continue;
                 o << "      <rect x=\"" << x0 << "\" y=\"" << y0 << "\" width=\"" << x1 - x0
                   << "\" height=\"" << y1 - y0 << "\" fill=\"" << rgb(fill) << "\"";
@@ -757,7 +757,7 @@ static void emit_heatmap_cells(std::ostringstream& o, const SvgAxesData& d, cons
         for (int i = 0; i < W; ++i) {
             const int c = col_of[static_cast<std::size_t>(i)];
             if (c < 0) continue;
-            px.rgba(static_cast<std::size_t>(r) * hp.cols + static_cast<std::size_t>(c),
+            px.rgba(hp.index(c, r),
                     &rgba[(static_cast<std::size_t>(j) * W + static_cast<std::size_t>(i)) * 4]);
         }
     }
@@ -826,29 +826,12 @@ static void emit_heatmap(std::ostringstream& o, const SvgAxesData& d,
             continue;
         }
 
-        const HeatmapPixels px(hp);
-        const std::size_t n = static_cast<std::size_t>(hp.rows) * hp.cols;
-        std::vector<uint8_t> rgba(n * 4);
-        for (std::size_t i = 0; i < n; ++i) px.rgba(i, &rgba[i * 4]);
-
         // An <image> can't have a reversed box, so reversed ranges are
         // mirrored in the pixels (a reversed yrange cancels the origin flip).
         const bool mirror_x = (hp.xrange.hi < hp.xrange.lo);
         const bool flip_y   = (hp.opts.origin == "lower") != (hp.yrange.hi < hp.yrange.lo);
 
-        std::vector<uint8_t> shuffled;
-        if (flip_y || mirror_x) {
-            shuffled.resize(rgba.size());
-            for (int r = 0; r < hp.rows; ++r) {
-                const int src_r = flip_y ? (hp.rows - 1 - r) : r;
-                for (int c = 0; c < hp.cols; ++c) {
-                    const int src_c = mirror_x ? (hp.cols - 1 - c) : c;
-                    std::memcpy(&shuffled[(static_cast<std::size_t>(r) * hp.cols + c) * 4],
-                                &rgba[(static_cast<std::size_t>(src_r) * hp.cols + src_c) * 4], 4);
-                }
-            }
-        }
-        const std::vector<uint8_t>& png_src = shuffled.empty() ? rgba : shuffled;
+        const auto png_src = HeatmapPixels(hp).raster(flip_y, mirror_x);
 
         const auto png_bytes = write_png_to_memory(hp.cols, hp.rows, png_src);
         const std::string b64 = base64_encode(png_bytes);

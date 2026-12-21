@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 namespace sextant {
 
@@ -24,7 +25,7 @@ public:
           vmin_(hp.opts.vmin), vrange_(hp.opts.vmax - hp.opts.vmin),
           norm_(norm_in_force(hp.opts.norm, hp.opts.vmin, hp.opts.vmax)) {}
 
-    // Storage cell k (row * cols + col, row 0 first whatever the origin) into
+    // Storage cell k (x * ny + y, whatever the origin) into
     // out[0..3]. Float arithmetic as the readers always did, so a heatmap's
     // bytes are unchanged.
     void rgba(std::size_t k, std::uint8_t* out) const {
@@ -57,6 +58,32 @@ public:
             out[i] = static_cast<std::uint8_t>(std::lround(std::clamp(c[i], 0.0f, 1.0f) * 255.0f));
         }
         if (n == 3) out[3] = 255;
+    }
+
+    // Colour and transpose in one pass. Tile both axes so contiguous y
+    // reads and neighbouring writes in each raster row stay in cache.
+    std::vector<std::uint8_t> raster(bool flip_y, bool mirror_x = false) const {
+        if (hp_.rows <= 0 || hp_.cols <= 0) return {};
+        const auto w = static_cast<std::size_t>(hp_.cols), h = static_cast<std::size_t>(hp_.rows);
+        std::vector<std::uint8_t> out(w * h * 4);
+        constexpr std::size_t block = 32;
+        // At a 4 KiB multiple, corresponding pixels in successive RGBA
+        // rows compete for the same cache set. Touch fewer rows at once.
+        const std::size_t strip = w % 1024 == 0 ? 8 : 16;
+        for (std::size_t x0 = 0; x0 < w; x0 += block) {
+            const auto x1 = std::min(w, x0 + block);
+            for (std::size_t y0 = 0; y0 < h; y0 += strip) {
+                const auto y1 = std::min(h, y0 + strip);
+                for (std::size_t x = x0; x < x1; ++x) {
+                    const auto col = mirror_x ? w - 1 - x : x;
+                    for (std::size_t y = y0; y < y1; ++y) {
+                        const auto row = flip_y ? h - 1 - y : y;
+                        rgba(x * h + y, &out[(row * w + col) * 4]);
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     Color color(std::size_t k) const {

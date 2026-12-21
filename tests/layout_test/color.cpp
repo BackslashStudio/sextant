@@ -74,7 +74,7 @@ namespace lt {
               "the default is tab10, Color::Blue first, the named colors exactly");
 
         const std::vector<double> x{ 0.0, 1.0, 2.0 }, y{ 1.0, 3.0, 2.0 };
-        const std::vector<double> grid{ 1.0, 2.0, 3.0, 4.0, 5.0, 6.0 };
+        const std::vector<double> grid{ 1.0, 4.0, 2.0, 5.0, 3.0, 6.0 };
 
         auto fig = Figure::create();
         auto ax  = fig->add_subplot(1, 3, 1);
@@ -86,7 +86,7 @@ namespace lt {
         auto* a3 = fi.find_slot_impl3d(3);
 
         // 2D: every flat-colored kind takes one; colormapped kinds take none.
-        ax->line(x, y).scatter(x, y).scatter_z(x, y, y).heatmap(grid, 2, 3, {0, 3}, {0, 2})
+        ax->line(x, y).scatter(x, y).scatter_z(x, y, y).heatmap(grid, {0, 3}, {0, 2}, 3, 2)
            .bar(x, y);
         hist(*ax, y);
         check(same(a->lines[0].opts.color, tab10[0]) && same(a->scatters[0].opts.color, tab10[1])

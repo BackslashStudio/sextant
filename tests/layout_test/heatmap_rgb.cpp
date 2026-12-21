@@ -3,6 +3,7 @@
 // a perspective plane's cells, contours, hover). Part of sextant_layout_test;
 // see layout_test.h.
 #include "layout_test.h"
+#include "figure_impl.h"
 #include "heatmap_pixels.h"
 #include "plot_data_view.h"
 
@@ -36,6 +37,7 @@ namespace lt {
 
         // 2 x 2, row 0 first: red, green / blue, white.
         const std::vector<double> kRgb{1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1};
+        const std::vector<double> kGrid{1, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1};
         const std::vector<std::uint8_t> kBytes{255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255};
 
         // A grey plot area, so white and transparent cells are told apart.
@@ -168,7 +170,7 @@ namespace lt {
         // ---- What only a colormapped heatmap has: colorbar, contours, cell edits.
         {
             RenderSnapshot s;
-            HeatmapPlot img = image_plot(floats(kRgb), 2, 2, 3);
+            HeatmapPlot img = image_plot(floats(kGrid), 2, 2, 3);
             img.opts.colorbar = true;
             img.opts.contours = {0.5};
             s.heatmaps.push_back(img);
@@ -206,22 +208,83 @@ namespace lt {
         // ---- Hover.
         {
             RenderSnapshot s;
-            s.heatmaps.push_back(image_plot(floats(kRgb), 2, 2, 3));
+            s.heatmaps.push_back(image_plot(floats(kGrid), 2, 2, 3));
             s.heatmaps.push_back(image_plot({0.0f, 0.5f, 1.0f, 0.25f}, 1, 1, 4));
             HeatmapOptions o;
             s.heatmaps.push_back(make_heatmap(1, 2, [&](int, int c) { return c == 0 ? kNaN : 0.5f; }, o));
             PickHit h;
             h.kind = PickKind::Heatmap;
-            h.row = 0;
-            h.col = 1;
-            h.element = 1;
-            check(format_pick(s, h) == "row=0, col=1, rgb=(0, 1, 0)", "hover: an RGB pixel names its channels");
-            h.object = 1;
+            h.row = 1;
             h.col = 0;
+            h.element = 2;
+            check(format_pick(s, h) == "x=1.5, y=0.5, rgb=(0, 1, 0)", "hover: an RGB pixel names its channels");
+            h.object = 1;
+            h.row = 0;
             h.element = 0;
-            check(format_pick(s, h) == "row=0, col=0, rgba=(0, 0.5, 1, 0.25)", "hover: and RGBA its alpha");
+            check(format_pick(s, h) == "x=0.5, y=0.5, rgba=(0, 0.5, 1, 0.25)", "hover: and RGBA its alpha");
             h.object = 2;
-            check(format_pick(s, h) == "row=0, col=0, no value", "hover: a NaN cell has no value");
+            check(format_pick(s, h) == "x=0.5, y=0.5, no value", "hover: a NaN cell has no value");
+        }
+
+        // Picture rows are RGB / CMY. A setter takes the same picture by x, then y.
+        {
+            auto fig = Figure::create();
+            auto ax = fig->axes();
+            const std::vector<double> photo{1,0,0, 0,1,0, 0,0,1, 0,1,1, 1,0,1, 1,1,0};
+            const std::vector<double> grid{1,0,0, 0,1,1, 0,1,0, 1,0,1, 0,0,1, 1,1,0};
+            const std::vector<std::string> labels{"r", "g", "b", "c", "m", "y"};
+            ax->imshow_rgb(photo, 2, 3, 3, {.hint_labels = labels});
+            const auto d = ax->heatmap_data(0);
+            check(d.nx == 3 && d.ny == 2 && d.data == grid, "image: read-back transposes whole RGB pixels");
+            const std::vector<std::string> by_x{"r", "c", "g", "m", "b", "y"};
+            check(ax->heatmap_options(0).hint_labels == by_x, "image: labels travel with their pixels");
+            fig->savefig_png("rgb_photo.png");
+            const auto svg = fig->render_svg().svg;
+
+            // The original photo, top row first, independent of the grid or raster conversion.
+            const RgbaImage expected{3, 2, {
+                255, 0, 0, 255,  0, 255, 0, 255,  0, 0, 255, 255,
+                0, 255, 255, 255,  255, 0, 255, 255,  255, 255, 0, 255
+            }};
+            check(same_render(svg_image(svg), expected), "image: SVG embeds the original RGB / CMY pixels");
+            int w = 0, h = 0, comp = 0;
+            auto* png = stbi_load("rgb_photo.png", &w, &h, &comp, 4);
+            RgbaImage centres{3, 2, {}};
+            if (png) {
+                const auto fs = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+                const auto tr = compute_figure_layout(fs, w, h).cells[0].tr;
+                for (int row = 0; row < 2; ++row) {
+                    const int y = static_cast<int>(tr.to_py(1.5 - row));
+                    for (int col = 0; col < 3; ++col) {
+                        const int x = static_cast<int>(tr.to_px(col + 0.5));
+                        if (x < 0 || x >= w || y < 0 || y >= h) continue;
+                        const auto* p = png + (static_cast<std::size_t>(y) * w + x) * 4;
+                        centres.pixels.insert(centres.pixels.end(), p, p + 4);
+                    }
+                }
+                stbi_image_free(png);
+            }
+            check(same_render(centres, expected), "image: PNG cell centres are RGB above CMY");
+
+            ax->set_heatmap_data(0, grid, {0, 3}, {0, 2}, 3, 2);
+            fig->savefig_png("rgb_field.png");
+            check(same_picture("rgb_photo.png", "rgb_field.png") && fig->render_svg().svg == svg,
+                  "image: the x-slowest replacement reproduces the photo in PNG and SVG");
+            imshow(*ax, std::vector<double>{0, 1, 2, 3, 4, 5}, 2, 3, {.hint_labels = labels});
+            check(ax->heatmap_data(1).data == std::vector<double>{0, 3, 1, 4, 2, 5}
+                      && ax->heatmap_options(1).hint_labels == by_x, "imshow: pixel and label order on input only");
+        }
+
+        // A short label prefix only needs storage up to its last occupied grid index.
+        {
+            auto fig = Figure::create();
+            auto ax = fig->axes();
+            ax->imshow_rgb(std::vector<double>(18), 2, 3, 3, {.hint_labels = {"first"}});
+            check(ax->heatmap_options(0).hint_labels == std::vector<std::string>{"first"},
+                  "image: a single label stays a single label");
+            imshow(*ax, std::vector<double>(6), 2, 3, {.hint_labels = {"a", "b", "c", "d"}});
+            check(ax->heatmap_options(1).hint_labels == std::vector<std::string>{"a", "d", "b", "", "c"},
+                  "imshow: a partial second row leaves an interior gap but no trailing padding");
         }
 
         // ---- Read-back, set data, refusals.
@@ -233,13 +296,13 @@ namespace lt {
             imshow(*ax, std::vector<double>{0, 1, 2, 3}, 2, 2);
             check(ax->heatmap_count() == 3, "read-back: an image counts as a heatmap");
             const HeatmapData d = ax->heatmap_data(0);
-            check(d.channels == 3 && d.rows == 2 && d.cols == 2 && d.data == kRgb &&
+            check(d.channels == 3 && d.nx == 2 && d.ny == 2 && d.data == kGrid &&
                       d.xrange.lo == 0.0 && d.xrange.hi == 2.0 && d.yrange.hi == 2.0,
                   "read-back: channels, shape, pixels and the index extent");
             const HeatmapData b = ax->heatmap_data(1);
             bool near = b.data.size() == kBytes.size();
             for (std::size_t i = 0; near && i < kBytes.size(); ++i)
-                near = std::abs(b.data[i] - kBytes[i] / 255.0) < 1e-7;
+                near = std::abs(b.data[i] - kGrid[i]) < 1e-7;
             check(near && b.xrange.lo == 10.0 && b.xrange.hi == 20.0 && b.yrange.hi == 2.0,
                   "read-back: bytes come back / 255, with the ranges given");
             check(ax->heatmap_data(2).channels == 1, "read-back: a heatmap is channels 1");
@@ -251,11 +314,11 @@ namespace lt {
             HeatmapData three = ax->heatmap_data(2);
             three.channels = 3;
             check(throws([&] { ax->set_heatmap_data(2, three); }), "set data: a heatmap stays a heatmap");
-            check(!throws([&] { ax->set_heatmap_data(0, std::vector<double>(3 * 4 * 3, 0.5), 3, 4, {0, 4}, {0, 3}); }) &&
-                      ax->heatmap_data(0).rows == 3 && ax->heatmap_data(0).channels == 3,
+            check(!throws([&] { ax->set_heatmap_data(0, std::vector<double>(3 * 4 * 3, 0.5), {0, 4}, {0, 3}, 4, 3); }) &&
+                      ax->heatmap_data(0).ny == 3 && ax->heatmap_data(0).channels == 3,
                   "set data: the span form reshapes an image, channels kept");
-            check(throws([&] { ax->set_heatmap_data(0, std::vector<double>(12, 0.5), 3, 4, {0, 4}, {0, 3}); }),
-                  "set data: and wants rows x cols x channels values");
+            check(throws([&] { ax->set_heatmap_data(0, std::vector<double>(12, 0.5), {0, 4}, {0, 3}, 4, 3); }),
+                  "set data: and wants nx x ny x channels values");
 
             check(throws([&] { ax->imshow_rgb(kRgb, 2, 2, 2); }) && throws([&] { ax->imshow_rgb(kRgb, 2, 2, 1); }),
                   "imshow_rgb: channels must be 3 or 4");

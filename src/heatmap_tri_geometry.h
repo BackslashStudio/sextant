@@ -1,4 +1,5 @@
 #pragma once
+#include "image_grid.h"
 // A heatmap_tri()'s triangles on screen, shared by the GL draw, the SVG raster,
 // a plane's raster and the hit test, so all of them leave out the same
 // triangles and interpolate the same way. Edges are straight in pixels and a
@@ -295,7 +296,7 @@ inline HeatmapPlot heatmap_tri_grid(const HeatmapTriPlot& p, CoordTransform tr, 
         g.opts.vmin = 0.0f;
         g.opts.vmax = 1.0f;
     }
-    g.data = std::move(t);
+    g.data = image_grid<float>(std::span<const float>(t), h, w, 1, "heatmap_tri");
     g.rows = h;
     g.cols = w;
     g.xrange = { tr.xmin, tr.xmax };

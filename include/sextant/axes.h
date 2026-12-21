@@ -53,19 +53,19 @@ namespace sextant {
         Axes& bar(std::span<const double> x, std::span<const double> height,
                   const ErrorBar& err, BarOptions opts = {});
 
-        // `data` is row-major rows x cols, drawn as a uniform mesh over
+        // `data[i * ny + j]` is cell (i, j), x slowest, on a uniform mesh over
         // xrange x yrange (cell edges, see Range): even in data units, so on a Log
         // or Symlog axis the cells follow the scale. Throws if either range is
         // non-finite or degenerate. On a Log axis the part of a cell at or below 0
         // is not drawn.
-        Axes& heatmap(std::span<const double> data, int rows, int cols,
-                      Range xrange, Range yrange, HeatmapOptions opts = {});
+        Axes& heatmap(std::span<const double> data, Range xrange, Range yrange,
+                      int nx, int ny, HeatmapOptions opts = {});
 
         // An RGB (channels 3) or RGBA (4) image, row-major rows x cols x channels:
         // each pixel is its own colour, no colormap. Doubles are clamped to [0, 1]
         // when drawn, bytes span 0..255; a pixel with a NaN channel is transparent.
         // Over the index extent unless ImageOptions gives ranges. For read-back
-        // and picking it is a heatmap (heatmap_count(), heatmap_data(),
+        // and picking it is an x-slowest heatmap (heatmap_count(), heatmap_data(),
         // set_heatmap_data(), remove(), ...), with HeatmapData::channels 3 or 4.
         Axes& imshow_rgb(std::span<const double> data, int rows, int cols, int channels,
                          ImageOptions opts = {});
@@ -73,15 +73,15 @@ namespace sextant {
         Axes& imshow_rgb(std::span<const std::uint8_t> data, int rows, int cols, int channels,
                          ImageOptions opts = {});
 
-        // Row-major rows x cols values over cells of any size, as matplotlib's
-        // pcolormesh: column j spans x_edges[j]..x_edges[j+1] (cols + 1 edges),
-        // row i y_edges[i]..y_edges[i+1] (rows + 1), so row 0 is at y_edges[0].
+        // Cells of any size, as matplotlib's pcolormesh. `data[i * ny + j]` spans
+        // x_edges[i]..x_edges[i+1] and y_edges[j]..y_edges[j+1]. The edge counts
+        // give nx + 1 and ny + 1; each axis needs at least two edges.
         // Edges are finite and strictly increasing or decreasing. Log-spaced edges
         // give cells even on a log axis. Throws std::invalid_argument for a wrong
         // edge count or order or too little data, and adds nothing. It is a
         // heatmap for read-back and picking (heatmap_count(), heatmap_data() with
         // HeatmapData::x_edges / y_edges, set_heatmap_data(), remove(), ...).
-        Axes& heatmap_rec(std::span<const double> data, int rows, int cols,
+        Axes& heatmap_rec(std::span<const double> data,
                           std::span<const double> x_edges, std::span<const double> y_edges,
                           HeatmapRecOptions opts = {});
 
@@ -547,7 +547,7 @@ namespace sextant {
         // of the axes, which cla() would reset: the way to animate a plot, with
         // Figure::refresh() after. Takes what `*_data(i)` returns, validated as
         // the plotting call would. Error bars and hint_labels stay while the
-        // point count (a heatmap's rows and cols) is unchanged and are dropped
+        // point count (a heatmap's nx and ny) is unchanged and are dropped
         // otherwise. Throws std::out_of_range for i >= `*_count()` and
         // std::invalid_argument for bad data; either way nothing changes.
         Axes& set_line_data(std::size_t i, const LineData& data);
@@ -659,10 +659,10 @@ namespace sextant {
         // the other kind throws std::invalid_argument.
         Axes& set_heatmap_data(std::size_t i, const HeatmapData& data);
 
-        // As heatmap() takes it: row-major rows x cols over xrange x yrange. Throws
+        // As heatmap() takes it: x slowest, even for imshow() and imshow_rgb(). Throws
         // for a heatmap_rec() (give it edges through HeatmapData).
-        Axes& set_heatmap_data(std::size_t i, std::span<const double> data, int rows, int cols,
-                               Range xrange, Range yrange);
+        Axes& set_heatmap_data(std::size_t i, std::span<const double> data, Range xrange, Range yrange,
+                               int nx, int ny);
 
         // A fill's points, validated as fill(). The exclude mask
         // follows FillData::exclude.

@@ -119,9 +119,9 @@ namespace lt {
             LineOptions lo;
             lo.color = kRed;
             lo.linewidth = 6.0f;
-            if (!heat_last) ax->heatmap(cells, 2, 2, { 0.0, 10.0 }, { 0.0, 10.0 });
+            if (!heat_last) ax->heatmap(cells, { 0.0, 10.0 }, { 0.0, 10.0 }, 2, 2);
             ax->line(lx, ly, lo);
-            if (heat_last) ax->heatmap(cells, 2, 2, { 0.0, 10.0 }, { 0.0, 10.0 });
+            if (heat_last) ax->heatmap(cells, { 0.0, 10.0 }, { 0.0, 10.0 }, 2, 2);
             return fig->render_rgba();
         };
         {

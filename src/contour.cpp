@@ -27,7 +27,7 @@ void trace_level(const HeatmapPlot& hp, double level, ContourSet& out) {
 
     auto val = [&](int i, int j) -> double {
         const int row = lower ? i : (ny - 1 - i);
-        return static_cast<double>(hp.data[static_cast<std::size_t>(row) * nx + j]);
+        return static_cast<double>(hp.data[hp.index(j, row)]);
     };
 
     // Edge identity, so shared crossings are the same entry and chaining is exact.

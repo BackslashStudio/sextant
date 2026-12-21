@@ -21,7 +21,7 @@ namespace lt {
               "plane: with the orientation and offset it was asked for");
 
         const std::vector<double> d(12, 0.5);
-        pl->heatmap(d, 3, 4, {400.0, 700.0}, {-1.0, 1.0});
+        pl->heatmap(d, {400.0, 700.0}, {-1.0, 1.0}, 4, 3);
 
         // cla() drops the plane's data, not its placement.
         pl->set_offset(0.25).set_alpha(2.0f);
@@ -43,10 +43,10 @@ namespace lt {
                          },
                          "Axes3D::plane"),
               "plane: a non-finite offset throws");
-        check(threw_with([&] { pl->heatmap(d, 0, 4, {0, 1}, {0, 1}); },
+        check(threw_with([&] { pl->heatmap(d, {0, 1}, {0, 1}, 4, 0); },
                          "Plane2D::heatmap"),
               "plane: and the shared heatmap ingest validates exactly as the 2D one does");
-        check(threw_with([&] { pl->heatmap(d, 3, 4, {1.0, 1.0}, {0, 1}); },
+        check(threw_with([&] { pl->heatmap(d, {1.0, 1.0}, {0, 1}, 4, 3); },
                          "Plane2D::heatmap"),
               "plane: including a degenerate extent");
         // Contours are accepted on the 2D terms: sorted, de-duplicated, non-finite
@@ -54,11 +54,11 @@ namespace lt {
         {
             HeatmapOptions ho;
             ho.contours = {0.75, 0.25, 0.75};
-            pl->heatmap(d, 3, 4, {0, 1}, {0, 1}, ho);
+            pl->heatmap(d, {0, 1}, {0, 1}, 4, 3, ho);
             check(threw_with([&] {
                                  HeatmapOptions bad;
                                  bad.contours = {std::numeric_limits<double>::quiet_NaN()};
-                                 pl->heatmap(d, 3, 4, {0, 1}, {0, 1}, bad);
+                                 pl->heatmap(d, {0, 1}, {0, 1}, 4, 3, bad);
                              },
                              "Plane2D::heatmap"),
                   "plane: a non-finite contour level throws, as it does on an axes");
@@ -69,7 +69,7 @@ namespace lt {
         // placed identically in the file.
         imshow(*ax->plane(PlaneOrientation::YZ, 0.0), d, 3, 4);
         ax->plane(PlaneOrientation::YZ, 0.0)
-                ->heatmap(d, 3, 4, {0.0, 4.0}, {0.0, 3.0});
+                ->heatmap(d, {0.0, 4.0}, {0.0, 3.0}, 4, 3);
 
         // Planes and bar3d coexist and survive the snapshot.
         const std::vector<double> u{0, 1}, v{0, 1}, h{1, 2, 3, 4};
@@ -240,7 +240,7 @@ namespace lt {
         hp.cols = 2;
         hp.xrange = {400.0, 700.0};
         hp.yrange = {-1.0, 1.0};
-        hp.data = std::vector<float>{0.0f, 0.25f, 0.75f, 1.0f};
+        hp.data = std::vector<float>{0.0f, 0.75f, 0.25f, 1.0f};
 
         const PlaneQuad q = plane_heatmap_quad(hp, PlaneOrientation::XY, 0.5);
         check(q.p[0].x == 400.0 && q.p[0].y == -1.0 && q.p[0].z == 0.5 &&
@@ -444,7 +444,7 @@ namespace lt {
         auto fig = Figure::create({.width = W, .height = H});
         auto ax3 = fig->add_subplot3d(1, 1, 1);
         ax3->plane(PlaneOrientation::XY, 0.0)
-                ->heatmap(std::vector<double>(4, 0.5), 2, 2, {0.0, 1.0}, {0.0, 1.0}, cb);
+                ->heatmap(std::vector<double>(4, 0.5), {0.0, 1.0}, {0.0, 1.0}, 2, 2, cb);
         ax3->set_colorbar_style(big);
         fig->savefig_svg("axes3d_colorbar_style.svg", SvgExportOptions{}.vectorize());
         std::ifstream sf("axes3d_colorbar_style.svg", std::ios::binary);

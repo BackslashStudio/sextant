@@ -68,12 +68,12 @@ namespace lt {
                                            {.color = Color::Orange})
                .set_title("bars");
 
-            constexpr int R = 24, C = 32;
-            std::vector<double> cells(R * C);
-            for (int r = 0; r < R; ++r)
-                for (int k = 0; k < C; ++k)
-                    cells[r * C + k] = 0.5 + 0.5 * std::sin(k * 0.3) * std::cos(r * 0.25);
-            fig->add_subplot(2, 2, 3)->heatmap(cells, R, C, {0, 4}, {0, 3},
+            constexpr int nx = 32, ny = 24;
+            std::vector<double> cells(nx * ny);
+            for (int i = 0; i < nx; ++i)
+                for (int j = 0; j < ny; ++j)
+                    cells[i * ny + j] = 0.5 + 0.5 * std::sin(i * 0.3) * std::cos(j * 0.25);
+            fig->add_subplot(2, 2, 3)->heatmap(cells, {0, 4}, {0, 3}, nx, ny,
                                                {.colorbar = true, .name = "level",
                                                 .contours = {0.3, 0.5, 0.7},
                                                 .contour_labels = true})

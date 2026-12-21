@@ -535,7 +535,7 @@ namespace lt {
         std::shared_ptr<Axes3D> ax;
         auto fig = log_z_fig(ax);
         auto pl = ax->plane(PlaneOrientation::YZ, 0.5);
-        pl->heatmap_rec(std::vector<double>{0, 1, 0}, 3, 1, std::vector<double>{0.2, 0.8},
+        pl->heatmap_rec(std::vector<double>{0, 1, 0}, std::vector<double>{0.2, 0.8},
                         std::vector<double>{1, 10, 100, 1000});
         const auto s = snap_of(*fig);
         const FigureLayout lay = compute_figure_layout(*s, RW, RH);
@@ -552,7 +552,7 @@ namespace lt {
         std::shared_ptr<Axes3D> ax2;
         auto fig2 = log_z_fig(ax2);
         auto pl2 = ax2->plane(PlaneOrientation::YZ, 0.5);
-        pl2->heatmap(std::vector<double>{0, 1, 0}, 3, 1, {0.2, 0.8}, {1.0, 1000.0});
+        pl2->heatmap(std::vector<double>{0, 1, 0}, {0.2, 0.8}, {1.0, 1000.0}, 1, 3);
         const auto s2 = snap_of(*fig2);
         const FigureLayout lay2 = compute_figure_layout(*s2, RW, RH);
         const Projector3D& proj2 = lay2.cells[0].box3d->proj;
@@ -574,10 +574,10 @@ namespace lt {
         auto pl3 = ax3->plane(PlaneOrientation::YZ, 0.5);
         const int n = 150;
         std::vector<double> big(static_cast<std::size_t>(n) * n);
-        for (int r = 0; r < n; ++r)
-            for (int c = 0; c < n; ++c) big[static_cast<std::size_t>(r) * n + c] = r < n / 3 ? 0.0 : 1.0;
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) big[static_cast<std::size_t>(i) * n + j] = j < n / 3 ? 0.0 : 1.0;
         // Its range starts at 0: only the visible decades (1..1000) are sampled.
-        pl3->heatmap(big, n, n, {0.2, 0.8}, {0.0, 1000.0});
+        pl3->heatmap(big, {0.2, 0.8}, {0.0, 1000.0}, n, n);
         const auto s3 = snap_of(*fig3);
         const FigureLayout lay3 = compute_figure_layout(*s3, RW, RH);
         const std::vector<PlanePlanItem> plan3 = plan_planes3d(lay3.cells[0].box3d->proj, s3->axes[0].snap3d()->planes);
@@ -770,7 +770,7 @@ namespace lt {
                   "plane log heatmap_tri: the resampled cells are even in decades");
             // The value grows with log10 x, as drawn: the cell over x = 10 holds ~1.
             const int col = static_cast<int>(g.col_at(std::pow(10.0, 1.05)));
-            check(col == 10 && std::fabs(g.data[static_cast<std::size_t>(15) * 30 + col] - 1.05) < 0.06,
+            check(col == 10 && std::fabs(g.data[static_cast<std::size_t>(col) * 30 + 15] - 1.05) < 0.06,
                   "plane log heatmap_tri: a cell's value is the one interpolated in scale space");
             const std::vector<PlanePlanItem> plan = c.plan();
             check(plan.size() == 1 && plan[0].form == PlanePlanItem::Form::Image && plan[0].warning.empty(),

@@ -124,22 +124,22 @@ std::string fmt_z_err(double x, double y, double z,
 }
 
 // A NaN cell (drawn transparent) has no value.
-std::string fmt_heatmap(int row, int col, float value) {
-    char buf[64];
-    if (std::isnan(value)) std::snprintf(buf, sizeof(buf), "row=%d, col=%d, no value", row, col);
-    else std::snprintf(buf, sizeof(buf), "row=%d, col=%d, value=%.4g", row, col, value);
+std::string fmt_heatmap(double x, double y, float value) {
+    char buf[96];
+    if (std::isnan(value)) std::snprintf(buf, sizeof(buf), "x=%.4g, y=%.4g, no value", x, y);
+    else std::snprintf(buf, sizeof(buf), "x=%.4g, y=%.4g, value=%.4g", x, y, value);
     return buf;
 }
 
 // An imshow_rgb() pixel: its channels as stored, in [0, 1] unless the caller
 // passed values outside it (they are clamped only when drawn).
-std::string fmt_image(int row, int col, const float* c, int channels) {
+std::string fmt_image(double x, double y, const float* c, int channels) {
     char buf[128];
     if (channels == 4)
-        std::snprintf(buf, sizeof(buf), "row=%d, col=%d, rgba=(%.4g, %.4g, %.4g, %.4g)", row, col,
+        std::snprintf(buf, sizeof(buf), "x=%.4g, y=%.4g, rgba=(%.4g, %.4g, %.4g, %.4g)", x, y,
                       c[0], c[1], c[2], c[3]);
     else
-        std::snprintf(buf, sizeof(buf), "row=%d, col=%d, rgb=(%.4g, %.4g, %.4g)", row, col,
+        std::snprintf(buf, sizeof(buf), "x=%.4g, y=%.4g, rgb=(%.4g, %.4g, %.4g)", x, y,
                       c[0], c[1], c[2]);
     return buf;
 }
@@ -457,9 +457,8 @@ std::optional<PickHit> find_area(const RenderSnapshot& snap, const HintProjector
                 return hit;
             }
             case PlotKind::Heatmap: {
-                // The cell, in cell-index space via col_at()/row_at(). Storage
-                // is row 0 first regardless of origin, so undo the
-                // origin=="lower" flip to find the displayed row.
+                // col_at()/row_at() give raster coordinates from the first
+                // edges. Undo the origin flip to get the stored y index.
                 const auto& hp = snap.heatmaps[o];
                 if (hp.rows <= 0 || hp.cols <= 0) break;
                 const double fc = hp.col_at(cx), fr = hp.row_at(cy);
@@ -470,10 +469,9 @@ std::optional<PickHit> find_area(const RenderSnapshot& snap, const HintProjector
                                                             : (hp.rows - 1 - row_from_bottom);
                 hit.kind = PickKind::Heatmap;
                 hit.object = o;
-                hit.row = row;
-                hit.col = col;
-                hit.element = static_cast<std::size_t>(row) * static_cast<std::size_t>(hp.cols)
-                              + static_cast<std::size_t>(col);
+                hit.row = col; // first grid index: x
+                hit.col = row; // second: y
+                hit.element = hp.index(col, row);
                 return hit;
             }
             default: break;
@@ -835,14 +833,17 @@ std::string format_hit(const RenderSnapshot& snap, const PickHit& hit, bool pola
         }
         case PickKind::Heatmap: {
             const auto& hp = snap.heatmaps[hit.object];
+            const double x = hp.x_at(hit.row + 0.5);
+            const int band = hp.opts.origin == "lower" ? hit.col : hp.rows - 1 - hit.col;
+            const double y = hp.y_at(band + 0.5);
             const std::size_t ch = static_cast<std::size_t>(hp.channels);
             if (!hp.colormapped()) {
                 if ((i + 1) * ch > hp.data.size()) return {};
-                return append_label(fmt_image(hit.row, hit.col, hp.data.data() + i * ch, hp.channels),
+                return append_label(fmt_image(x, y, hp.data.data() + i * ch, hp.channels),
                                     hp.opts.hint_labels, i);
             }
             const float value = i < hp.data.size() ? hp.data[i] : 0.0f;
-            return append_label(fmt_heatmap(hit.row, hit.col, value), hp.opts.hint_labels, i);
+            return append_label(fmt_heatmap(x, y, value), hp.opts.hint_labels, i);
         }
         case PickKind::Quiver: {
             const auto& qp = snap.quivers[hit.object];

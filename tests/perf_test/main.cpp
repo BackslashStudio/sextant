@@ -459,11 +459,11 @@ namespace {
         };
         auto slice = [](int rows, int cols, double phase) {
             std::vector<double> m(static_cast<std::size_t>(rows) * cols);
-            for (int r = 0; r < rows; ++r)
-                for (int c = 0; c < cols; ++c) {
+            for (int c = 0; c < cols; ++c)
+                for (int r = 0; r < rows; ++r) {
                     const double x = -4.0 + 8.0 * c / (cols - 1);
                     const double y = -4.0 + 8.0 * r / (rows - 1);
-                    m[static_cast<std::size_t>(r) * cols + c] =
+                    m[static_cast<std::size_t>(c) * rows + r] =
                             std::sin(x + phase) * std::cos(y - phase);
                 }
             return m;
@@ -535,7 +535,7 @@ namespace {
                 for (int k = 0; k < planes; ++k) {
                     const double z = -3.0 + 6.0 * k / std::max(1, planes - 1);
                     ax->plane(sextant::PlaneOrientation::XY, z, {.alpha = alpha})
-                            ->heatmap(fields[static_cast<std::size_t>(k)], R, C, kExt, kExt,
+                            ->heatmap(fields[static_cast<std::size_t>(k)], kExt, kExt, C, R,
                                       {.cmap = sextant::Colormap::Viridis});
                 }
                 return fig;
@@ -602,7 +602,7 @@ namespace {
                 ax->set_view(-55.0, 8.0);
                 for (int k = 0; k < 4; ++k)
                     ax->plane(sextant::PlaneOrientation::XY, -2.0 + 1.4 * k, {.alpha = 0.45f})
-                            ->heatmap(slice(R, C, 0.4 * k), R, C, kExt, kExt,
+                            ->heatmap(slice(R, C, 0.4 * k), kExt, kExt, C, R,
                                       {.cmap = sextant::Colormap::Viridis});
                 ax->bar3d(sextant::PlaneOrientation::XY, bu, bv, bh,
                           {
@@ -725,9 +725,9 @@ namespace {
         };
         auto slice = [](int rows, int cols) {
             std::vector<double> m(static_cast<std::size_t>(rows) * cols);
-            for (int r = 0; r < rows; ++r)
-                for (int c = 0; c < cols; ++c)
-                    m[static_cast<std::size_t>(r) * cols + c] =
+            for (int c = 0; c < cols; ++c)
+                for (int r = 0; r < rows; ++r)
+                    m[static_cast<std::size_t>(c) * rows + r] =
                             std::sin(0.3 * c) * std::cos(0.3 * r);
             return m;
         };
@@ -757,7 +757,7 @@ namespace {
             }
             if (cut)
                 ax->plane(sextant::PlaneOrientation::YZ, 0.0)
-                        ->heatmap(slice(48, 48), 48, 48, {-4.0, 4.0}, {-2.0, 2.0},
+                        ->heatmap(slice(48, 48), {-4.0, 4.0}, {-2.0, 2.0}, 48, 48,
                                   {.cmap = sextant::Colormap::Viridis});
 
             std::vector<double> t;
@@ -806,11 +806,11 @@ namespace {
                 }
             auto slice_at = [&](double z) {
                 std::vector<double> m(static_cast<std::size_t>(NY) * NX);
-                for (int r = 0; r < NY; ++r)
-                    for (int c = 0; c < NX; ++c) {
+                for (int c = 0; c < NX; ++c)
+                    for (int r = 0; r < NY; ++r) {
                         const double x = -3.0 + 6.0 * c / (NX - 1);
                         const double y = -3.0 + 6.0 * r / (NY - 1);
-                        m[static_cast<std::size_t>(r) * NX + c] =
+                        m[static_cast<std::size_t>(c) * NY + r] =
                                 std::sin(x + z) * std::cos(y - z);
                     }
                 return m;
@@ -832,9 +832,9 @@ namespace {
 
             auto c1 = fig->add_subplot3d(2, 3, 1);
             c1->plane(sextant::PlaneOrientation::XY, 0.0, {.alpha = 0.6f})
-                    ->heatmap(slice_at(0.0), NY, NX, ext, ext, kCool);
+                    ->heatmap(slice_at(0.0), ext, ext, NX, NY, kCool);
             c1->plane(sextant::PlaneOrientation::YZ, 0.0, {.alpha = 0.6f})
-                    ->heatmap(slice_at(1.5), NY, NX, ext, ext, kWarm);
+                    ->heatmap(slice_at(1.5), ext, ext, NX, NY, kWarm);
 
             auto c2 = fig->add_subplot3d(2, 3, 2);
             c2->bar3d(sextant::PlaneOrientation::XY, gx, gy, ripple,
@@ -861,13 +861,13 @@ namespace {
                           .width = 0.8f, .depth = 0.8f, .bottom = -1.5
                       });
             c4->plane(sextant::PlaneOrientation::YZ, 0.0, {.alpha = 0.6f})
-                    ->heatmap(slice_at(0.6), NY, NX, ext, ext, kWarm);
+                    ->heatmap(slice_at(0.6), ext, ext, NX, NY, kWarm);
 
             auto c5 = fig->add_subplot3d(2, 3, 5);
             c5->surface(sextant::PlaneOrientation::XY, gx, gy, ripple,
                         {.colormap = true, .cmap = sextant::Colormap::Viridis, .alpha = 0.6f});
             c5->plane(sextant::PlaneOrientation::XY, 0.35, {.alpha = 0.6f})
-                    ->heatmap(slice_at(0.35), NY, NX, ext, ext, kWarm);
+                    ->heatmap(slice_at(0.35), ext, ext, NX, NY, kWarm);
 
             auto c6 = fig->add_subplot3d(2, 3, 6);
             c6->bar3d(sextant::PlaneOrientation::XY, gx, gy, ripple,

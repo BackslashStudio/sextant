@@ -660,16 +660,20 @@ namespace lt {
                 hp.xrange = {0.0, 3.0};
                 hp.yrange = {0.0, 2.0};
                 hp.opts.origin = origin;
+                hp.opts.hint_labels = {"a", "b", "c", "d", "e", "f"};
                 rs.heatmaps.push_back(std::move(hp));
             });
             const auto layout = layout_of(fs, 600, 400);
             const CoordTransform& tr = layout[0].tr;
             // The cell in column 2, second from the bottom (data y in [1, 2]).
             auto p = pick_of(press(fs, layout, tr.to_px(2.5), tr.to_py(1.5)));
-            const int row = std::string(origin) == "lower" ? 1 : 0;
-            check(p && p->pick_kind == PickKind::Heatmap && p->pick_col == 2 && p->pick_row == row &&
-                  p->pick_index == row * 3 + 2,
-                  std::string("pick: a heatmap cell: row, column and flat index (origin ") + origin + ")");
+            const int j = std::string(origin) == "lower" ? 1 : 0;
+            check(p && p->pick_kind == PickKind::Heatmap && p->pick_row == 2 && p->pick_col == j &&
+                  p->pick_index == 4 + j,
+                  std::string("pick: a heatmap cell: x, y and flat index (origin ") + origin + ")");
+            const auto h = find_hint(std::get<RenderSnapshot>(fs.axes[0].snap), tr, tr.to_px(2.2), tr.to_py(1.8));
+            check(h && h->text == (j ? "x=2.5, y=1.5, value=5\nf" : "x=2.5, y=1.5, value=4\ne"),
+                  "heatmap: centre in data units, value and label at x * ny + y");
         }
 
         // ---- 3D, through the projector.

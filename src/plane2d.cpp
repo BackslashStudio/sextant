@@ -73,9 +73,9 @@ namespace sextant {
         return *this;
     }
 
-    Plane2D& Plane2D::heatmap(std::span<const double> data, int rows, int cols,
-                              Range xrange, Range yrange, HeatmapOptions opts) {
-        d->sheet.ingest_heatmap(data, rows, cols, xrange, yrange, std::move(opts),
+    Plane2D& Plane2D::heatmap(std::span<const double> data, Range xrange, Range yrange,
+                              int nx, int ny, HeatmapOptions opts) {
+        d->sheet.ingest_heatmap(data, nx, ny, xrange, yrange, std::move(opts),
                                 "Plane2D::heatmap");
         return *this;
     }
@@ -93,10 +93,10 @@ namespace sextant {
         return *this;
     }
 
-    Plane2D& Plane2D::heatmap_rec(std::span<const double> data, int rows, int cols,
+    Plane2D& Plane2D::heatmap_rec(std::span<const double> data,
                                   std::span<const double> x_edges, std::span<const double> y_edges,
                                   HeatmapRecOptions opts) {
-        d->sheet.ingest_heatmap_rec(data, rows, cols, x_edges, y_edges, std::move(opts),
+        d->sheet.ingest_heatmap_rec(data, x_edges, y_edges, std::move(opts),
                                     "Plane2D::heatmap_rec");
         return *this;
     }
@@ -568,13 +568,13 @@ namespace sextant {
         return *this;
     }
     Plane2D& Plane2D::set_heatmap_data(std::size_t i, const HeatmapData& data) {
-        d->sheet.set_heatmap_data(i, data.data, data.rows, data.cols, data.xrange, data.yrange,
+        d->sheet.set_heatmap_data(i, data.data, data.nx, data.ny, data.xrange, data.yrange,
                                   data.channels, &data.x_edges, &data.y_edges, "Plane2D::set_heatmap_data");
         return *this;
     }
-    Plane2D& Plane2D::set_heatmap_data(std::size_t i, std::span<const double> data, int rows,
-                                       int cols, Range xrange, Range yrange) {
-        d->sheet.set_heatmap_data(i, data, rows, cols, xrange, yrange, std::nullopt,
+    Plane2D& Plane2D::set_heatmap_data(std::size_t i, std::span<const double> data,
+                                       Range xrange, Range yrange, int nx, int ny) {
+        d->sheet.set_heatmap_data(i, data, nx, ny, xrange, yrange, std::nullopt,
                                   nullptr, nullptr, "Plane2D::set_heatmap_data");
         return *this;
     }

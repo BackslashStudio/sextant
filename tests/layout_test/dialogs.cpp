@@ -76,9 +76,9 @@ namespace lt {
                       {.color = Color::Orange, .width = 0.7f, .depth = 0.7f, .bottom = -1.0});
             std::vector<double> m(16 * 16);
             for (std::size_t k = 0; k < m.size(); ++k)
-                m[k] = std::sin(0.4 * static_cast<double>(k));
+                m[(k % 16) * 16 + k / 16] = std::sin(0.4 * static_cast<double>(k));
             ax->plane(PlaneOrientation::YZ, 0.0, {.alpha = 0.6f})
-                    ->heatmap(m, 16, 16, {-3.0, 3.0}, {-1.0, 1.2});
+                    ->heatmap(m, {-3.0, 3.0}, {-1.0, 1.2}, 16, 16);
             return detail::FigureAccess::impl(*fig).build_figure_snapshot();
         }
     } // namespace

@@ -198,7 +198,7 @@ namespace lt {
             for (int r = 0; r < 2; ++r)
                 for (int col = 0; col < 2; ++col) {
                     std::uint8_t c[4];
-                    px.rgba(static_cast<std::size_t>(r * 2 + col), c);
+                    px.rgba(static_cast<std::size_t>(col * 2 + r), c);
                     const double x = col == 0 ? -0.5 : 0.5, y = r == 0 ? -0.5 : 0.5;
                     ok = ok && is(p.at(p.tr.to_px(x), p.tr.to_py(y)), c)
                          && is(p.at(p.tr.to_px(x * 150.0), p.tr.to_py(y * 150.0)), c);
@@ -243,13 +243,13 @@ namespace lt {
             auto fig = Figure::create();
             auto ax = fig->add_subplot(1, 1, 1);
             ax->set_xscale(Scale::Log);
-            ax->heatmap(std::vector<double>(10, 0.5), 1, 10, {0.0, 10.0}, {0.0, 1.0});
+            ax->heatmap(std::vector<double>(10, 0.5), {0.0, 10.0}, {0.0, 1.0}, 10, 1);
             const Range x = ax->xlim();
             check(x.lo == 1.0 && x.hi == 10.0, "limits: on a log axis, the cells it can place, unpadded");
 
             auto ax2 = Figure::create()->add_subplot(1, 1, 1);
             const std::vector<double> xe{1, 10, 100}, ye{-1, 0, 5};
-            ax2->heatmap_rec(std::vector<double>{0, 1, 2, 3}, 2, 2, xe, ye);
+            ax2->heatmap_rec(std::vector<double>{0, 2, 1, 3}, xe, ye);
             check(ax2->xlim().lo == 1.0 && ax2->xlim().hi == 100.0 && ax2->ylim().lo == -1.0 && ax2->ylim().hi == 5.0,
                   "limits: a heatmap_rec's extent, first edge to last");
         }
@@ -260,10 +260,10 @@ namespace lt {
             const CoordTransform tr{1.0, 1000.0, 0.0, 1.0, 0.0f, 0.0f, 300.0f, 100.0f, 300.0f, 100.0f, log10s(), AxisScale{}};
             const auto mid = find_pick(s, tr, tr.to_px(50.0), tr.to_py(0.5));
             const auto end = find_pick(s, tr, tr.to_px(900.0), tr.to_py(0.5));
-            check(mid && mid->kind == PickKind::Heatmap && mid->col == 1 && mid->row == 0
-                      && end && end->col == 2,
+            check(mid && mid->kind == PickKind::Heatmap && mid->row == 1 && mid->col == 0
+                      && end && end->row == 2,
                   "pick: a heatmap_rec's cell by its edges, on a log axis");
-            check(format_pick(s, *mid).rfind("row=0, col=1", 0) == 0, "pick: hover names row and col");
+            check(mid && format_pick(s, *mid).rfind("x=55, y=0.5,", 0) == 0, "pick: hover names the cell centre");
         }
 
         // ---- API: read-back, set data, refusals.
@@ -272,27 +272,27 @@ namespace lt {
             auto ax = fig->add_subplot(1, 1, 1);
             const std::vector<double> v{0, 1, 2, 3, 4, 5};
             const std::vector<double> xe{0, 1, 3, 7}, ye{10, 5, 0};
-            ax->heatmap_rec(v, 2, 3, xe, ye, {.cmap = Colormap::Magma, .vmax = 5.0f});
-            ax->heatmap(v, 2, 3, {0, 3}, {0, 2});
+            ax->heatmap_rec(v, xe, ye, {.cmap = Colormap::Magma, .vmax = 5.0f});
+            ax->heatmap(v, {0, 3}, {0, 2}, 3, 2);
             check(ax->heatmap_count() == 2, "api: a heatmap_rec counts as a heatmap");
             const HeatmapData d = ax->heatmap_data(0);
             check(d.x_edges == xe && d.y_edges == ye && d.xrange.lo == 0.0 && d.xrange.hi == 7.0
-                      && d.yrange.lo == 10.0 && d.yrange.hi == 0.0 && d.rows == 2 && d.cols == 3 && d.data == v,
+                      && d.yrange.lo == 10.0 && d.yrange.hi == 0.0 && d.nx == 3 && d.ny == 2 && d.data == v,
                   "api: read-back has the edges, and the ranges are the first and last");
             check(ax->heatmap_data(1).x_edges.empty() && ax->heatmap_data(1).y_edges.empty(),
                   "api: an even grid reads back no edges");
 
             check(!throws([&] { ax->set_heatmap_data(0, d); }), "set data: a read-back round-trips");
             HeatmapData wider = d;
-            wider.cols = 4;
+            wider.nx = 4;
             wider.data.assign(8, 1.0);
             wider.x_edges = {0, 1, 2, 3, 4};
             wider.xrange = {99, 100};
             ax->set_heatmap_data(0, wider);
             const HeatmapData w2 = ax->heatmap_data(0);
-            check(w2.cols == 4 && w2.x_edges.size() == 5 && w2.xrange.hi == 4.0,
+            check(w2.nx == 4 && w2.x_edges.size() == 5 && w2.xrange.hi == 4.0,
                   "set data: new edges reshape it; xrange is not read");
-            check(throws([&] { ax->set_heatmap_data(0, v, 2, 3, {0, 3}, {0, 2}); }),
+            check(throws([&] { ax->set_heatmap_data(0, v, {0, 3}, {0, 2}, 3, 2); }),
                   "set data: the span form is refused on a heatmap_rec");
             HeatmapData no_edges = w2;
             no_edges.x_edges.clear();
@@ -308,19 +308,19 @@ namespace lt {
                   "set data: bad edges throw and change nothing");
 
             const std::vector<double> nan_edges{0, std::nan(""), 2, 3};
-            check(throws([&] { ax->heatmap_rec(v, 2, 3, std::vector<double>{0, 1, 2}, ye); }),
+            check(throws([&] { ax->heatmap_rec(v, std::vector<double>{0}, ye); }),
                   "heatmap_rec: a wrong x edge count throws");
-            check(throws([&] { ax->heatmap_rec(v, 2, 3, xe, std::vector<double>{0, 1}); }),
+            check(throws([&] { ax->heatmap_rec(v, xe, std::vector<double>{}); }),
                   "heatmap_rec: a wrong y edge count throws");
-            check(throws([&] { ax->heatmap_rec(v, 2, 3, std::vector<double>{0, 2, 1, 3}, ye); }),
+            check(throws([&] { ax->heatmap_rec(v, std::vector<double>{0, 2, 1, 3}, ye); }),
                   "heatmap_rec: edges out of order throw");
-            check(throws([&] { ax->heatmap_rec(v, 2, 3, nan_edges, ye); }), "heatmap_rec: a NaN edge throws");
-            check(throws([&] { ax->heatmap_rec(std::vector<double>(5, 0.0), 2, 3, xe, ye); }),
+            check(throws([&] { ax->heatmap_rec(v, nan_edges, ye); }), "heatmap_rec: a NaN edge throws");
+            check(throws([&] { ax->heatmap_rec(std::vector<double>(5, 0.0), xe, ye); }),
                   "heatmap_rec: too little data throws");
-            check(throws([&] { ax->heatmap_rec(v, 0, 3, xe, ye); }), "heatmap_rec: rows must be positive");
+            check(throws([&] { ax->heatmap(v, {0, 3}, {0, 2}, 3, 0); }), "heatmap: ny must be positive");
             check(ax->heatmap_count() == 2, "heatmap_rec: and a refused call adds nothing");
 
-            ax->heatmap_rec(v, 2, 3, xe, ye, {.colorbar = true});
+            ax->heatmap_rec(v, xe, ye, {.colorbar = true});
             const ObjectId id = ax->last_object();
             check(ax->remove(id) && ax->heatmap_count() == 2, "heatmap_rec: removed by its id");
         }
@@ -379,14 +379,26 @@ namespace lt {
             auto fig = Figure::create();
             auto ax = fig->add_subplot(1, 1, 1);
             const std::vector<double> v = {0, 1, 2, 3, 4, 5}, xe = {0, 1, 3, 7}, ye = {0, 1, 2};
-            ax->heatmap_rec(v, 2, 3, xe, ye, {.contours = {3.0, 1.0, 3.0}, .contour_labels = true});
-            check(throws([&] { ax->heatmap_rec(v, 2, 3, xe, ye, {.contours = {1.0, std::nan("")}}); })
+            ax->heatmap_rec(v, xe, ye, {.contours = {3.0, 1.0, 3.0}, .contour_labels = true});
+            check(throws([&] { ax->heatmap_rec(v, xe, ye, {.contours = {1.0, std::nan("")}}); })
                       && ax->heatmap_count() == 1,
                   "heatmap_rec: a non-finite contour level throws and adds nothing");
             const FigureSnapshot fs = detail::FigureAccess::impl(*fig).build_figure_snapshot();
             const HeatmapOptions& got = std::get<RenderSnapshot>(fs.axes[0].snap).heatmaps[0].opts;
             check(got.contours == std::vector<double>{1.0, 3.0} && got.contour_labels,
                   "heatmap_rec: contour levels sorted and de-duplicated, the style copied");
+        }
+
+        // A 3 x 2 ramp along x: one vertical line through both y centres.
+        {
+            auto fig = Figure::create();
+            fig->axes()->heatmap(std::vector<double>{0, 0, 1, 1, 2, 2}, {10, 40}, {-2, 2}, 3, 2,
+                                 {.contours = {0.5}});
+            const auto fs = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+            const auto lines = trace_contours(std::get<RenderSnapshot>(fs.axes[0].snap).heatmaps[0]);
+            check(lines.size() == 1 && lines[0].x.size() == 2 && lines[0].x[0] == 20 && lines[0].x[1] == 20
+                      && std::abs(lines[0].y[0] - lines[0].y[1]) == 2,
+                  "heatmap: contours follow a non-square x-slowest field");
         }
 
         // ---- What a mesh does not take: origin, line edits.
@@ -416,7 +428,7 @@ namespace lt {
             auto fig = Figure::create({.width = 400, .height = 400});
             auto ax3 = fig->add_subplot3d(1, 1, 1);
             auto pl = ax3->plane(PlaneOrientation::XY, 0.5);
-            pl->heatmap_rec(std::vector<double>{0, 1, 2, 3}, 2, 2, std::vector<double>{0, 0.2, 1},
+            pl->heatmap_rec(std::vector<double>{0, 2, 1, 3}, std::vector<double>{0, 0.2, 1},
                             std::vector<double>{0, 0.7, 1});
             check(pl->heatmap_count() == 1 && pl->heatmap_data(0).x_edges.size() == 3,
                   "plane: heatmap_rec is a heatmap there too");

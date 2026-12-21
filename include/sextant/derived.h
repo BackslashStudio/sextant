@@ -65,7 +65,7 @@ namespace sextant {
     // count (or density) of each bin, drawn as a heatmap() over even bins, or
     // as a heatmap_rec() when Hist2dOptions gives edges for either axis. The
     // result counts in heatmap_count(), and its values read back through
-    // heatmap_data() (row 0 the lowest y bin). A point outside the bins or with
+    // heatmap_data() (x slowest, y index 0 the lowest y bin). A point outside the bins or with
     // a NaN coordinate is not counted. Throws std::invalid_argument if x and y
     // differ in length, a bin count is < 1, a range is non-finite or empty,
     // edges are too few, non-finite or not increasing, or the norm doesn't fit
@@ -75,7 +75,8 @@ namespace sextant {
 
     // heatmap() of row-major rows x cols values over x in [0, cols], y in
     // [0, rows]: unit cells, so tick 3 is the boundary between columns 2 and 3.
-    // A heatmap for read-back and picking.
+    // Values and hint_labels use row*cols + col on input only. Read-back,
+    // replacement and picking are x slowest, as for heatmap().
     SEXTANT_API Axes& imshow(Axes& ax, std::span<const double> data, int rows, int cols,
                              HeatmapOptions opts = {});
 

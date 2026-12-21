@@ -91,8 +91,8 @@ namespace lt {
             auto p = fig2->add_subplot(1, 3, 1);
             auto q = fig2->add_subplot(1, 3, 2);
             auto r = fig2->add_subplot(1, 3, 3);
-            const std::vector<double> cells{1.0, 2.0, 3.0, 4.0};
-            r->heatmap(cells, 2, 2, {1.0, 3.0}, {1.0, 3.0});
+            const std::vector<double> cells{1.0, 3.0, 2.0, 4.0};
+            r->heatmap(cells, {1.0, 3.0}, {1.0, 3.0}, 2, 2);
             p->set_xscale(Scale::Log);
             r->sharex(*p);
             check(r->xscale() == Scale::Log, "share: a heatmap axes joins a log group and takes its scale");
@@ -182,8 +182,8 @@ namespace lt {
             auto fig = Figure::create();
             auto a = fig->add_subplot(1, 2, 1);
             auto h = fig->add_subplot(1, 2, 2);
-            const std::vector<double> cells{1.0, 2.0, 3.0, 4.0};
-            h->heatmap(cells, 2, 2, {1.0, 3.0}, {1.0, 3.0});
+            const std::vector<double> cells{1.0, 3.0, 2.0, 4.0};
+            h->heatmap(cells, {1.0, 3.0}, {1.0, 3.0}, 2, 2);
             a->sharex(*h);
             auto& fi = detail::FigureAccess::impl(*fig);
             fi.host_frame();

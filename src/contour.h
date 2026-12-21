@@ -22,9 +22,9 @@ namespace sextant {
 
     using ContourSet = std::vector<ContourLine>;
 
-    // Marching squares over cell centres: sample (i, j) sits at cell (j + 0.5,
-    // i + 0.5), i counted from the yrange.lo end (storage row `i` for
-    // origin=="lower", else `rows-1-i`). On a mesh (heatmap_rec) a crossing
+    // Marching squares over cell centres: sample (i, j) sits at (i + 0.5,
+    // j + 0.5) from the first edges for origin=="lower"; for "upper" use
+    // rows-1-j in place of j. On a mesh (heatmap_rec) a crossing
     // lies on the straight line between two neighbouring centres. Needs at least 2x2 cells. Saddles are
     // resolved by the corner average. Levels come pre-sorted from ingest.
     ContourSet trace_contours(const HeatmapPlot& hp);

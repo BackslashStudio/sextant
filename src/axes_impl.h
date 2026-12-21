@@ -216,7 +216,7 @@ struct Axes::Impl {
                     const ErrorBar& err, BarOptions opts, const char* who);
     void push_bars(std::vector<double> centers, std::vector<double> heights, double width,
                    ErrorBarStore err, BarOptions opts, const char* who);
-    void ingest_heatmap(std::span<const double> data, int rows, int cols,
+    void ingest_heatmap(std::span<const double> data, int nx, int ny,
                         Range xrange, Range yrange, HeatmapOptions opts,
                         const char* who);
     // imshow_rgb(): a heatmap with `channels` 3 or 4 colour values per cell.
@@ -224,7 +224,7 @@ struct Axes::Impl {
                       ImageOptions opts, const char* who);
     static std::vector<double> image_bytes(std::span<const std::uint8_t> data);
     // heatmap_rec(): a heatmap with x_edges / y_edges.
-    void ingest_heatmap_rec(std::span<const double> data, int rows, int cols,
+    void ingest_heatmap_rec(std::span<const double> data,
                             std::span<const double> x_edges, std::span<const double> y_edges,
                             HeatmapRecOptions opts, const char* who);
     // heatmap_tri(): `tri` as given, or with `derive` the Delaunay triangulation of (x, y).
@@ -273,7 +273,7 @@ struct Axes::Impl {
                       const ErrorBar* err = nullptr);
     // `x_edges` / `y_edges`: HeatmapData's (a mesh takes them, the other
     // kinds want them empty), or null from a span overload (refused on a mesh).
-    void set_heatmap_data(std::size_t i, std::span<const double> data, int rows, int cols,
+    void set_heatmap_data(std::size_t i, std::span<const double> data, int nx, int ny,
                           Range xrange, Range yrange, std::optional<int> channels,
                           const std::vector<double>* x_edges, const std::vector<double>* y_edges,
                           const char* who);

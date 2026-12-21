@@ -43,7 +43,7 @@ namespace lt {
                 ax->scatter_z(V{-40.0}, V{-40.0}, V{0.5},
                               {.colorbar = true, .name = "z", .visible = false});
                 ax->bar(V{30.0, 31.0}, V{80.0, 90.0}, {.color = kGreen, .name = "bars", .visible = false});
-                ax->heatmap(V{0.0, 1.0, 2.0, 3.0}, 2, 2, {-90.0, -70.0}, {-90.0, -70.0},
+                ax->heatmap(V{0.0, 2.0, 1.0, 3.0}, {-90.0, -70.0}, {-90.0, -70.0}, 2, 2,
                             {.colorbar = true, .name = "heat", .visible = false,
                              .contours = V{1.5}, .contour_labels = true});
                 ax->fill(V{-20.0, -10.0}, V{5.0, 6.0}, 0.0,
@@ -81,7 +81,7 @@ namespace lt {
                            {.color = kGreen, .linewidth = 6.0f, .name = "path", .visible = false});
                 ax->text("hidden", 1.0, 1.0, 1.0, {.fontsize = 30.0f, .visible = false});
                 ax->plane(PlaneOrientation::XY, 80.0)
-                    ->heatmap(V{0.0, 1.0, 2.0, 3.0}, 2, 2, {-60.0, -40.0}, {-60.0, -40.0},
+                    ->heatmap(V{0.0, 2.0, 1.0, 3.0}, {-60.0, -40.0}, {-60.0, -40.0}, 2, 2,
                               {.colorbar = true, .name = "slice", .visible = false});
             }
             ax->legend();
@@ -127,7 +127,7 @@ namespace lt {
                   "setters and getters: std::out_of_range past the count");
 
             // Every kind's pair reaches its own vector.
-            ax->bar(V{1.0}, V{1.0}).heatmap(V{1.0}, 1, 1, {0.0, 1.0}, {0.0, 1.0})
+            ax->bar(V{1.0}, V{1.0}).heatmap(V{1.0}, {0.0, 1.0}, {0.0, 1.0}, 1, 1)
                 .scatter_z(V{0.0}, V{0.0}, V{0.0}).fill(V{0.0, 1.0}, V{1.0, 1.0})
                 .quiver(V{0.0}, V{0.0}, V{1.0}, V{1.0}).axline(0.5).axspan(0.1, 0.2)
                 .text("t", 0.5, 0.5);
@@ -241,7 +241,7 @@ namespace lt {
                 auto ax = fig->add_subplot3d(1, 1, 1);
                 ax->scatter3d(V{0.0, 1.0}, V{0.0, 1.0}, V{0.0, 1.0});
                 auto pl = ax->plane(PlaneOrientation::XY, 30.0, {.visible = plane_shown});
-                pl->heatmap(V{0.0, 1.0, 2.0, 3.0}, 2, 2, {0.0, 1.0}, {0.0, 1.0});
+                pl->heatmap(V{0.0, 2.0, 1.0, 3.0}, {0.0, 1.0}, {0.0, 1.0}, 2, 2);
                 pl->set_heatmap_visible(0, heat_shown);
                 check(pl->heatmap_visible(0) == heat_shown, "Plane2D: the getter reads the setter");
                 return ax->zlim();

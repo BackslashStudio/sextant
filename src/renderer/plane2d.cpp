@@ -119,21 +119,8 @@ namespace sextant {
     }
 
     std::vector<std::uint8_t> plane_heatmap_rgba(const HeatmapPlot& hp) {
-        std::vector<std::uint8_t> out;
-        if (hp.rows <= 0 || hp.cols <= 0) return out;
-
-        const HeatmapPixels px(hp);
         // Row 0 of the output is the yrange.hi edge; flip for origin "lower".
-        const bool flip = (hp.opts.origin == "lower");
-
-        out.resize(static_cast<std::size_t>(hp.rows) * hp.cols * 4);
-        for (int r = 0; r < hp.rows; ++r) {
-            const int src = flip ? (hp.rows - 1 - r) : r;
-            for (int c = 0; c < hp.cols; ++c)
-                px.rgba(static_cast<std::size_t>(src) * hp.cols + c,
-                        &out[(static_cast<std::size_t>(r) * hp.cols + c) * 4]);
-        }
-        return out;
+        return HeatmapPixels(hp).raster(hp.opts.origin == "lower");
     }
 
     int plane_front_corners(const Projector3D& proj, const Vec3 (&corners)[4]) {
@@ -770,7 +757,7 @@ namespace sextant {
                     if (columns[x] < 0) continue;
                     auto* dst = &item.rgba[(static_cast<std::size_t>(y) * item.cols + x) * 4];
                     std::uint8_t cell[4];
-                    px.rgba(static_cast<std::size_t>(r) * hp.cols + columns[x], composite ? cell : dst);
+                    px.rgba(hp.index(columns[x], r), composite ? cell : dst);
                     if (composite) over(dst, cell);
                 }
             }

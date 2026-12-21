@@ -18,13 +18,13 @@
 namespace sextant {
 
 struct Hist2dBins {
-    std::vector<double> x_edges, y_edges; // cols + 1, rows + 1
+    std::vector<double> x_edges, y_edges; // nx + 1, ny + 1
     bool even = true;                      // neither axis had edges given
-    std::vector<double> values;            // rows x cols, row 0 at the lowest y
+    std::vector<double> values;            // nx x ny, x slowest
     float vmin = 0.0f, vmax = 1.0f;        // resolved (see Hist2dOptions::vmin)
 
-    int rows() const { return static_cast<int>(y_edges.size()) - 1; }
-    int cols() const { return static_cast<int>(x_edges.size()) - 1; }
+    int nx() const { return static_cast<int>(x_edges.size() - 1); }
+    int ny() const { return static_cast<int>(y_edges.size() - 1); }
 };
 
 namespace hist2d_impl {
@@ -94,21 +94,21 @@ inline Hist2dBins hist2d_bins(std::span<const double> x, std::span<const double>
     b.x_edges = hist2d_impl::edges(x, y, o.xbins, o.xrange, o.x_edges, w, "x");
     b.y_edges = hist2d_impl::edges(y, x, o.ybins, o.yrange, o.y_edges, w, "y");
     b.even = o.x_edges.empty() && o.y_edges.empty();
-    const std::size_t cols = b.x_edges.size() - 1, rows = b.y_edges.size() - 1;
-    b.values.assign(rows * cols, 0.0);
+    const std::size_t nx = b.x_edges.size() - 1, ny = b.y_edges.size() - 1;
+    b.values.assign(nx * ny, 0.0);
     double total = 0.0;
     for (std::size_t i = 0; i < x.size(); ++i) {
-        const int c = hist2d_impl::bin_of(b.x_edges, x[i]);
-        const int r = hist2d_impl::bin_of(b.y_edges, y[i]);
-        if (c < 0 || r < 0) continue;
-        b.values[static_cast<std::size_t>(r) * cols + static_cast<std::size_t>(c)] += 1.0;
+        const int ix = hist2d_impl::bin_of(b.x_edges, x[i]);
+        const int iy = hist2d_impl::bin_of(b.y_edges, y[i]);
+        if (ix < 0 || iy < 0) continue;
+        b.values[static_cast<std::size_t>(ix) * ny + static_cast<std::size_t>(iy)] += 1.0;
         total += 1.0;
     }
     if (o.density && total > 0.0)
-        for (std::size_t r = 0; r < rows; ++r)
-            for (std::size_t c = 0; c < cols; ++c)
-                b.values[r * cols + c] /= total * (b.x_edges[c + 1] - b.x_edges[c])
-                                          * (b.y_edges[r + 1] - b.y_edges[r]);
+        for (std::size_t i = 0; i < nx; ++i)
+            for (std::size_t j = 0; j < ny; ++j)
+                b.values[i * ny + j] /= total * (b.x_edges[i + 1] - b.x_edges[i])
+                                        * (b.y_edges[j + 1] - b.y_edges[j]);
     const double nan = std::numeric_limits<double>::quiet_NaN();
     for (double& v : b.values)
         if ((o.cmin && v < *o.cmin) || (o.cmax && v > *o.cmax)) v = nan;

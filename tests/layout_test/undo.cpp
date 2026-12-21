@@ -56,8 +56,8 @@ namespace lt {
                 ax->scatter(kX, kY).bar(kX, kY);
                 HeatmapOptions h;
                 h.hint_labels = { "h0" };   // shorter than the grid: padded by line ops
-                const std::vector<double> grid{ 1.0, 2.0, 3.0, 4.0, 5.0, 6.0 };
-                ax->heatmap(grid, 2, 3, {0.0, 3.0}, {0.0, 2.0}, h);
+                const std::vector<double> grid{ 1.0, 4.0, 2.0, 5.0, 3.0, 6.0 };
+                ax->heatmap(grid, {0.0, 3.0}, {0.0, 2.0}, 3, 2, h);
                 const std::vector<double> u{ 0.0, 1.0, 2.0 }, v{ 0.0, 1.0 };
                 const std::vector<double> hb{ 1.0, 2.0, 3.0, 4.0, 5.0, 6.0 };
                 const std::vector<double> bt{ 0.0, 0.5, 0.0, 0.5, 0.0, 0.5 };
@@ -100,10 +100,11 @@ namespace lt {
             e.plot_ops.push_back(BarWidthEdit{0, 0.25});
             MatrixLineEdit rm;
             rm.op = MatrixLineEdit::Op::Remove;
+            rm.axis = MatrixLineEdit::Axis::Col; // first y
             rm.index = 0;
             e.plot_ops.push_back(rm);
             MatrixLineEdit add;
-            add.axis = MatrixLineEdit::Axis::Col;
+            add.axis = MatrixLineEdit::Axis::Row; // append x
             add.index = 3;
             e.plot_ops.push_back(add);
         });
@@ -118,6 +119,9 @@ namespace lt {
         auto s1 = sc.fi->host_frame(&inv);
         const std::string edited = svg(s1);
         check(edited != before, "2D: the edits change the picture");
+        const auto& field = s1->axes[0].snap2d()->heatmaps[0];
+        check(field.cols == 4 && field.rows == 1 && values(field.data) == std::vector<float>{4, 5, 6, 6},
+              "2D: a heatmap table's rows follow x and its columns follow y");
         check(inv.per_axes.size() == 1 && inv.per_axes[0].second.plot_ops.size() == 6
               && inv.suptitle && inv.margins && inv.col_ratios,
               "2D: one inverse per lane written, every data op with its own");

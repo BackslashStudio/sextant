@@ -95,8 +95,8 @@ namespace {
         std::vector<double> cells(R * C);
         for (int r = 0; r < R; ++r)
             for (int k = 0; k < C; ++k)
-                cells[r * C + k] = 0.5 + 0.5 * std::sin(k * 0.25) * std::cos(r * 0.2);
-        fig->add_subplot(2, 2, 3)->heatmap(cells, R, C, {0, 4}, {0, 3},
+                cells[k * R + r] = 0.5 + 0.5 * std::sin(k * 0.25) * std::cos(r * 0.2);
+        fig->add_subplot(2, 2, 3)->heatmap(cells, {0, 4}, {0, 3}, C, R,
                                            {.colorbar = true, .name = "level",
                                             .contours = {0.3, 0.5, 0.7}, .contour_labels = true})
             .set_title("heatmap");

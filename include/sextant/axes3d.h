@@ -627,10 +627,10 @@ namespace sextant {
         Plane2D& bar(std::span<const double> x, std::span<const double> height,
                      const ErrorBar& err, BarOptions opts = {});
 
-        // Ranges are the mesh's outer edges, as in 2D; reversed mirrors, degenerate
-        // throws. Contours keep a fixed width on screen.
-        Plane2D& heatmap(std::span<const double> data, int rows, int cols,
-                         Range xrange, Range yrange, HeatmapOptions opts = {});
+        // X slowest, ranges at the outer edges, as Axes::heatmap(). Reversed mirrors,
+        // degenerate throws. Contours keep a fixed width on screen.
+        Plane2D& heatmap(std::span<const double> data, Range xrange, Range yrange,
+                         int nx, int ny, HeatmapOptions opts = {});
 
         // An RGB or RGBA image, as Axes::imshow_rgb().
         Plane2D& imshow_rgb(std::span<const double> data, int rows, int cols, int channels,
@@ -640,7 +640,7 @@ namespace sextant {
                             ImageOptions opts = {});
 
         // Cells of any size, as Axes::heatmap_rec().
-        Plane2D& heatmap_rec(std::span<const double> data, int rows, int cols,
+        Plane2D& heatmap_rec(std::span<const double> data,
                              std::span<const double> x_edges, std::span<const double> y_edges,
                              HeatmapRecOptions opts = {});
 
@@ -848,8 +848,8 @@ namespace sextant {
 
         Plane2D& set_heatmap_data(std::size_t i, const HeatmapData& data);
 
-        Plane2D& set_heatmap_data(std::size_t i, std::span<const double> data, int rows, int cols,
-                                  Range xrange, Range yrange);
+        Plane2D& set_heatmap_data(std::size_t i, std::span<const double> data, Range xrange, Range yrange,
+                                  int nx, int ny);
 
         Plane2D& set_fill_data(std::size_t i, const FillData& data);
 
@@ -1117,7 +1117,7 @@ namespace sextant {
         // A 2D plane spanning the two axes `orient` names, at `offset` (data units)
         // along the third. Returns the plane for drawing on:
         //
-        //     ax3->plane(PlaneOrientation::XY, 0.5)->heatmap(field, r, c, {400,700}, {-1,1});
+        //     ax3->plane(PlaneOrientation::XY, 0.5)->heatmap(field, {400,700}, {-1,1}, nx, ny);
         //
         // Any number of planes; insertion order only breaks depth ties. Throws on a
         // non-finite offset.

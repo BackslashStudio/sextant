@@ -114,7 +114,7 @@ namespace lt {
             const auto h = sextant::find_hint(snap, tr, tr.to_px(310.0), tr.to_py(-1.0));
             check(h.has_value(), "a cursor inside the extent hits the heatmap");
             if (h)
-                check(h->text == "row=1, col=3, value=13",
+                check(h->text == "x=310, y=-0.8, value=13",
                       "  and names the cell under it (row 1, col 3, value 13)");
 
             // Just outside the extent on each side (inside the old index test).
@@ -136,12 +136,12 @@ namespace lt {
             const std::vector<double> data(25, 0.0);
             auto fig = sextant::Figure::create({.width = 400, .height = 300});
             bool threw_degenerate = false, threw_nonfinite = false, imshow_ok = true;
-            try { fig->axes()->heatmap(data, 5, 5, {1.0, 1.0}, {0.0, 5.0}); } catch (const std::invalid_argument&) {
+            try { fig->axes()->heatmap(data, {1.0, 1.0}, {0.0, 5.0}, 5, 5); } catch (const std::invalid_argument&) {
                 threw_degenerate = true;
             }
             try {
-                fig->axes()->heatmap(data, 5, 5, {0.0, 5.0},
-                                     {0.0, std::numeric_limits<double>::quiet_NaN()});
+                fig->axes()->heatmap(data, {0.0, 5.0},
+                                     {0.0, std::numeric_limits<double>::quiet_NaN()}, 5, 5);
             } catch (const std::invalid_argument&) { threw_nonfinite = true; }
             try { imshow(*fig->axes(), data, 5, 5); } catch (const std::exception&) { imshow_ok = false; }
             check(threw_degenerate, "a zero-width range throws");
@@ -150,7 +150,7 @@ namespace lt {
         }
     }
 
-    // A row-major matrix mirrored on either axis (a reversed Range's reference).
+    // An x-slowest grid mirrored on either axis (a reversed Range's reference).
     std::vector<float> mirror_of(const std::vector<float>& m, int rows, int cols,
                                  bool flip_x, bool flip_y) {
         std::vector<float> out(m.size());
@@ -158,8 +158,8 @@ namespace lt {
             for (int c = 0; c < cols; ++c) {
                 const int sr = flip_y ? rows - 1 - r : r;
                 const int sc = flip_x ? cols - 1 - c : c;
-                out[static_cast<std::size_t>(r) * cols + c] =
-                        m[static_cast<std::size_t>(sr) * cols + sc];
+                out[static_cast<std::size_t>(c) * rows + r] =
+                        m[static_cast<std::size_t>(sc) * rows + sr];
             }
         return out;
     }
@@ -177,7 +177,7 @@ namespace lt {
         std::vector<float> img(static_cast<std::size_t>(R) * C);
         for (int r = 0; r < R; ++r)
             for (int c = 0; c < C; ++c)
-                img[static_cast<std::size_t>(r) * C + c] =
+                img[static_cast<std::size_t>(c) * R + r] =
                         static_cast<float>(r * C + c) / static_cast<float>(R * C - 1);
 
         auto snapshot_of = [&](const std::vector<float>& data, sextant::Range xr, sextant::Range yr) {
@@ -347,7 +347,7 @@ namespace lt {
         {
             auto fig = sextant::Figure::create();
             auto ax = fig->axes();
-            ax->heatmap(cells, 4, 6, {100.0, 400.0}, {-2.0, 2.0});
+            ax->heatmap(cells, {100.0, 400.0}, {-2.0, 2.0}, 6, 4);
             check(near(ax->xlim(), 100.0, 400.0) && near(ax->ylim(), -2.0, 2.0),
                   "a heatmap alone: the limits are its extent exactly");
         }
@@ -361,7 +361,7 @@ namespace lt {
         {
             auto fig = sextant::Figure::create();
             auto ax = fig->axes();
-            ax->heatmap(cells, 4, 6, {10.0, 0.0}, {3.0, -1.0});
+            ax->heatmap(cells, {10.0, 0.0}, {3.0, -1.0}, 6, 4);
             check(near(ax->xlim(), 0.0, 10.0) && near(ax->ylim(), -1.0, 3.0),
                   "a mirrored heatmap: still its extent, low to high");
         }
@@ -370,7 +370,7 @@ namespace lt {
             auto fig = sextant::Figure::create();
             auto ax = fig->axes();
             const std::vector<double> x{2.0, 8.0}, y{1.0, 3.0};
-            ax->heatmap(cells, 4, 6, {0.0, 10.0}, {0.0, 4.0}).line(x, y);
+            ax->heatmap(cells, {0.0, 10.0}, {0.0, 4.0}, 6, 4).line(x, y);
             check(near(ax->xlim(), 0.0, 10.0) && near(ax->ylim(), 0.0, 4.0),
                   "a line inside the image: the limits are the image's");
         }
@@ -380,7 +380,7 @@ namespace lt {
             auto fig = sextant::Figure::create();
             auto ax = fig->axes();
             const std::vector<double> x{5.0, 20.0}, y{1.0, 3.0};
-            ax->heatmap(cells, 4, 6, {0.0, 10.0}, {0.0, 4.0}).line(x, y);
+            ax->heatmap(cells, {0.0, 10.0}, {0.0, 4.0}, 6, 4).line(x, y);
             check(near(ax->xlim(), 0.0, 20.0 + 20.0 * pad),
                   "a line past the image: padded on its side, flush on the image's");
         }
@@ -397,7 +397,7 @@ namespace lt {
             // An origin pin outside the image counts as data and is padded.
             auto fig = sextant::Figure::create();
             auto ax = fig->axes();
-            ax->heatmap(cells, 4, 6, {1.0, 11.0}, {1.0, 5.0})
+            ax->heatmap(cells, {1.0, 11.0}, {1.0, 5.0}, 6, 4)
                 .set_axes_style({.origin_x = -9.0});
             // origin_x (where the y axis crosses) widens x to [-9, 11], range 20.
             check(near(ax->xlim(), -9.0 - 20.0 * pad, 11.0) && near(ax->ylim(), 1.0, 5.0),
@@ -408,7 +408,7 @@ namespace lt {
             // offset alone is a single value on the third (+-0.5, padded).
             auto fig = sextant::Figure::create();
             auto ax = fig->add_subplot3d(1, 1, 1);
-            ax->plane(sextant::PlaneOrientation::XY, 2.0)->heatmap(cells, 4, 6, {0.0, 6.0}, {-1.0, 3.0});
+            ax->plane(sextant::PlaneOrientation::XY, 2.0)->heatmap(cells, {0.0, 6.0}, {-1.0, 3.0}, 6, 4);
             check(near(ax->xlim(), 0.0, 6.0) && near(ax->ylim(), -1.0, 3.0),
                   "3d: a plane heatmap fills its two axes exactly");
             check(near(ax->zlim(), 1.5 - pad, 2.5 + pad), "3d: the offset axis is padded as before");

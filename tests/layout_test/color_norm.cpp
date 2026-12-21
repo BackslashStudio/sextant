@@ -289,9 +289,9 @@ namespace lt {
             auto ax = fig->add_subplot(1, 1, 1);
             const std::vector<double> z4{1, 2, 3, 4};
             const std::vector<double> e3{0, 1, 2}, e2{0, 1};
-            check(throws([&] { ax->heatmap(z4, 2, 2, {0, 1}, {0, 1}, {.vmin = 0.0f, .vmax = 4.0f, .norm = ColorNorm::log()}); }),
+            check(throws([&] { ax->heatmap(z4, {0, 1}, {0, 1}, 2, 2, {.vmin = 0.0f, .vmax = 4.0f, .norm = ColorNorm::log()}); }),
                   "api: heatmap with a log norm and vmin 0 throws");
-            check(throws([&] { ax->heatmap_rec(z4, 2, 2, e3, e3, {.vmin = -1.0f, .norm = ColorNorm::log()}); }),
+            check(throws([&] { ax->heatmap_rec(z4, e3, e3, {.vmin = -1.0f, .norm = ColorNorm::log()}); }),
                   "api: heatmap_rec too");
             const std::vector<double> tx{0, 1, 0}, ty{0, 0, 1};
             check(throws([&] { ax->heatmap_tri(tx, ty, tx, {.vmin = 1.0f, .vmax = 2.0f, .norm = ColorNorm::two_slope(3.0f)}); }),
@@ -302,7 +302,7 @@ namespace lt {
                   "api: quiver with c and the centre on vmax throws");
             check(ax->heatmap_count() == 0 && ax->heatmap_tri_count() == 0, "api: and a refused call adds nothing");
             ax->quiver(z4, z4, z4, z4, {.norm = ColorNorm::log()});
-            ax->heatmap(z4, 2, 2, {0, 1}, {0, 1}, {.vmin = 1.0f, .vmax = 4.0f, .norm = ColorNorm::log()});
+            ax->heatmap(std::vector<double>{1, 3, 2, 4}, {0, 1}, {0, 1}, 2, 2, {.vmin = 1.0f, .vmax = 4.0f, .norm = ColorNorm::log()});
             ax->scatter_z(z4, z4, z4, {.vmin = -1.0f, .vmax = 4.0f, .norm = ColorNorm::two_slope(0.0f)});
             check(ax->heatmap_count() == 1, "api: a quiver without c ignores its norm; fitting norms are taken");
 
@@ -331,7 +331,7 @@ namespace lt {
             o.xrange = Range{0, 1};
             o.yrange = Range{0, 1};
             const Hist2dBins b = hist2d_bins(x, y, o, "t");
-            check(b.even && b.rows() == 1 && b.cols() == 2 && b.values == std::vector<double>{1, 3},
+            check(b.even && b.nx() == 2 && b.ny() == 1 && b.values == std::vector<double>{1, 3},
                   "hist2d: half-open bins, the last takes its upper edge, NaN and outside points dropped");
             check(b.vmin == 1.0f && b.vmax == 3.0f, "hist2d: vmin/vmax default to the counts' extent");
 
@@ -372,19 +372,40 @@ namespace lt {
             g.ybins = 1;
             const std::vector<double> gx{2, 20, 50, 100}, gy{0, 0, 0, 0};
             const Hist2dBins r = hist2d_bins(gx, gy, g, "t");
-            check(!r.even && r.cols() == 2 && r.values == std::vector<double>{1, 3}, "hist2d: given edges bin unevenly");
+            check(!r.even && r.nx() == 2 && r.values == std::vector<double>{1, 3}, "hist2d: given edges bin unevenly");
+        }
+
+        // Unequal widths on both axes distinguish the bin order from the area used for density.
+        {
+            const std::vector<double> x{0.5, 0.5, 0.5, 2}, y{0.5, 4, 5, 2};
+            Hist2dOptions o;
+            o.x_edges = {0, 1, 3};
+            o.y_edges = {0, 1, 3, 7};
+            const Hist2dBins b = hist2d_bins(x, y, o, "t");
+            check(b.nx() == 2 && b.ny() == 3 && b.values == std::vector<double>{1, 0, 2, 0, 1, 0},
+                  "hist2d: counts run through y for each x bin");
+            o.density = true;
+            const std::vector<double> density{0.25, 0, 0.125, 0, 0.0625, 0};
+            check(hist2d_bins(x, y, o, "t").values == density,
+                  "hist2d: each count is divided by four points and its own bin area");
+            auto fig = Figure::create();
+            auto ax = fig->add_subplot(1, 1, 1);
+            hist2d(*ax, x, y, o);
+            const HeatmapData h = ax->heatmap_data(0);
+            check(h.nx == 2 && h.ny == 3 && h.x_edges == o.x_edges && h.y_edges == o.y_edges && h.data == density,
+                  "hist2d: the uneven mesh reads back densities x slowest");
         }
 
         // ---- hist2d: the call.
         {
             auto fig = Figure::create();
             auto ax = fig->add_subplot(1, 1, 1);
-            const std::vector<double> x{0.1, 0.2, 0.9, 0.95}, y{0.1, 0.1, 0.9, 0.9};
-            hist2d(*ax, x, y, {.xbins = 2, .ybins = 2, .colorbar = true});
+            const std::vector<double> x{0.1, 0.2, 0.9, 0.95}, y{0.1, 0.5, 0.9, 0.9};
+            hist2d(*ax, x, y, {.xbins = 2, .ybins = 3, .colorbar = true});
             const HeatmapData h = ax->heatmap_data(0);
-            check(ax->heatmap_count() == 1 && h.rows == 2 && h.cols == 2 && h.x_edges.empty()
-                      && h.data == std::vector<double>{2, 0, 0, 2} && h.xrange.lo == 0.1 && h.xrange.hi == 0.95,
-                  "hist2d: even bins give a heatmap, row 0 the lowest y");
+            check(ax->heatmap_count() == 1 && h.nx == 2 && h.ny == 3 && h.x_edges.empty()
+                      && h.data == std::vector<double>{1, 1, 0, 0, 0, 2} && h.xrange.lo == 0.1 && h.xrange.hi == 0.95,
+                  "hist2d: even bins give a heatmap with counts x slowest");
             hist2d(*ax, x, y, {.ybins = 1, .x_edges = {0, 0.5, 1}});
             check(ax->heatmap_count() == 2 && ax->heatmap_data(1).x_edges.size() == 3
                       && ax->heatmap_data(1).data == std::vector<double>{2, 2},

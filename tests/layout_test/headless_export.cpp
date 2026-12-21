@@ -292,10 +292,10 @@ namespace lt {
         void test_contour_recovery() {
             constexpr int n = 256;
             std::vector<double> cells(n * n);
-            for (int y = 0; y < n; ++y)
-                for (int x = 0; x < n; ++x) cells[y * n + x] = (x + y) % 2;
+            for (int x = 0; x < n; ++x)
+                for (int y = 0; y < n; ++y) cells[x * n + y] = (x + y) % 2;
             auto big = Figure::create();
-            big->axes()->heatmap(cells, n, n, {0, 1}, {0, 1}, {.contours = {0.5}, .contour_labels = false});
+            big->axes()->heatmap(cells, {0, 1}, {0, 1}, n, n, {.contours = {0.5}, .contour_labels = false});
             auto small = Figure::create({.width = W, .height = H, .supersample = 1});
             small->axes()->set_title("After contours");
             const auto heavy = detail::FigureAccess::impl(*big).build_figure_snapshot();
@@ -314,11 +314,12 @@ namespace lt {
 
         void test_compressed_contours() {
             // Many commands but very few distinct points after flattening.
-            constexpr int rows = 2048, cols = 384;
-            std::vector<double> cells(rows * cols);
-            for (int i = 0; i < rows * cols; ++i) cells[i] = i % 2;
+            constexpr int nx = 384, ny = 2048;
+            std::vector<double> cells(nx * ny);
+            for (int x = 0; x < nx; ++x)
+                for (int y = 0; y < ny; ++y) cells[x * ny + y] = x % 2;
             auto fig = Figure::create();
-            fig->axes()->heatmap(cells, rows, cols, {0, 1}, {0, 1},
+            fig->axes()->heatmap(cells, {0, 1}, {0, 1}, nx, ny,
                                  {.contours = {0.5}, .contour_labels = false}).set_ylim(-500, 500);
             const auto scene = detail::FigureAccess::impl(*fig).build_figure_snapshot();
             bool recycled = false;
@@ -336,7 +337,7 @@ namespace lt {
             fig->axes()->set_title("Previous glyphs: ABCDEFGHIJKLMNOPQRSTUVWXYZ");
             const auto scene = detail::FigureAccess::impl(*fig).build_figure_snapshot();
             auto labels = Figure::create({.width = W, .height = H, .supersample = 1});
-            labels->axes()->heatmap(std::vector<double>{0, 0.1, 0.9, 1}, 2, 2, {0, 1}, {0, 1},
+            labels->axes()->heatmap(std::vector<double>{0, 0.9, 0.1, 1}, {0, 1}, {0, 1}, 2, 2,
                                     {.contours = {0.3}, .contour_labels = true});
             const auto rotated = detail::FigureAccess::impl(*labels).build_figure_snapshot();
             bool fresh = false;

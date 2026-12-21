@@ -493,7 +493,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     for (int r = 0; r < R; ++r)
         for (int c = 0; c < C; ++c) {
             const double dr = (r - R / 2.0) / (R / 3.0), dc = (c - C / 2.0) / (C / 3.0);
-            field[r * C + c] = std::exp(-(dr * dr + dc * dc));
+            field[c * R + r] = std::exp(-(dr * dr + dc * dc));
         }
 
     constexpr int L = 60;
@@ -602,13 +602,13 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
                 .set_zlim(0.0, 3.0)
                 .set_view(-60.0, 20.0);
         ax->plane(sextant::PlaneOrientation::XY, 0.2)
-                ->heatmap(field, R, C, {0.0, 6.0}, {0.0, 6.0},
+                ->heatmap(field, {0.0, 6.0}, {0.0, 6.0}, C, R,
                           {.cmap = sextant::Colormap::Inferno, .vmin = 0.0f, .vmax = 1.0f,
                            .colorbar = true, .name = "intensity"});
         // Two more translucent slices, stacked.
         for (double z: {1.4, 2.6})
             ax->plane(sextant::PlaneOrientation::XY, z, {.alpha = 0.55f})
-                    ->heatmap(field, R, C, {0.0, 6.0}, {0.0, 6.0},
+                    ->heatmap(field, {0.0, 6.0}, {0.0, 6.0}, C, R,
                               {.cmap = sextant::Colormap::Inferno, .vmin = 0.0f, .vmax = 1.0f});
     }
 
@@ -643,7 +643,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
                         .alpha = 0.85f, .shading = 0.35f
                     });
         ax->plane(sextant::PlaneOrientation::YZ, 0.0, {.alpha = 0.7f})
-                ->heatmap(field, R, C, {-3.0, 3.0}, {-2.0, 3.0},
+                ->heatmap(field, {-3.0, 3.0}, {-2.0, 3.0}, C, R,
                           {.vmin = 0.0f, .vmax = 1.0f, .colorbar = true, .name = "slice"});
         ax->legend();
     }
@@ -1268,7 +1268,7 @@ static void test_isosurface_tet() {
     std::vector<double> field(R * C);
     for (int r = 0; r < R; ++r)
         for (int c = 0; c < C; ++c)
-            field[r * C + c] = 0.5 + 0.5 * std::sin(c * 0.12) * std::cos(r * 0.25);
+            field[c * R + r] = 0.5 + 0.5 * std::sin(c * 0.12) * std::cos(r * 0.25);
 
     constexpr int SU = 21, SV = 21;
     std::vector<double> su(SU), sv(SV), sz(SU * SV);
@@ -1304,7 +1304,7 @@ static void test_isosurface_tet() {
                 {.colormap = true, .cmap = sextant::Colormap::Viridis, .colorbar = true, .name = "test..."});
 
     fig->add_subplot({5, 6})
-            ->heatmap(field, R, C, sextant::Range{0.0, 90.0}, sextant::Range{0.0, 30.0},
+            ->heatmap(field, sextant::Range{0.0, 90.0}, sextant::Range{0.0, 30.0}, C, R,
                       {.cmap = sextant::Colormap::Viridis, .colorbar = true})
             .set_title("{5, 6}: two columns wide").set_xtitle("column").set_ytitle("row");
 
@@ -2695,9 +2695,9 @@ static void test_isosurface_tet() {
         for (int r = 0; r < n; ++r)
             for (int c = 0; c < n; ++c) {
                 const double x = -2.0 + 4.0 * (c + 0.5) / n, y = -2.0 + 4.0 * (r + 0.5) / n;
-                z[static_cast<std::size_t>(r * n + c)] = std::exp(-(x * x + y * y));
+                z[static_cast<std::size_t>(c * n + r)] = std::exp(-(x * x + y * y));
             }
-        a4->heatmap(z, n, n, {-2.0, 2.0}, {-2.0, 2.0}, {.cmap = sextant::Colormap::Viridis, .colorbar = true});
+        a4->heatmap(z, {-2.0, 2.0}, {-2.0, 2.0}, n, n, {.cmap = sextant::Colormap::Viridis, .colorbar = true});
         V qx, qy, qu, qv;
         for (std::size_t k = 0; k < gx.size(); ++k) {
             const double e = std::exp(-(gx[k] * gx[k] + gy[k] * gy[k]));
@@ -3055,43 +3055,44 @@ static void test_isosurface_tet() {
 // contours, a NaN hole, and translucent planes crossing in 3D.
 [[maybe_unused]] static void part_heatmaps() {
     constexpr int R = 40, C = 60;
-    std::vector<double> field(R * C), saddle(R * C), phase(R * C), holed;
+    std::vector<double> field(R * C), image(R * C), saddle(R * C), phase(R * C), holed;
     for (int r = 0; r < R; ++r)
         for (int c = 0; c < C; ++c) {
             const double x = -3.0 + 6.0 * c / (C - 1), y = -2.0 + 4.0 * r / (R - 1);
-            field[r * C + c] = std::exp(-(x * x + y * y) / 2.0);
-            saddle[r * C + c] = x * y;
-            phase[r * C + c] = std::atan2(y, x);
+            field[c * R + r] = std::exp(-(x * x + y * y) / 2.0);
+            image[r * C + c] = field[c * R + r];
+            saddle[c * R + r] = x * y;
+            phase[c * R + r] = std::atan2(y, x);
         }
     holed = field;
     for (int r = 15; r < 25; ++r)
-        for (int c = 25; c < 35; ++c) holed[r * C + c] = std::nan("");
+        for (int c = 25; c < 35; ++c) holed[c * R + r] = std::nan("");
 
     auto fig = sextant::Figure::create({.width = 1500, .height = 900, .title = "Heatmaps"});
     fig->suptitle("heatmap / imshow: colormap, origin, extent, contours, NaN; planes");
 
     fig->add_subplot(2, 3, 1)
-            ->heatmap(field, R, C, {-3.0, 3.0}, {-2.0, 2.0},
+            ->heatmap(field, {-3.0, 3.0}, {-2.0, 2.0}, C, R,
                       {.cmap = sextant::Colormap::Inferno, .colorbar = true, .name = "density"})
             .set_title("Inferno on a real extent (hover: data coordinates)");
 
     fig->add_subplot(2)
-            ->heatmap(saddle, R, C, {-3.0, 3.0}, {-2.0, 2.0},
+            ->heatmap(saddle, {-3.0, 3.0}, {-2.0, 2.0}, C, R,
                       {.cmap = sextant::Colormap::Coolwarm, .vmin = -6.0f, .vmax = 6.0f, .colorbar = true,
                        .name = "x * y"})
             .set_title("diverging, symmetric limits");
 
     fig->add_subplot(3)
-            ->heatmap(phase, R, C, {-3.0, 3.0}, {-2.0, 2.0},
+            ->heatmap(phase, {-3.0, 3.0}, {-2.0, 2.0}, C, R,
                       {.cmap = sextant::Colormap::Phase, .vmin = -3.14159f, .vmax = 3.14159f, .colorbar = true,
                        .name = "angle"})
             .set_title("a cyclic map: no seam at +-pi");
 
-    imshow(*fig->add_subplot(4), field, R, C, {.cmap = sextant::Colormap::Gray, .origin = "upper"})
+    imshow(*fig->add_subplot(4), image, R, C, {.cmap = sextant::Colormap::Gray, .origin = "upper"})
             .set_title("origin = upper (an image)");
 
     fig->add_subplot(5)
-            ->heatmap(field, R, C, {-3.0, 3.0}, {-2.0, 2.0},
+            ->heatmap(field, {-3.0, 3.0}, {-2.0, 2.0}, C, R,
                       {.cmap = sextant::Colormap::Viridis, .colorbar = true,
                        .contours = {0.2, 0.5, 0.8}, .contour_color = {1.0f, 1.0f, 1.0f, 0.9f},
                        .contour_linewidth = 1.5f, .contour_labels = true})
@@ -3103,10 +3104,10 @@ static void test_isosurface_tet() {
         ax->set_title("planes: XY x YZ, translucent")
                 .set_xtitle("x").set_ytitle("y").set_ztitle("z").set_view(-50.0, 25.0);
         ax->plane(sextant::PlaneOrientation::XY, 0.0, {.alpha = 0.6f})
-                ->heatmap(holed, R, C, {-3.0, 3.0}, {-2.0, 2.0},
+                ->heatmap(holed, {-3.0, 3.0}, {-2.0, 2.0}, C, R,
                           {.cmap = sextant::Colormap::Viridis, .vmin = 0.0f, .vmax = 1.0f});
         ax->plane(sextant::PlaneOrientation::YZ, 0.0, {.alpha = 0.6f})
-                ->heatmap(saddle, R, C, {-3.0, 3.0}, {-2.0, 2.0},
+                ->heatmap(saddle, {-3.0, 3.0}, {-2.0, 2.0}, C, R,
                           {.cmap = sextant::Colormap::Coolwarm, .vmin = -6.0f, .vmax = 6.0f,
                            .colorbar = true, .name = "x * y"});
     }
@@ -3133,11 +3134,11 @@ static void test_isosurface_tet() {
             q[2] = 0.1;
             q[3] = u; // transparent at the left, opaque at the right
             const double x = -3.0 + 6.0 * u, y = -2.0 + 4.0 * v;
-            field[r * C + c] = std::exp(-(x * x + y * y) / 2.0);
+            field[c * R + r] = std::exp(-(x * x + y * y) / 2.0);
         }
     std::vector<double> holed = field;
     for (int r = 18; r < 30; ++r)
-        for (int c = 30; c < 42; ++c) holed[r * C + c] = std::nan("");
+        for (int c = 30; c < 42; ++c) holed[c * R + r] = std::nan("");
 
     // An 8 x 8 checker of bytes; a 3 x 3 of named colours, for hover.
     std::vector<std::uint8_t> checker(8 * 8 * 3);
@@ -3177,7 +3178,7 @@ static void test_isosurface_tet() {
     }
 
     fig->add_subplot(2, 3, 4)
-            ->heatmap(holed, R, C, {-3.0, 3.0}, {-2.0, 2.0},
+            ->heatmap(holed, {-3.0, 3.0}, {-2.0, 2.0}, C, R,
                       {.colorbar = true, .name = "density", .contours = {0.2, 0.5, 0.8},
                        .contour_color = {1.0f, 1.0f, 1.0f, 0.9f}, .contour_labels = true})
             .set_title("heatmap with NaN cells: transparent; contours step around");
@@ -3195,7 +3196,7 @@ static void test_isosurface_tet() {
         ax->plane(sextant::PlaneOrientation::XY, 0.0)
                 ->imshow_rgb(rgb, R, C, 3, {.xrange = sextant::Range{-3.0, 3.0}, .yrange = sextant::Range{-2.0, 2.0}});
         ax->plane(sextant::PlaneOrientation::YZ, 0.0)
-                ->heatmap(holed, R, C, {-3.0, 3.0}, {-2.0, 2.0});
+                ->heatmap(holed, {-3.0, 3.0}, {-2.0, 2.0}, C, R);
     }
 
     savefig_and_check_memory(fig, "part_images");
@@ -3210,14 +3211,14 @@ static void test_isosurface_tet() {
     for (int r = 0; r < R; ++r)
         for (int c = 0; c < C; ++c) {
             const double u = c / (C - 1.0), v = r / (R - 1.0);
-            field[r * C + c] = std::sin(6.0 * u) * std::cos(4.0 * v);
+            field[c * R + r] = std::sin(6.0 * u) * std::cos(4.0 * v);
         }
     // Log-spaced x edges 1..1e4, uneven linear y edges.
     std::vector<double> xe(C + 1), ye(R + 1);
     for (int c = 0; c <= C; ++c) xe[c] = std::pow(10.0, 4.0 * c / C);
     for (int r = 0; r <= R; ++r) ye[r] = std::pow(r / static_cast<double>(R), 2.0) * 10.0;
     // A coarse mesh with very uneven cells, for hover.
-    const std::vector<double> small{0, 1, 2, 3, 4, 5}, sxe{0, 1, 1.5, 4}, sye{0, 3, 3.5};
+    const std::vector<double> small{0, 3, 1, 4, 2, 5}, sxe{0, 1, 1.5, 4}, sye{0, 3, 3.5};
 
     auto fig = sextant::Figure::create({.width = 1500, .height = 900, .title = "Heatmap scales"});
     fig->suptitle("heatmap on log / symlog axes; heatmap_rec (cells of any size)");
@@ -3225,33 +3226,33 @@ static void test_isosurface_tet() {
     {
         auto ax = fig->add_subplot(2, 3, 1);
         ax->set_xscale(sextant::Scale::Log);
-        ax->heatmap(field, R, C, {1.0, 1e4}, {0.0, 10.0}, {.cmap = sextant::Colormap::RdBu, .vmin = -1.0f});
+        ax->heatmap(field, {1.0, 1e4}, {0.0, 10.0}, C, R, {.cmap = sextant::Colormap::RdBu, .vmin = -1.0f});
         ax->set_title("heatmap, x 1..1e4 even in data, on a log x");
     }
     {
         auto ax = fig->add_subplot(2, 3, 2);
         ax->set_xscale(sextant::Scale::Log);
-        ax->heatmap_rec(field, R, C, xe, ye, {.cmap = sextant::Colormap::RdBu, .vmin = -1.0f, .colorbar = true});
+        ax->heatmap_rec(field, xe, ye, {.cmap = sextant::Colormap::RdBu, .vmin = -1.0f, .colorbar = true});
         ax->set_title("heatmap_rec, log-spaced x edges on a log x");
     }
     {
         auto ax = fig->add_subplot(2, 3, 3);
         ax->set_xscale(sextant::Scale::Symlog).set_yscale(sextant::Scale::Symlog);
-        ax->heatmap(field, R, C, {-1000.0, 1000.0}, {-100.0, 100.0}, {.cmap = sextant::Colormap::Viridis, .vmin = -1.0f});
+        ax->heatmap(field, {-1000.0, 1000.0}, {-100.0, 100.0}, C, R, {.cmap = sextant::Colormap::Viridis, .vmin = -1.0f});
         ax->set_title("heatmap on symlog x and y");
     }
     {
         auto ax = fig->add_subplot(2, 3, 4);
         ax->set_xscale(sextant::Scale::Log);
-        ax->heatmap(field, R, C, {-2.0, 10.0}, {0.0, 1.0});
+        ax->heatmap(field, {-2.0, 10.0}, {0.0, 1.0}, C, R);
         ax->set_xlim(0.1, 10.0);
         ax->set_title("log x over a heatmap from -2: cells <= 0 not drawn");
     }
     fig->add_subplot(2, 3, 5)
-            ->heatmap_rec(small, 2, 3, sxe, sye,
+            ->heatmap_rec(small, sxe, sye,
                           {.cmap = sextant::Colormap::Magma, .vmax = 5.0f, .colorbar = true,
-                           .hint_labels = {"a", "b", "c", "d", "e", "f"}})
-            .set_title("heatmap_rec: uneven cells; hover row/col and label");
+                           .hint_labels = {"a", "d", "b", "e", "c", "f"}})
+            .set_title("heatmap_rec: uneven cells; hover x/y and label");
     {
         auto ax = fig->add_subplot3d(2, 3, 6);
         ax->set_title("a heatmap_rec on a plane").set_view(-50.0, 25.0);
@@ -3259,7 +3260,7 @@ static void test_isosurface_tet() {
         for (int c = 0; c <= C; ++c) pe[c] = -3.0 + 6.0 * std::pow(c / static_cast<double>(C), 2.0);
         std::vector<double> qe(R + 1);
         for (int r = 0; r <= R; ++r) qe[r] = -2.0 + 4.0 * r / static_cast<double>(R);
-        ax->plane(sextant::PlaneOrientation::XY, 0.0)->heatmap_rec(field, R, C, pe, qe, {.vmin = -1.0f});
+        ax->plane(sextant::PlaneOrientation::XY, 0.0)->heatmap_rec(field, pe, qe, {.vmin = -1.0f});
     }
 
     savefig_and_check_memory(fig, "part_heatmap_scales");
@@ -3355,8 +3356,8 @@ static void test_isosurface_tet() {
     for (int r = 0; r < N; ++r)
         for (int c = 0; c < N; ++c) {
             const double x = -3.0 + 6.0 * c / (N - 1), y = -3.0 + 6.0 * r / (N - 1);
-            peak[r * N + c] = 1e-3 + 100.0 * std::exp(-(x * x + y * y) / 0.3) + std::exp(-((x - 1.5) * (x - 1.5) + y * y));
-            tilt[r * N + c] = 4.0 * std::exp(-((x - 1) * (x - 1) + y * y)) - std::exp(-((x + 1.5) * (x + 1.5) + y * y));
+            peak[c * N + r] = 1e-3 + 100.0 * std::exp(-(x * x + y * y) / 0.3) + std::exp(-((x - 1.5) * (x - 1.5) + y * y));
+            tilt[c * N + r] = 4.0 * std::exp(-((x - 1) * (x - 1) + y * y)) - std::exp(-((x + 1.5) * (x + 1.5) + y * y));
         }
     std::vector<double> hx, hy, zx, zy, zz;
     for (int i = 0; i < 20000; ++i) {
@@ -3380,14 +3381,14 @@ static void test_isosurface_tet() {
     fig->suptitle("ColorNorm: linear, log, two_slope; hist2d");
     const sextant::Range r3{-3, 3};
     fig->add_subplot(2, 3, 1)
-            ->heatmap(peak, N, N, r3, r3, {.vmin = 1e-3f, .vmax = 101.0f, .colorbar = true, .name = "linear"})
+            ->heatmap(peak, r3, r3, N, N, {.vmin = 1e-3f, .vmax = 101.0f, .colorbar = true, .name = "linear"})
             .set_title("five decades, linear: only the peak shows");
     fig->add_subplot(2, 3, 2)
-            ->heatmap(peak, N, N, r3, r3, {.vmin = 1e-3f, .vmax = 101.0f, .norm = sextant::ColorNorm::log(),
+            ->heatmap(peak, r3, r3, N, N, {.vmin = 1e-3f, .vmax = 101.0f, .norm = sextant::ColorNorm::log(),
                                            .colorbar = true, .name = "log"})
             .set_title("log norm: the background shows too");
     fig->add_subplot(2, 3, 3)
-            ->heatmap(tilt, N, N, r3, r3, {.cmap = sextant::Colormap::RdBu.reversed(), .vmin = -1.0f, .vmax = 4.0f,
+            ->heatmap(tilt, r3, r3, N, N, {.cmap = sextant::Colormap::RdBu.reversed(), .vmin = -1.0f, .vmax = 4.0f,
                                            .norm = sextant::ColorNorm::two_slope(0.0f), .colorbar = true,
                                            .name = "two-slope at 0"})
             .set_title("two-slope: white at 0, though -1..4");
@@ -3413,7 +3414,7 @@ static void test_isosurface_tet() {
 // contourf (also on a plane).
 [[maybe_unused]] static void part_contours() {
     constexpr int NX = 61, NY = 41;
-    std::vector<double> gx(NX), gy(NY), field, holed, image(NY * NX);
+    std::vector<double> gx(NX), gy(NY), field, holed;
     for (int i = 0; i < NX; ++i) gx[i] = -3.0 + 6.0 * i / (NX - 1);
     for (int j = 0; j < NY; ++j) gy[j] = -2.0 + 4.0 * j / (NY - 1);
     for (int i = 0; i < NX; ++i)
@@ -3422,7 +3423,6 @@ static void test_isosurface_tet() {
             const double v = std::exp(-((x - 1) * (x - 1) + y * y)) - 0.7 * std::exp(-((x + 1.2) * (x + 1.2) + (y - 0.5) * (y - 0.5)) / 0.6);
             field.push_back(v);
             holed.push_back(x * x + y * y < 0.5 ? std::nan("") : v);
-            image[j * NX + i] = v;  // heatmap takes one row per y.
         }
 
     // A mesh: log-spaced columns, a decaying ridge.
@@ -3430,8 +3430,8 @@ static void test_isosurface_tet() {
     std::vector<double> mx, my, mesh;
     for (int j = 0; j <= MC; ++j) mx.push_back(std::pow(10.0, 3.0 * j / MC));
     for (int i = 0; i <= MR; ++i) my.push_back(i / static_cast<double>(MR));
-    for (int i = 0; i < MR; ++i)
-        for (int j = 0; j < MC; ++j) {
+    for (int j = 0; j < MC; ++j)
+        for (int i = 0; i < MR; ++i) {
             const double lx = 3.0 * (j + 0.5) / MC, y = (i + 0.5) / MR;
             mesh.push_back(std::sin(2.0 * lx) * std::cos(3.0 * y) + 0.3 * lx);
         }
@@ -3464,12 +3464,12 @@ static void test_isosurface_tet() {
     {
         auto a = fig->add_subplot(2, 3, 3);
         a->set_xscale(sextant::Scale::Log);
-        a->heatmap_rec(mesh, MR, MC, mx, my, {.vmin = -1.0f, .vmax = 2.0f, .colorbar = true,
+        a->heatmap_rec(mesh, mx, my, {.vmin = -1.0f, .vmax = 2.0f, .colorbar = true,
                                               .contours = {-0.5, 0.0, 0.5, 1.0, 1.5}, .contour_labels = true});
         a->set_title("heatmap_rec, log-spaced edges, with contours");
     }
     fig->add_subplot(2, 3, 4)
-            ->heatmap(image, NY, NX, {-3, 3}, {-2, 2},
+            ->heatmap(field, {-3, 3}, {-2, 2}, NX, NY,
                       {.cmap = sextant::Colormap::Viridis, .norm = ColorNorm::boundaries({-0.7, -0.3, 0, 0.1, 0.5, 1}),
                        .colorbar = true, .name = "bands"})
             .set_title("heatmap, boundary norm (uneven bands, stepped bar)");
@@ -3682,7 +3682,7 @@ static void test_isosurface_tet() {
     std::vector<double> sl(PR * PC);
     for (int r = 0; r < PR; ++r)
         for (int c = 0; c < PC; ++c)
-            sl[r * PC + c] = std::sin(-3.0 + 6.0 * c / (PC - 1) + 0.6) * std::cos(-3.0 + 6.0 * r / (PR - 1));
+            sl[c * PR + r] = std::sin(-3.0 + 6.0 * c / (PC - 1) + 0.6) * std::cos(-3.0 + 6.0 * r / (PR - 1));
     const sextant::Range ext{-3.0, 3.0};
 
     auto fig = sextant::Figure::create({.width = 1500, .height = 950, .title = "bar3d", .subplot_col_gap = 0.0f});
@@ -3717,7 +3717,7 @@ static void test_isosurface_tet() {
     c4->bar3d(sextant::PlaneOrientation::XY, gx, gy, ripple,
               {.color = sextant::Color::Green, .alpha = 0.5f, .width = 0.8f, .depth = 0.8f, .bottom = -1.5});
     c4->plane(sextant::PlaneOrientation::YZ, 0.0, {.alpha = 0.6f})
-            ->heatmap(sl, PR, PC, ext, ext, {.vmin = -1.0f, .vmax = 1.0f});
+            ->heatmap(sl, ext, ext, PC, PR, {.vmin = -1.0f, .vmax = 1.0f});
     c4->set_title("plane x bar (a cut through the grid)").set_xtitle("x").set_ytitle("y").set_ztitle("z");
 
     std::vector<double> midway(NU * NV);
@@ -3757,7 +3757,7 @@ static void test_isosurface_tet() {
     std::vector<double> sl(PR * PC);
     for (int r = 0; r < PR; ++r)
         for (int c = 0; c < PC; ++c)
-            sl[r * PC + c] = std::sin(-3.0 + 6.0 * c / (PC - 1)) * std::cos(-3.0 + 6.0 * r / (PR - 1));
+            sl[c * PR + r] = std::sin(-3.0 + 6.0 * c / (PC - 1)) * std::cos(-3.0 + 6.0 * r / (PR - 1));
     const sextant::Range ext{-3.0, 3.0};
 
     auto fig = sextant::Figure::create({.width = 1500, .height = 950, .title = "surface"});
@@ -3793,7 +3793,7 @@ static void test_isosurface_tet() {
     c5->surface(sextant::PlaneOrientation::XY, u, v, ripple,
                 {.colormap = true, .cmap = sextant::Colormap::Viridis, .alpha = 0.6f});
     c5->plane(sextant::PlaneOrientation::XY, 0.35, {.alpha = 0.6f})
-            ->heatmap(sl, PR, PC, ext, ext, {.vmin = -1.0f, .vmax = 1.0f});
+            ->heatmap(sl, ext, ext, PC, PR, {.vmin = -1.0f, .vmax = 1.0f});
     c5->set_title("plane x surface").set_xtitle("x").set_ytitle("y").set_ztitle("z");
 
     fig->add_subplot3d(2, 3, 6)
@@ -3907,8 +3907,8 @@ static void test_isosurface_tet() {
         }
         a2->set_scatter_z_data(0, px, py, pz);
         for (int r = 0; r < R; ++r)
-            for (int c = 0; c < C; ++c) hm[r * C + c] = std::sin(0.4 * c - t) * std::cos(0.3 * r + 0.5 * t);
-        a3->set_heatmap_data(0, hm, R, C, {0.0, 30.0}, {0.0, 30.0});
+            for (int c = 0; c < C; ++c) hm[c * R + r] = std::sin(0.4 * c - t) * std::cos(0.3 * r + 0.5 * t);
+        a3->set_heatmap_data(0, hm, {0.0, 30.0}, {0.0, 30.0}, C, R);
         for (int i = 0; i < 6; ++i) bh[i] = 3.0 + 2.0 * std::sin(t + i);
         a4->set_bar_data(0, bx, bh);
         for (int i = 0; i < G; ++i)
@@ -4257,11 +4257,11 @@ static void test_isosurface_tet() {
         auto ax = fig->add_subplot3d(2, 4, 7);
         ax->set_xlim(0.0, 1.0).set_ylim(0.0, 1.0).set_zscale(Scale::Log).set_zlim(1.0, 1000.0);
         ax->plane(PlaneOrientation::YZ, 0.2)
-                ->heatmap_rec(V{0, 1, 0}, 3, 1, V{0.0, 1.0}, V{1, 10, 100, 1000}, {.cmap = sextant::Colormap::Gray});
+                ->heatmap_rec(V{0, 1, 0}, V{0.0, 1.0}, V{1, 10, 100, 1000}, {.cmap = sextant::Colormap::Gray});
         ax->plane(PlaneOrientation::YZ, 0.8)
-                ->heatmap(V{0, 1, 0}, 3, 1, {0.0, 1.0}, {1.0, 1000.0}, {.cmap = sextant::Colormap::Gray});
+                ->heatmap(V{0, 1, 0}, {0.0, 1.0}, {1.0, 1000.0}, 1, 3, {.cmap = sextant::Colormap::Gray});
         ax->plane(PlaneOrientation::XY, 0.0, {.alpha = 0.5f})
-                ->heatmap(V{0, 1, 1, 0}, 2, 2, {0.0, 1.0}, {0.0, 1.0});
+                ->heatmap(V{0, 1, 1, 0}, {0.0, 1.0}, {0.0, 1.0}, 2, 2);
         ax->set_view(-60.0, 15.0).set_title("planes, log z: x=.2 decade rows, x=.8 even rows, z=0 floor");
     }
     { // 8 -- log2 x, inverted log z.

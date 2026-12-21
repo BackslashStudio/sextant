@@ -19,7 +19,7 @@ namespace sextant {
 // One scalar edited in the Data panel, addressed by (plane, kind, index,
 // column, element). Column: 0 = x/centers, 1 = y/heights, then the kind's
 // next columns in its table's order (z, size, a bar's bottom); unused for
-// Heatmap, whose `element` is row*cols + col. `plane_index` -1 = the axes itself.
+// Heatmap, whose `element` is x*ny + y. `plane_index` -1 = the axes itself.
 struct PlotCellEdit {
     PlotKind    kind;
     int         plot_index;
@@ -1462,8 +1462,9 @@ std::optional<PlotDataOp> apply_plot_data_op(T& t, const MatrixLineEdit& e) {
     // A heatmap_rec()'s shape is fixed by its edges.
     if (hp.mesh()) return std::nullopt;
 
-    const std::size_t rows = static_cast<std::size_t>(hp.rows);
-    const std::size_t cols = static_cast<std::size_t>(hp.cols);
+    // The table has one row per x and one column per y.
+    const std::size_t rows = static_cast<std::size_t>(hp.cols);
+    const std::size_t cols = static_cast<std::size_t>(hp.rows);
     // A buffer not matching its shape is left alone.
     if (hp.data.size() != rows * cols) return std::nullopt;
 
@@ -1473,8 +1474,8 @@ std::optional<PlotDataOp> apply_plot_data_op(T& t, const MatrixLineEdit& e) {
 
     MatrixLineEdit inv = edits_detail::retarget(e, t.heatmaps, hp);
     edits_detail::matrix_line(e, inv, rows, cols, hp.data, nullptr, hp.opts.hint_labels, nullptr);
-    if (row_ax) hp.rows += insert ? 1 : -1;
-    else        hp.cols += insert ? 1 : -1;
+    if (row_ax) hp.cols += insert ? 1 : -1;
+    else        hp.rows += insert ? 1 : -1;
     return inv;
 }
 

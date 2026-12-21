@@ -58,7 +58,7 @@ namespace lt {
         std::vector<float> v(static_cast<std::size_t>(rows) * cols);
         for (int r = 0; r < rows; ++r)
             for (int c = 0; c < cols; ++c)
-                v[static_cast<std::size_t>(r) * cols + c] = f(r, c);
+                v[static_cast<std::size_t>(c) * rows + r] = f(r, c);
         return sextant::HeatmapPlot{
             std::move(v), rows, cols,
             xr.value_or(sextant::Range{0.0, static_cast<double>(cols)}),

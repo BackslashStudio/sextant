@@ -244,21 +244,20 @@ namespace sextant {
             if (row_edit) push_op(*row_edit);
         }
 
-        // Heatmap matrix as a rows x cols grid.
+        // Heatmap table follows the sample grid, not the raster: rows x, columns y.
         void draw_heatmap_grid(const PlotDataTable& t, const char* fmt, int slot_idx,
                                unsigned long long data_generation,
                                const OpSink& push_op, DataPanelState& st) {
             const HeatmapPlot& hp = *t.heatmap;
-            if (hp.rows <= 0 || hp.cols <= 0 || hp.data.empty()) {
+            const int nx = hp.cols, ny = hp.rows;
+            if (nx <= 0 || ny <= 0 || hp.data.empty()) {
                 ImGui::TextDisabled("Empty matrix.");
                 return;
             }
             // An image's pixels are colours, not values: described, not edited.
             if (!hp.colormapped()) {
-                ImGui::Text("%d rows x %d cols, %s", hp.rows, hp.cols, hp.channels == 4 ? "RGBA" : "RGB");
-                ImGui::TextDisabled("%s", hp.opts.origin == "upper"
-                                              ? "Row 0 is first in storage; origin=\"upper\" draws it at the top."
-                                              : "Row 0 is first in storage; origin=\"lower\" draws it at the bottom.");
+                ImGui::Text("%d x %d (nx x ny), %s", nx, ny, hp.channels == 4 ? "RGBA" : "RGB");
+                ImGui::TextDisabled("Origin: %s", hp.opts.origin.c_str());
                 ImGui::TextDisabled("Extent: x %g .. %g, y %g .. %g", hp.xrange.lo, hp.xrange.hi,
                                     hp.yrange.lo, hp.yrange.hi);
                 ImGui::TextDisabled("Pixels are not edited here; set_heatmap_data() replaces them.");
@@ -268,7 +267,7 @@ namespace sextant {
             // Deferred like draw_vector_table's row_edit; one per frame.
             std::optional<MatrixLineEdit> line_edit;
 
-            ImGui::Text("%d rows x %d cols", hp.rows, hp.cols);
+            ImGui::Text("%d rows (x) x %d columns (y)", nx, ny);
             // One range for the whole matrix (the data's, not vmin/vmax); shown.
             if (st.shade_cells) {
                 const ValueRange& vr = st.cell_shading.matrix(data_generation, slot_idx,
@@ -278,11 +277,9 @@ namespace sextant {
                 if (vr.valid) ImGui::TextDisabled("| shaded over %g .. %g", vr.lo, vr.hi);
                 else ImGui::TextDisabled("| nothing finite to shade");
             }
-            // Always shown: storage is row 0 first regardless of origin.
-            ImGui::TextDisabled("%s", hp.mesh() ? "Row 0 is first in storage and at the first y edge."
-                                      : hp.opts.origin == "upper"
-                                          ? "Row 0 is first in storage; origin=\"upper\" draws it at the top."
-                                          : "Row 0 is first in storage; origin=\"lower\" draws it at the bottom.");
+            ImGui::TextDisabled("%s", hp.mesh() ? "Column 0 starts at the first y edge."
+                                      : hp.opts.origin == "upper" ? "Column 0 is drawn at the top."
+                                                                  : "Column 0 is drawn at the bottom.");
             // Name the extent, since cell coordinates aren't visible in the grid.
             if (hp.mesh())
                 ImGui::TextDisabled("Extent: x %g .. %g, y %g .. %g (cells of any size, from edges)",
@@ -293,16 +290,16 @@ namespace sextant {
                                     hp.cell_w(), hp.cell_h());
 
             int first = 0;
-            if (hp.cols > kMaxGridCols) {
-                st.grid_col_offset = std::clamp(st.grid_col_offset, 0, hp.cols - kMaxGridCols);
+            if (ny > kMaxGridCols) {
+                st.grid_col_offset = std::clamp(st.grid_col_offset, 0, ny - kMaxGridCols);
                 ImGui::SetNextItemWidth(160.0f);
                 ImGui::InputInt("First column", &st.grid_col_offset);
-                st.grid_col_offset = std::clamp(st.grid_col_offset, 0, hp.cols - kMaxGridCols);
+                st.grid_col_offset = std::clamp(st.grid_col_offset, 0, ny - kMaxGridCols);
                 first = st.grid_col_offset;
                 ImGui::SameLine();
                 ImGui::TextDisabled("showing %d..%d", first, first + kMaxGridCols - 1);
             }
-            const int shown = std::min(hp.cols - first, kMaxGridCols);
+            const int shown = std::min(ny - first, kMaxGridCols);
 
             constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
                                                | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY;
@@ -339,7 +336,7 @@ namespace sextant {
                     };
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Insert a column after %d", abs_c);
                 ImGui::SameLine(0.0f, 2.0f);
-                ImGui::BeginDisabled(hp.cols <= 1);
+                ImGui::BeginDisabled(ny <= 1);
                 if (ImGui::SmallButton("x"))
                     line_edit = MatrixLineEdit{
                         MatrixLineEdit::Op::Remove, MatrixLineEdit::Axis::Col,
@@ -350,7 +347,7 @@ namespace sextant {
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                     if (bound) ImGui::SetTooltip("Bound: its columns follow the source");
                     else if (fixed) ImGui::SetTooltip("A heatmap_rec()'s columns are fixed by its edges");
-                    else if (hp.cols <= 1) ImGui::SetTooltip("A matrix cannot lose its last column");
+                    else if (ny <= 1) ImGui::SetTooltip("A matrix cannot lose its last column");
                     else ImGui::SetTooltip("Remove column %d", abs_c);
                 }
                 ImGui::PopID();
@@ -359,7 +356,7 @@ namespace sextant {
             ImGui::EndDisabled();
 
             ImGuiListClipper clipper;
-            clipper.Begin(hp.rows);
+            clipper.Begin(nx);
             while (clipper.Step()) {
                 for (int r = clipper.DisplayStart; r < clipper.DisplayEnd; ++r) {
                     ImGui::TableNextRow();
@@ -377,7 +374,7 @@ namespace sextant {
                             };
                         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Insert a row below %d", r);
                         ImGui::SameLine(0.0f, 2.0f);
-                        ImGui::BeginDisabled(hp.rows <= 1);
+                        ImGui::BeginDisabled(nx <= 1);
                         if (ImGui::SmallButton("x"))
                             line_edit = MatrixLineEdit{
                                 MatrixLineEdit::Op::Remove, MatrixLineEdit::Axis::Row,
@@ -387,7 +384,7 @@ namespace sextant {
                         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                             if (bound) ImGui::SetTooltip("Bound: its rows follow the source");
                             else if (fixed) ImGui::SetTooltip("A heatmap_rec()'s rows are fixed by its edges");
-                            else if (hp.rows <= 1) ImGui::SetTooltip("A matrix cannot lose its last row");
+                            else if (nx <= 1) ImGui::SetTooltip("A matrix cannot lose its last row");
                             else ImGui::SetTooltip("Remove row %d", r);
                         }
                         ImGui::EndDisabled();
@@ -398,8 +395,7 @@ namespace sextant {
                     for (int c = 0; c < shown; ++c) {
                         // Off-screen columns are skipped, keeping wide pages cheap.
                         if (!ImGui::TableSetColumnIndex(c + kGutterCols)) continue;
-                        const std::size_t idx = static_cast<std::size_t>(r) * static_cast<std::size_t>(hp.cols)
-                                                + static_cast<std::size_t>(first + c);
+                        const std::size_t idx = hp.index(r, first + c);
                         if (idx >= hp.data.size()) continue;
                         // One range for the whole matrix.
                         const float shade = st.shade_cells
@@ -425,13 +421,13 @@ namespace sextant {
             if (ImGui::SmallButton("+ row"))
                 line_edit = MatrixLineEdit{
                     MatrixLineEdit::Op::Insert, MatrixLineEdit::Axis::Row,
-                    t.plot_index, static_cast<std::size_t>(hp.rows)
+                    t.plot_index, static_cast<std::size_t>(nx)
                 };
             ImGui::SameLine();
             if (ImGui::SmallButton("+ column"))
                 line_edit = MatrixLineEdit{
                     MatrixLineEdit::Op::Insert, MatrixLineEdit::Axis::Col,
-                    t.plot_index, static_cast<std::size_t>(hp.cols)
+                    t.plot_index, static_cast<std::size_t>(ny)
                 };
             ImGui::SameLine();
             ImGui::EndDisabled();

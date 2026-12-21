@@ -3,6 +3,7 @@
 #include "pie_geometry.h"
 #include "axis_limits.h"
 #include "color_norm.h"
+#include "image_grid.h"
 #include "delaunay.h"
 #include "contour_plot.h"
 #include "read_back.h"
@@ -10,6 +11,7 @@
 #include "quiver_geometry.h"
 #include "stack_curves.h"
 #include "ticker.h"
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -256,19 +258,7 @@ void set_scale(AxisScale& slot, double lo, double hi, bool& lim_auto,
     tick_stamp = next_snapshot_generation();
 }
 
-// Checks a heatmap's shape and ranges and narrows the cells to float (they are
-// uploaded as a float texture, and the copy is made here anyway). An image has
-// `channels` 3 or 4 values per cell.
-std::vector<float> heatmap_cells(std::span<const double> data, int rows, int cols,
-                                 Range xrange, Range yrange, const std::string& w,
-                                 int channels = 1) {
-    if (rows < 1 || cols < 1)
-        throw std::invalid_argument(w + ": rows and cols must be positive");
-    if (data.size() < static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols)
-                          * static_cast<std::size_t>(channels))
-        throw std::invalid_argument(w + (channels == 1 ? ": data too small for rows×cols"
-                                                       : ": data too small for rows×cols×channels"));
-
+void check_heatmap_ranges(Range xrange, Range yrange, const std::string& w) {
     // Reject degenerate ranges here once; reversed ranges mirror the image.
     for (const Range& r : { xrange, yrange }) {
         if (!std::isfinite(r.lo) || !std::isfinite(r.hi))
@@ -276,22 +266,34 @@ std::vector<float> heatmap_cells(std::span<const double> data, int rows, int col
         if (r.lo == r.hi)
             throw std::invalid_argument(w + ": range must span a non-zero interval");
     }
+}
 
-    std::vector<float> cells(static_cast<std::size_t>(rows) * cols * channels);
+// Narrow the x-slowest grid to float. Images have 3 or 4 values per cell.
+std::vector<float> heatmap_cells(std::span<const double> data, int nx, int ny,
+                                 Range xrange, Range yrange, const std::string& w,
+                                 int channels = 1) {
+    if (nx < 1 || ny < 1)
+        throw std::invalid_argument(w + ": nx and ny must be positive");
+    if (data.size() / static_cast<std::size_t>(channels) / static_cast<std::size_t>(ny)
+        < static_cast<std::size_t>(nx))
+        throw std::invalid_argument(w + (channels == 1 ? ": data too small for nx×ny"
+                                                       : ": data too small for nx×ny×channels"));
+    check_heatmap_ranges(xrange, yrange, w);
+    std::vector<float> cells(static_cast<std::size_t>(nx) * ny * channels);
     for (std::size_t i = 0; i < cells.size(); ++i)
         cells[i] = static_cast<float>(data[i]);
     return cells;
 }
 
-// A heatmap_rec()'s edges: cols + 1 and rows + 1, finite and strictly
+// A heatmap_rec()'s edges: nx + 1 and ny + 1, finite and strictly
 // monotone either way. Returns the extent, first edge to last.
 std::pair<Range, Range> mesh_extent(std::span<const double> x_edges, std::span<const double> y_edges,
-                                    int rows, int cols, const std::string& w) {
-    if (rows < 1 || cols < 1)
-        throw std::invalid_argument(w + ": rows and cols must be positive");
+                                    int nx, int ny, const std::string& w) {
+    if (nx < 1 || ny < 1)
+        throw std::invalid_argument(w + ": nx and ny must be positive");
     auto check = [&w](std::span<const double> e, int cells, const char* name) {
         if (e.size() != static_cast<std::size_t>(cells) + 1)
-            throw std::invalid_argument(w + ": " + name + " needs " + std::to_string(cells + 1)
+            throw std::invalid_argument(w + ": " + name + " needs " + std::to_string(static_cast<std::size_t>(cells) + 1)
                                         + " edges, not " + std::to_string(e.size()));
         for (double v : e)
             if (!std::isfinite(v)) throw std::invalid_argument(w + ": " + name + " must be finite");
@@ -302,8 +304,8 @@ std::pair<Range, Range> mesh_extent(std::span<const double> x_edges, std::span<c
                                             + " must be strictly increasing or strictly decreasing");
         return Range{ e.front(), e.back() };
     };
-    const Range xr = check(x_edges, cols, "x_edges");
-    const Range yr = check(y_edges, rows, "y_edges");
+    const Range xr = check(x_edges, nx, "x_edges");
+    const Range yr = check(y_edges, ny, "y_edges");
     return { xr, yr };
 }
 
@@ -475,11 +477,11 @@ Axes& Axes::bar(std::span<const double> x, std::span<const double> height,
     return *this;
 }
 
-void Axes::Impl::ingest_heatmap(std::span<const double> data, int rows, int cols,
+void Axes::Impl::ingest_heatmap(std::span<const double> data, int nx, int ny,
                                 Range xrange, Range yrange, HeatmapOptions opts,
                                 const char* who) {
     const std::string w = who;
-    std::vector<float> cells = heatmap_cells(data, rows, cols, xrange, yrange, w);
+    std::vector<float> cells = heatmap_cells(data, nx, ny, xrange, yrange, w);
     check_origin(opts.origin, w);
     check_norm(opts.norm, opts.vmin, opts.vmax, who);
     sort_contour_levels(opts.contours, w);
@@ -487,7 +489,7 @@ void Axes::Impl::ingest_heatmap(std::span<const double> data, int rows, int cols
     warn_math(mathtext, who, opts.name);
     heatmaps.push_back({
         std::move(cells),
-        rows, cols,
+        ny, nx,
         xrange, yrange,
         std::move(opts),
         next_snapshot_generation(),
@@ -495,9 +497,9 @@ void Axes::Impl::ingest_heatmap(std::span<const double> data, int rows, int cols
     });
 }
 
-Axes& Axes::heatmap(std::span<const double> data, int rows, int cols,
-                    Range xrange, Range yrange, HeatmapOptions opts) {
-    d->ingest_heatmap(data, rows, cols, xrange, yrange, std::move(opts), "heatmap");
+Axes& Axes::heatmap(std::span<const double> data, Range xrange, Range yrange,
+                    int nx, int ny, HeatmapOptions opts) {
+    d->ingest_heatmap(data, nx, ny, xrange, yrange, std::move(opts), "heatmap");
     return *this;
 }
 
@@ -509,11 +511,12 @@ void Axes::Impl::ingest_image(std::span<const double> data, int rows, int cols, 
     if (channels != 3 && channels != 4)
         throw std::invalid_argument(w + ": channels must be 3 (RGB) or 4 (RGBA), not "
                                     + std::to_string(channels));
-    // Clamped as imshow()'s, so a bad shape reports the rows/cols error.
-    const Range xr = opts.xrange.value_or(Range{ 0.0, static_cast<double>(std::max(cols, 1)) });
-    const Range yr = opts.yrange.value_or(Range{ 0.0, static_cast<double>(std::max(rows, 1)) });
-    std::vector<float> cells = heatmap_cells(data, rows, cols, xr, yr, w, channels);
+    const Range xr = opts.xrange.value_or(Range{ 0.0, static_cast<double>(cols) });
+    const Range yr = opts.yrange.value_or(Range{ 0.0, static_cast<double>(rows) });
+    auto cells = image_grid<float>(data, rows, cols, channels, w);
+    check_heatmap_ranges(xr, yr, w);
     check_origin(opts.origin, w);
+    image_grid_labels(opts.hint_labels, rows, cols);
 
     HeatmapOptions ho;
     ho.origin = std::move(opts.origin);
@@ -545,13 +548,19 @@ Axes& Axes::imshow_rgb(std::span<const std::uint8_t> data, int rows, int cols, i
 }
 
 // A mesh is a heatmap with edges: its options go to a HeatmapOptions with
-// origin "lower" (row 0 at the first y edge).
-void Axes::Impl::ingest_heatmap_rec(std::span<const double> data, int rows, int cols,
+// origin "lower" (y index 0 at the first y edge).
+void Axes::Impl::ingest_heatmap_rec(std::span<const double> data,
                                     std::span<const double> x_edges, std::span<const double> y_edges,
                                     HeatmapRecOptions opts, const char* who) {
     const std::string w = who;
-    const auto [xr, yr] = mesh_extent(x_edges, y_edges, rows, cols, w);
-    std::vector<float> cells = heatmap_cells(data, rows, cols, xr, yr, w);
+    const auto count = [&w](std::size_t n) {
+        if (n < 2 || n - 1 > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+            throw std::invalid_argument(w + ": invalid edge count");
+        return static_cast<int>(n - 1);
+    };
+    const int nx = count(x_edges.size()), ny = count(y_edges.size());
+    const auto [xr, yr] = mesh_extent(x_edges, y_edges, nx, ny, w);
+    std::vector<float> cells = heatmap_cells(data, nx, ny, xr, yr, w);
     check_norm(opts.norm, opts.vmin, opts.vmax, who);
     sort_contour_levels(opts.contours, w);
 
@@ -571,17 +580,17 @@ void Axes::Impl::ingest_heatmap_rec(std::span<const double> data, int rows, int 
     ho.contour_fontsize = opts.contour_fontsize;
     ho.hint_labels = std::move(opts.hint_labels);
     warn_math(mathtext, who, ho.name);
-    HeatmapPlot p{ std::move(cells), rows, cols, xr, yr, std::move(ho),
+    HeatmapPlot p{ std::move(cells), ny, nx, xr, yr, std::move(ho),
                    next_snapshot_generation(), new_id() };
     p.x_edges = std::vector<double>(x_edges.begin(), x_edges.end());
     p.y_edges = std::vector<double>(y_edges.begin(), y_edges.end());
     heatmaps.push_back(std::move(p));
 }
 
-Axes& Axes::heatmap_rec(std::span<const double> data, int rows, int cols,
+Axes& Axes::heatmap_rec(std::span<const double> data,
                         std::span<const double> x_edges, std::span<const double> y_edges,
                         HeatmapRecOptions opts) {
-    d->ingest_heatmap_rec(data, rows, cols, x_edges, y_edges, std::move(opts), "heatmap_rec");
+    d->ingest_heatmap_rec(data, x_edges, y_edges, std::move(opts), "heatmap_rec");
     return *this;
 }
 
@@ -1646,7 +1655,7 @@ void Axes::Impl::set_quiver_data(std::size_t i, std::span<const double> x, std::
     p.data_stamp = next_snapshot_generation();
 }
 
-void Axes::Impl::set_heatmap_data(std::size_t i, std::span<const double> data, int rows, int cols,
+void Axes::Impl::set_heatmap_data(std::size_t i, std::span<const double> data, int nx, int ny,
                                   Range xrange, Range yrange, std::optional<int> channels,
                                   const std::vector<double>* x_edges, const std::vector<double>* y_edges,
                                   const char* who) {
@@ -1665,12 +1674,12 @@ void Axes::Impl::set_heatmap_data(std::size_t i, std::span<const double> data, i
     if (!p.mesh() && edges_given)
         throw std::invalid_argument(w + ": heatmap " + std::to_string(i) + " is an even grid; "
                                     "it takes xrange and yrange, not edges");
-    if (p.mesh()) std::tie(xrange, yrange) = mesh_extent(*x_edges, *y_edges, rows, cols, w);
-    std::vector<float> cells = heatmap_cells(data, rows, cols, xrange, yrange, w, p.channels);
-    read_back::keep_aligned(p, rows == p.rows && cols == p.cols);
+    if (p.mesh()) std::tie(xrange, yrange) = mesh_extent(*x_edges, *y_edges, nx, ny, w);
+    std::vector<float> cells = heatmap_cells(data, nx, ny, xrange, yrange, w, p.channels);
+    read_back::keep_aligned(p, nx == p.cols && ny == p.rows);
     p.data = std::move(cells);
-    p.rows = rows;
-    p.cols = cols;
+    p.rows = ny;
+    p.cols = nx;
     p.xrange = xrange;
     p.yrange = yrange;
     if (p.mesh()) {
@@ -1773,13 +1782,13 @@ Axes& Axes::set_quiver_data(std::size_t i, std::span<const double> x, std::span<
     return *this;
 }
 Axes& Axes::set_heatmap_data(std::size_t i, const HeatmapData& data) {
-    d->set_heatmap_data(i, data.data, data.rows, data.cols, data.xrange, data.yrange,
+    d->set_heatmap_data(i, data.data, data.nx, data.ny, data.xrange, data.yrange,
                         data.channels, &data.x_edges, &data.y_edges, "set_heatmap_data");
     return *this;
 }
-Axes& Axes::set_heatmap_data(std::size_t i, std::span<const double> data, int rows, int cols,
-                             Range xrange, Range yrange) {
-    d->set_heatmap_data(i, data, rows, cols, xrange, yrange, std::nullopt, nullptr, nullptr,
+Axes& Axes::set_heatmap_data(std::size_t i, std::span<const double> data, Range xrange, Range yrange,
+                             int nx, int ny) {
+    d->set_heatmap_data(i, data, nx, ny, xrange, yrange, std::nullopt, nullptr, nullptr,
                         "set_heatmap_data");
     return *this;
 }

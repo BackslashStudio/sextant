@@ -70,8 +70,8 @@ namespace lt {
         ax->bar(x, y);
         const std::vector<double> samples{0.0, 0.1, 0.9, 1.0, 1.0};
         hist(*ax, samples, 2);
-        const std::vector<double> cells{0.1, 0.2, 0.3, 0.4, 0.5, 0.6};
-        ax->heatmap(cells, 2, 3, {10.0, 40.0}, {0.0, 2.0});
+        const std::vector<double> cells{0.1, 0.4, 0.2, 0.5, 0.3, 0.6};
+        ax->heatmap(cells, {10.0, 40.0}, {0.0, 2.0}, 3, 2);
 
         check(ax->line_count() == 2 && ax->scatter_count() == 1 && ax->scatter_z_count() == 1
               && ax->bar_count() == 2 && ax->heatmap_count() == 1,
@@ -91,7 +91,7 @@ namespace lt {
         bool rounded = h.data.size() == cells.size();
         for (std::size_t i = 0; rounded && i < cells.size(); ++i)
             rounded = h.data[i] == static_cast<double>(static_cast<float>(cells[i]));
-        check(rounded && h.rows == 2 && h.cols == 3 && range_is(h.xrange, 10.0, 40.0)
+        check(rounded && h.nx == 3 && h.ny == 2 && range_is(h.xrange, 10.0, 40.0)
               && range_is(h.yrange, 0.0, 2.0),
               "2d: heatmap data reads back with its shape and extent, rounded to float");
 
@@ -109,9 +109,9 @@ namespace lt {
         auto ax3 = fig3->add_subplot3d(1, 1, 1);
         auto pl = ax3->plane(PlaneOrientation::XY, 0.5);
         pl->line(x, y);
-        pl->heatmap(cells, 2, 3, {0.0, 3.0}, {0.0, 2.0});
+        pl->heatmap(cells, {0.0, 3.0}, {0.0, 2.0}, 3, 2);
         check(pl->line_count() == 1 && pl->heatmap_count() == 1 && pl->scatter_count() == 0
-              && pl->line_data(0).x == x && pl->heatmap_data(0).cols == 3,
+              && pl->line_data(0).x == x && pl->heatmap_data(0).nx == 3,
               "plane: its objects read back through the Plane2D");
         check(throws_out_of_range([&] { (void)pl->bar_data(0); }),
               "plane: an index past the count throws out_of_range");
@@ -374,27 +374,30 @@ namespace lt {
         const std::vector<double> cells{1.0, 2.0, 3.0, 4.0};
         imshow(*ax, cells, 2, 2);
         HeatmapData h = ax->heatmap_data(0);
-        h.data = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
-        h.cols = 3;
+        check(h.nx == 2 && h.ny == 2 && h.data == std::vector<double>{1.0, 3.0, 2.0, 4.0},
+              "2d: imshow takes image rows and reads back x slowest");
+        h.data = {1.0, 4.0, 2.0, 5.0, 3.0, 6.0};
+        h.nx = 3;
         h.xrange = {0.0, 3.0};
         ax->set_heatmap_data(0, h);
-        check(ax->heatmap_data(0).cols == 3 && ax->heatmap_data(0).data[5] == 6.0,
+        check(ax->heatmap_data(0).nx == 3 && ax->heatmap_data(0).data == h.data,
               "2d: a heatmap may change shape");
-        h.rows = 3;
+        h.ny = 3;
         check(throws_invalid([&] { ax->set_heatmap_data(0, h); })
-              && ax->heatmap_data(0).rows == 2,
-              "2d: heatmap data too small for rows x cols throws and changes nothing");
-        h.rows = 2;
+              && ax->heatmap_data(0).ny == 2,
+              "2d: heatmap data too small for nx x ny throws and changes nothing");
+        h.ny = 2;
         h.yrange = {1.0, 1.0};
         check(throws_invalid([&] { ax->set_heatmap_data(0, h); }),
               "2d: a degenerate heatmap range throws, as heatmap() does");
-        ax->set_heatmap_data(0, all, 3, 2, {0.0, 2.0}, {0.0, 3.0});
-        check(ax->heatmap_data(0).rows == 3 && ax->heatmap_data(0).data[3] == 30.0
+        const double grid[] = {0.0, 2.0, 40.0, 1.0, 30.0, 50.0};
+        ax->set_heatmap_data(0, grid, {0.0, 2.0}, {0.0, 3.0}, 2, 3);
+        check(ax->heatmap_data(0).ny == 3 && ax->heatmap_data(0).data[4] == 30.0
               && ax->heatmap_data(0).yrange.hi == 3.0,
               "2d: heatmap data from a span, in heatmap()'s argument order");
-        check(throws_invalid([&] { ax->set_heatmap_data(0, all, 4, 2, {0.0, 2.0}, {0.0, 3.0}); })
-              && ax->heatmap_data(0).rows == 3,
-              "2d: a span too small for rows x cols throws and changes nothing");
+        check(throws_invalid([&] { ax->set_heatmap_data(0, grid, {0.0, 2.0}, {0.0, 3.0}, 2, 4); })
+              && ax->heatmap_data(0).ny == 3,
+              "2d: a span too small for nx x ny throws and changes nothing");
 
         auto fig3 = Figure::create();
         auto plane = fig3->add_subplot3d(1, 1, 1)->plane(PlaneOrientation::XY, 0.0);
@@ -409,12 +412,13 @@ namespace lt {
               "plane: an index past the count throws out_of_range");
         plane->scatter(x, y).scatter_z(x, y, y).bar(x, y);
         imshow(*plane, cells, 2, 2);
+        const double plane_grid[] = {0.0, 30.0, 1.0, 40.0, 2.0, 50.0};
         plane->set_scatter_data(0, all.first(3), all.last(3))
                 .set_scatter_z_data(0, all.first(3), all.first(3), all.last(3))
                 .set_bar_data(0, all.first(3), all.last(3))
-                .set_heatmap_data(0, all, 2, 3, {0.0, 3.0}, {0.0, 2.0});
+                .set_heatmap_data(0, plane_grid, {0.0, 3.0}, {0.0, 2.0}, 3, 2);
         check(plane->scatter_data(0).y[0] == 30.0 && plane->scatter_z_data(0).z[2] == 50.0
-              && plane->bar_data(0).height[1] == 40.0 && plane->heatmap_data(0).cols == 3,
+              && plane->bar_data(0).height[1] == 40.0 && plane->heatmap_data(0).nx == 3,
               "plane: every set_*_data span overload");
     }
 
@@ -732,8 +736,8 @@ namespace lt {
               "options: a contour takes new levels (sorted) and fill");
 
         // heatmap, heatmap_tri and scatter_z: vmin/vmax rescale.
-        const std::vector<double> hm{0.0, 1.0, 2.0, 3.0};
-        ax->heatmap(hm, 2, 2, {0.0, 1.0}, {0.0, 1.0}).scatter_z(x, y, y).heatmap_tri(x, std::vector<double>{0.0, 1.0, 0.0}, y);
+        const std::vector<double> hm{0.0, 2.0, 1.0, 3.0};
+        ax->heatmap(hm, {0.0, 1.0}, {0.0, 1.0}, 2, 2).scatter_z(x, y, y).heatmap_tri(x, std::vector<double>{0.0, 1.0, 0.0}, y);
         HeatmapOptions ho = ax->heatmap_options(0);
         ho.vmin = 0.0;
         ho.vmax = 3.0;

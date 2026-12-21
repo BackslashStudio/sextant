@@ -44,8 +44,8 @@ namespace lt {
             check(s.planes[1].sheet.bars[0].bar_width == 0.125 &&
                   s.planes[0].sheet.bars[0].bar_width == 0.5,
                   "journal: so does a bar width, which is a plot scalar rather than a cell");
-            check(s.planes[1].sheet.heatmaps[0].rows == 3 &&
-                  s.planes[0].sheet.heatmaps[0].rows == 2,
+            check(s.planes[1].sheet.heatmaps[0].cols == 3 &&
+                  s.planes[0].sheet.heatmaps[0].cols == 2,
                   "journal: and so does a matrix reshape");
         }
 
@@ -355,8 +355,7 @@ namespace lt {
         }
         const Px3 centre = proj.project(7.5, 7.5, 5.0);
         auto hg = find_hint3d(grid, proj, centre.x, centre.y);
-        check(hg && hg->text.find("row=") != std::string::npos &&
-              hg->text.find("col=1") != std::string::npos,
+        check(hg && hg->text.find("x=7.5, y=7.5, value=3") != std::string::npos,
               "hints: and a heatmap on a plane answers by cell, as the 2D one does");
 
         // ---- find_hint_cell() recognizes a 3D cell (rect from the projector).
@@ -382,7 +381,7 @@ namespace lt {
             std::vector<double> field(16);
             for (int i = 0; i < 16; ++i) field[i] = static_cast<double>(i) / 15.0;
             ax->plane(PlaneOrientation::XY, 6.0, {.alpha = 1.0f, .visible = visible})
-                    ->heatmap(field, 4, 4, {0.0, 4.0}, {0.0, 4.0}, {.colorbar = true});
+                    ->heatmap(field, {0.0, 4.0}, {0.0, 4.0}, 4, 4, {.colorbar = true});
             return fig;
         };
 
