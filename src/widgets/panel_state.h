@@ -347,6 +347,7 @@ namespace sextant {
         std::vector<Scatter3DOptions> scatter3d_local;
         std::vector<Line3DOptions> line3d_local;
         std::vector<SurfaceTriOptions> surface_tri_local;
+        std::vector<IsosurfaceOptions> isosurfaces_local;
         std::vector<TextStyle> texts_local;
         std::vector<Quiver3DOptions> quiver3d_local;
         std::vector<Seed> scene_seeds;   // kind by kind

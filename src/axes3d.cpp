@@ -1108,6 +1108,7 @@ namespace sextant {
         const char* who = "Axes3D::set_isosurface_levels";
         auto& p = read_back::at(d->isosurfaces, i, who);
         p.levels = sorted_levels(who, levels);
+        p.levels_stamp = next_snapshot_generation();
         return *this;
     }
     Axes3D& Axes3D::set_surface_tri_data(std::size_t i, const SurfaceTriData& v) {

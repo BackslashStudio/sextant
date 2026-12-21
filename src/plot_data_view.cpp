@@ -451,6 +451,19 @@ std::vector<PlotDataTable> collect_plot_data_tables(const RenderSnapshot3D& snap
         out.push_back(std::move(t));
     }
 
+    // A tab with a read-only grid summary and level controls, no cell columns.
+    for (std::size_t i = 0; i < snap.isosurfaces.size(); ++i) {
+        const auto& p = snap.isosurfaces[i];
+        PlotDataTable t;
+        t.kind = PlotKind::Isosurface;
+        t.plot_index = static_cast<int>(i);
+        t.data_stamp = p.levels_revision();
+        t.id = p.id;
+        t.label = pick_label(p.opts.name, "isosurface", t.plot_index);
+        t.rows_fixed = true;
+        out.push_back(std::move(t));
+    }
+
     push_text_tables(out, snap.texts);
 
     for (std::size_t i = 0; i < snap.planes.size(); ++i) {

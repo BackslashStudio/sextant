@@ -202,10 +202,28 @@ struct AxLineDataEdit {
     ObjectId id = 0, plane_id = 0;    // see PlotCellEdit
 };
 
+// Replace only the level selection. The field and extracted sheets stay shared.
+struct IsosurfaceLevelsEdit {
+    int plot_index = 0;
+    CowVec<double> levels;
+    int plane_index = -1;
+    PlotKind kind = PlotKind::Isosurface;
+    unsigned long long seen = ~0ull; // IsosurfacePlot::levels_revision()
+    ObjectId id = 0, plane_id = 0;
+
+    bool valid() const {
+        if (levels.empty()) return false;
+        for (std::size_t i = 0; i < levels.size(); ++i)
+            if (!std::isfinite(levels[i]) || (i && levels[i] <= levels[i - 1])) return false;
+        return true;
+    }
+};
+
 // One op in a plot's edit stream. Order matters: indices refer to the arrays
 // as they were when recorded, so ops must replay in sequence.
 using PlotDataOp = std::variant<PlotCellEdit, PlotRowEdit, MatrixLineEdit, BarWidthEdit,
-                                TextDataEdit, ShapeDataEdit, AxLineDataEdit, PieDataEdit>;
+                                TextDataEdit, ShapeDataEdit, AxLineDataEdit, PieDataEdit,
+                                IsosurfaceLevelsEdit>;
 
 // The plane_index every op carries.
 inline int plot_op_plane(const PlotDataOp& op) {
@@ -548,6 +566,7 @@ struct AxesEdit3D {
     using Scatter3DEdit  = ObjectEdit<Scatter3DOptions>;
     using Line3DEdit     = ObjectEdit<Line3DOptions>;
     using SurfaceTriEdit = ObjectEdit<SurfaceTriOptions>;
+    using IsosurfaceEdit = ObjectEdit<IsosurfaceOptions>;
     using Quiver3DEdit   = ObjectEdit<Quiver3DOptions>;
     // A text's look (its content is a TextDataEdit in plot_ops).
     using TextEdit       = ObjectEdit<TextStyle>;
@@ -556,6 +575,7 @@ struct AxesEdit3D {
     std::vector<Scatter3DEdit> scatter3d;
     std::vector<Line3DEdit>    lines3d;
     std::vector<SurfaceTriEdit> surface_tri;
+    std::vector<IsosurfaceEdit> isosurfaces;
     std::vector<TextEdit>      texts;
     std::vector<Quiver3DEdit>  quivers3d;
 
@@ -621,7 +641,7 @@ inline bool is_navigation_only(const FigureEdits& f) {
             || e.xaxis_on || e.yaxis_on || e.zaxis_on
             || e.xscale || e.yscale || e.zscale || e.xtick_format || e.ytick_format || e.ztick_format
             || !e.bars3d.empty() || !e.surfaces.empty() || !e.scatter3d.empty()
-            || !e.lines3d.empty() || !e.surface_tri.empty() || !e.texts.empty()
+            || !e.lines3d.empty() || !e.surface_tri.empty() || !e.isosurfaces.empty() || !e.texts.empty()
             || !e.quivers3d.empty() || !e.plot_ops.empty() || !e.plot_styles.empty())
             return false;
     }
@@ -1461,6 +1481,20 @@ std::optional<PlotDataOp> apply_plot_data_op(T& t, const MatrixLineEdit& e) {
 // re-validation and inverse rules as above.
 // ---------------------------------------------------------------------------
 
+template <class T>
+std::optional<PlotDataOp> apply_plot_data_op(T&, const IsosurfaceLevelsEdit&) { return std::nullopt; }
+
+template <class T>
+std::optional<PlotDataOp> apply_axes3d_data_op(T& t, const IsosurfaceLevelsEdit& e) {
+    auto* p = edits_detail::find_object(t.isosurfaces, e.plot_index, e.id);
+    if (!p || p->levels_revision() > e.seen || !e.valid()) return std::nullopt;
+    auto inv = edits_detail::retarget(e, t.isosurfaces, *p);
+    inv.seen = p->levels_revision();
+    inv.levels = p->levels;
+    p->levels = e.levels;
+    return inv;
+}
+
 // Bar3D columns: 0 = u, 1 = v (`element` indexes the vector), 2 = heights,
 // 3 = bottoms (`element` is i * |v| + j). Surfaces use columns 0-2.
 template <class T>
@@ -1602,6 +1636,27 @@ std::optional<PlotDataOp> apply_axes3d_data_op(T&, const AxLineDataEdit&) { retu
 template <class T>
 std::optional<PlotDataOp> apply_axes3d_data_op(T&, const PieDataEdit&) { return std::nullopt; }
 
+namespace edits_detail {
+
+// Only adjacent whole selections can collapse. A setter, a different target
+// or an invalid replacement (a no-op on replay) must not erase a prior edit.
+inline bool replaces_levels(const PlotDataOp& old, const PlotDataOp& next) {
+    const auto* b = std::get_if<IsosurfaceLevelsEdit>(&next);
+    if (!b) return false;
+    const auto* a = std::get_if<IsosurfaceLevelsEdit>(&old);
+    return a && a->plane_index < 0 && b->plane_index < 0 && a->seen == b->seen && a->id == b->id &&
+           (a->id || a->plot_index == b->plot_index) && b->valid();
+}
+
+inline void append_plot_ops(std::vector<PlotDataOp>& dst, const std::vector<PlotDataOp>& src) {
+    for (const auto& op : src) {
+        if (!dst.empty() && replaces_levels(dst.back(), op)) dst.back() = op;
+        else dst.push_back(op);
+    }
+}
+
+} // namespace edits_detail
+
 // Applies an ordered op stream, prepending each op's inverse to `inv` (so it
 // runs last-first). The 2D overload skips plane-addressed ops; the 3D overload
 // (targets with planes) routes plane -1 to the axes' own objects and others to
@@ -1636,7 +1691,8 @@ void apply_plot_data_ops(T& t, const std::vector<PlotDataOp>& ops,
                     u.plane_id = plane->id;
                 }, *undo);
         }
-        if (inv && undo) inv->insert(inv->begin(), std::move(*undo));
+        if (inv && undo && (inv->empty() || !edits_detail::replaces_levels(*undo, inv->front())))
+            inv->insert(inv->begin(), std::move(*undo));
     }
 }
 
@@ -2016,6 +2072,7 @@ void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr,
     objects(dst.scatter3d, e.scatter3d, inv ? &inv->scatter3d : nullptr);
     objects(dst.lines3d, e.lines3d, inv ? &inv->lines3d : nullptr);
     objects(dst.surface_tri, e.surface_tri, inv ? &inv->surface_tri : nullptr);
+    objects(dst.isosurfaces, e.isosurfaces, inv ? &inv->isosurfaces : nullptr);
     objects(dst.texts, e.texts, inv ? &inv->texts : nullptr);
     objects(dst.quivers3d, e.quivers3d, inv ? &inv->quivers3d : nullptr);
     apply_plot_data_ops(dst, e.plot_ops, inv ? &inv->plot_ops : nullptr);
@@ -2188,6 +2245,11 @@ void merge_style_edits(E& dst, const E& src) {
         for (const auto& o : src.scatter3d)   upsert(dst.scatter3d, o, by_object);
         for (const auto& o : src.lines3d)     upsert(dst.lines3d, o, by_object);
         for (const auto& o : src.surface_tri) upsert(dst.surface_tri, o, by_object);
+        // As in style_replaces(), an import can leave the current colour in place.
+        for (const auto& o : src.isosurfaces)
+            upsert(dst.isosurfaces, o, by_object, [](const auto& old, const auto& next) {
+                return !old.opts || (next.opts && (!old.opts->color || next.opts->color));
+            });
         for (const auto& o : src.texts)       upsert(dst.texts, o, by_object);
         for (const auto& o : src.quivers3d)   upsert(dst.quivers3d, o, by_object);
     }
@@ -2227,7 +2289,7 @@ bool style_edits_empty(const E& e) {
     if constexpr (requires { e.box_style; })
         empty = empty && e.planes.empty()
                 && e.bars3d.empty() && e.surfaces.empty() && e.scatter3d.empty()
-                && e.lines3d.empty() && e.surface_tri.empty() && e.texts.empty()
+                && e.lines3d.empty() && e.surface_tri.empty() && e.isosurfaces.empty() && e.texts.empty()
                 && e.quivers3d.empty();
     return empty;
 }
@@ -2360,7 +2422,12 @@ void compose_axes_inverse(E& older, const E& newer) {
         keep_older(older.zaxis_on, newer.zaxis_on);
         keep_older(older.aspect_mode, newer.aspect_mode);
     }
-    older.plot_ops.insert(older.plot_ops.begin(), newer.plot_ops.begin(), newer.plot_ops.end());
+    // Inverses replay newest first. At the join keep the original selection,
+    // not the one at the beginning of the most recent frame.
+    auto end = newer.plot_ops.end();
+    if (!older.plot_ops.empty() && !newer.plot_ops.empty() &&
+        edits_detail::replaces_levels(newer.plot_ops.back(), older.plot_ops.front())) --end;
+    older.plot_ops.insert(older.plot_ops.begin(), newer.plot_ops.begin(), end);
     edits_detail::compose_entries(older.plot_styles, newer.plot_styles,
                                   [](const PlotStyleEdit& p) {
         return std::tuple(edits_detail::object_key(p.plane_index, p.plot_index, p.id),
@@ -2391,6 +2458,7 @@ void compose_axes_inverse(E& older, const E& newer) {
         edits_detail::compose_entries(older.scatter3d, newer.scatter3d, by_object);
         edits_detail::compose_entries(older.lines3d, newer.lines3d, by_object);
         edits_detail::compose_entries(older.surface_tri, newer.surface_tri, by_object);
+        edits_detail::compose_entries(older.isosurfaces, newer.isosurfaces, by_object);
         edits_detail::compose_entries(older.texts, newer.texts, by_object);
         edits_detail::compose_entries(older.quivers3d, newer.quivers3d, by_object);
     }

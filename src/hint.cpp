@@ -766,6 +766,7 @@ ObjectId pick_object_id(const RenderSnapshot3D& s, PickKind kind, std::size_t i)
         case PickKind::Bar3D:      return s.bars3d[i].id;
         case PickKind::Surface:    return s.surfaces[i].id;
         case PickKind::SurfaceTri: return s.surface_tri[i].id;
+        case PickKind::Isosurface: return s.isosurfaces[i].id;
         case PickKind::Scatter3D:  return s.scatter3d[i].id;
         case PickKind::Line3D:     return s.lines3d[i].id;
         case PickKind::Quiver3D:   return s.quivers3d[i].id;
@@ -968,8 +969,8 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
     // Highest group first, then nearest by the cursor ray's own hit; misses
     // drop out here. `what` says which vector `object` indexes; `element` is
     // the bar index or nearest surface sample (unused for planes).
-    enum class What { Plane, Bar, Surface, Mesh, Marker, Vertex, Arrow };
-    struct Candidate { What what; std::size_t object, element; float depth; int zorder; };
+    enum class What { Plane, Bar, Surface, Mesh, Isosurface, Marker, Vertex, Arrow };
+    struct Candidate { What what; std::size_t object, element; float depth; int zorder; Vec3 iso_vertex{}; };
     std::vector<Candidate> hits;
 
     for (std::size_t i = 0; i < snap.planes.size(); ++i) {
@@ -1018,6 +1019,24 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
             std::size_t vertex = 0;
             if (surface_tri_ray_hit(s, f, proj, cursor_x, cursor_y, depth, vertex, &vc))
                 hits.push_back({ What::Mesh, o, vertex, depth, s.opts.zorder });
+        }
+    }
+
+    // The renderer's list omits masked levels. Keep the index in the full
+    // selection for Pick, and the vertex itself for formatting after the cast.
+    for (std::size_t o = 0; o < snap.isosurfaces.size(); ++o) {
+        const auto& s = snap.isosurfaces[o];
+        if (!object_shown(s)) continue;
+        std::size_t i = 0;
+        for (const auto& sheet : isosurface_levels(s)) {
+            while (s.levels[i] != sheet.level) ++i;
+            const auto& mesh = *sheet.mesh;
+            for (std::size_t f = 0; f < mesh.face_count(); ++f) {
+                float depth = 0.0f;
+                std::size_t vertex = 0;
+                if (surface_tri_ray_hit(mesh, f, proj, cursor_x, cursor_y, depth, vertex))
+                    hits.push_back({What::Isosurface, o, i, depth, s.opts.zorder, mesh.vertex(vertex)});
+            }
         }
     }
 
@@ -1097,6 +1116,10 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
                 case What::Bar:     hit.kind = PickKind::Bar3D; break;
                 case What::Surface: hit.kind = PickKind::Surface; break;
                 case What::Mesh:    hit.kind = PickKind::SurfaceTri; break;
+                case What::Isosurface:
+                    hit.kind = PickKind::Isosurface;
+                    hit.iso_vertex = c.iso_vertex;
+                    break;
                 case What::Marker:  hit.kind = PickKind::Scatter3D; break;
                 case What::Arrow:   hit.kind = PickKind::Quiver3D; break;
                 default:            hit.kind = PickKind::Line3D; break;
@@ -1143,6 +1166,13 @@ std::string format_pick3d(const RenderSnapshot3D& snap, const PickHit& hit) {
         case PickKind::SurfaceTri: {
             const SurfaceTriPlot& s = snap.surface_tri[hit.object];
             return append_label(fmt_surface_tri(s, i), s.opts.hint_labels, i);
+        }
+        case PickKind::Isosurface: {
+            const Vec3 p = hit.iso_vertex;
+            char buf[200];
+            std::snprintf(buf, sizeof(buf), "x=%.4g, y=%.4g, z=%.4g, level=%.4g",
+                          p.x, p.y, p.z, snap.isosurfaces[hit.object].levels[i]);
+            return buf;
         }
         case PickKind::Scatter3D: {
             const Scatter3DPlot& s = snap.scatter3d[hit.object];

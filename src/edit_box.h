@@ -145,6 +145,7 @@ inline void stamp_edit(AxesEdit3D& e, const RenderSnapshot3D& s) {
     objects(e.scatter3d, PlotKind::Scatter3D);
     objects(e.lines3d, PlotKind::Line3D);
     objects(e.surface_tri, PlotKind::SurfaceTri);
+    objects(e.isosurfaces, PlotKind::Isosurface);
     objects(e.texts, PlotKind::Text);
     objects(e.quivers3d, PlotKind::Quiver3D);
 }
@@ -374,7 +375,7 @@ private:
         if constexpr (requires { dst.camera; }) {
             if (src.camera) { dst.camera = src.camera; dst.camera_seen = src.camera_seen; }
         }
-        dst.plot_ops.insert(dst.plot_ops.end(), src.plot_ops.begin(), src.plot_ops.end());
+        edits_detail::append_plot_ops(dst.plot_ops, src.plot_ops);
     }
 
     AxesEdit& slot_edit(int idx) {
@@ -458,9 +459,7 @@ private:
             journal_limits(idx, e, jv ? &jv->resets : nullptr);
             journal_style(journal_.styles3d, idx, e);
             if (e.camera) journal_camera(idx, {*e.camera, e.camera_seen});
-            if (e.plot_ops.empty()) continue;
-            auto& dst = journal_slot(idx);
-            dst.insert(dst.end(), e.plot_ops.begin(), e.plot_ops.end());
+            if (!e.plot_ops.empty()) edits_detail::append_plot_ops(journal_slot(idx), e.plot_ops);
         }
         merge_figure_edits(journal_.figure, f);
         // Grid ratios, latest value only.

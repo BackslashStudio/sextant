@@ -100,6 +100,10 @@ namespace sextant {
                              float& depth, std::size_t& vertex,
                              const ValueColoring* vc = nullptr);
 
+    bool surface_tri_ray_hit(const IsosurfaceMesh& s, std::size_t f,
+                             const Projector3D& proj, float px, float py,
+                             float& depth, std::size_t& vertex);
+
     // Each extracted level is an indexed mesh with a constant base colour
     // and one shade per vertex, shared by GL and the vector mesh plan.
     struct IsosurfaceLevel {

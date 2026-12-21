@@ -326,7 +326,7 @@ namespace lt {
         STRUCT(FigureMargins) STRUCT(TextOptions) STRUCT(ArrowOptions)
         STRUCT(FigureOptions) STRUCT(SvgExportOptions) STRUCT(PngExportOptions)
         STRUCT(Camera3D) STRUCT(Plane2DOptions) STRUCT(Bar3DOptions) STRUCT(SurfaceOptions)
-        STRUCT(SurfaceTriOptions) STRUCT(ErrorBar3DOptions) STRUCT(Scatter3DOptions)
+        STRUCT(SurfaceTriOptions) STRUCT(IsosurfaceOptions) STRUCT(ErrorBar3DOptions) STRUCT(Scatter3DOptions)
         STRUCT(Line3DOptions) STRUCT(Quiver3DOptions) STRUCT(Box3DStyle)
 #undef STRUCT
 

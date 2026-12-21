@@ -445,11 +445,11 @@ struct SurfacePlot {
 // its own copy): o.vmin/vmax when they differ, else the first `n` of `v`'s own
 // range (under a log norm, from the smallest above 0); 0..1 when there is none.
 template <class O, class V>
-void value_range_3d(const O& o, const V& v, std::size_t n, double& vmin, double& vmax) {
+bool value_range_3d(const O& o, const V& v, std::size_t n, double& vmin, double& vmax) {
     if (o.vmin != o.vmax) {
         vmin = o.vmin;
         vmax = o.vmax;
-        return;
+        return true;
     }
     const bool log = o.norm.kind == ColorNorm::Kind::Log;
     double lo =  std::numeric_limits<double>::max();
@@ -462,9 +462,10 @@ void value_range_3d(const O& o, const V& v, std::size_t n, double& vmin, double&
         lo = std::min(lo, v[k]);
         hi = std::max(hi, v[k]);
     }
-    if (lo > hi) { lo = 0.0; hi = 1.0; }   // nothing to take a range from
-    vmin = lo;
-    vmax = hi;
+    const bool found = lo <= hi;
+    vmin = found ? lo : 0.0;
+    vmax = found ? hi : 1.0;
+    return found;
 }
 
 // How a 3D colormapped kind colours a value: its resolved range and the norm in
@@ -518,6 +519,7 @@ struct IsosurfaceMeshes {
     struct Range {
         std::once_flag init;
         double lo = 0, hi = 1;
+        bool found = false;
     } linear, positive;
 };
 
@@ -527,21 +529,34 @@ struct IsosurfacePlot {
     CowVec<double> x, y, z, values, levels;
     IsosurfaceOptions opts{.color = Color::Blue};
     std::shared_ptr<IsosurfaceMeshes> meshes = std::make_shared<IsosurfaceMeshes>();
-    unsigned long long data_stamp = 0;
+    unsigned long long data_stamp = 0, levels_stamp = 0;
+    // Either setter supersedes a pending slider edit; only a field change invalidates meshes.
+    unsigned long long levels_revision() const { return std::max(data_stamp, levels_stamp); }
     ObjectId id = 0;
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
     unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
-inline ValueColoring isosurface_coloring(const IsosurfacePlot& s) {
-    if (!s.opts.colormap) return {};
-    const auto& o = s.opts;
+// Scanning a volume on every orbit or slider frame would defeat the mesh cache.
+inline const IsosurfaceMeshes::Range& isosurface_field_range(const IsosurfacePlot& s, bool positive = false) {
+    auto& range = positive ? s.meshes->positive : s.meshes->linear;
+    std::call_once(range.init, [&] {
+        IsosurfaceOptions o;
+        if (positive) o.norm = ColorNorm::log();
+        range.found = value_range_3d(o, s.values, s.values.size(), range.lo, range.hi);
+    });
+    return range;
+}
+
+inline ValueColoring isosurface_coloring(const IsosurfacePlot& s, const IsosurfaceOptions& o) {
+    if (!o.colormap) return {};
     if (o.vmin != o.vmax) return {o.vmin, o.vmax, o.norm};
-    // Scanning a volume on every orbit would defeat the mesh cache.
-    auto& range = o.norm.kind == ColorNorm::Kind::Log ? s.meshes->positive : s.meshes->linear;
-    std::call_once(range.init, [&] { value_range_3d(o, s.values, s.values.size(), range.lo, range.hi); });
+    const auto& range = isosurface_field_range(s, o.norm.kind == ColorNorm::Kind::Log);
     return {range.lo, range.hi, o.norm};
+}
+inline ValueColoring isosurface_coloring(const IsosurfacePlot& s) {
+    return isosurface_coloring(s, s.opts);
 }
 
 // A sheet on a triangulated mesh: vertices plus `tri` (three indices per
@@ -1399,7 +1414,7 @@ inline std::optional<ObjectLocation> to_location(const std::optional<ObjectRef>&
         case PlotKind::Pie:       k = PickKind::Pie;       break;
         case PlotKind::Stack:     k = PickKind::Stack;     break;
         case PlotKind::BarStack:  k = PickKind::BarStack;  break;
-        case PlotKind::Isosurface:
+        case PlotKind::Isosurface:k = PickKind::Isosurface;break;
         case PlotKind::Text: case PlotKind::AxLine: case PlotKind::AxSpan: return std::nullopt;
     }
     return ObjectLocation{ k, r->index };

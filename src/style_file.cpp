@@ -637,6 +637,7 @@ Node axes3d_node(const A3& d, bool state) {
     list("scatter3d", d.scatter3d);
     list("line3d", d.lines3d);
     list("surface_tri", d.surface_tri);
+    list("isosurface", d.isosurfaces);
     list("quiver3d", d.quivers3d);
     list("text", d.texts);
     return m;
@@ -737,6 +738,7 @@ void axes3d_read(Obj& o, const A3& cur, AxesEdit3D& e) {
     list("scatter3d", cur.scatter3d, e.scatter3d);
     list("line3d", cur.lines3d, e.lines3d);
     list("surface_tri", cur.surface_tri, e.surface_tri);
+    list("isosurface", cur.isosurfaces, e.isosurfaces);
     list("quiver3d", cur.quivers3d, e.quivers3d);
     list("text", cur.texts, e.texts);
 }

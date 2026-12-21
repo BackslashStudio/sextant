@@ -10,6 +10,7 @@
 #include "../figure_edits.h"
 #include "../plot_data_view.h"
 #include "../renderer/marker_shape.h"
+#include "../renderer/surface_tri.h"
 #include <imgui.h>
 #include <imgui_internal.h>  // GetActiveID/GetInputTextState — not stable public API
 #include <algorithm>
@@ -19,10 +20,34 @@
 #include <functional>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <string>
 
 namespace sextant {
+    std::vector<double> seed_norm_bounds(double lo, double hi) {
+        if (!std::isfinite(lo) || !std::isfinite(hi)) return {0, 1};
+        if (hi < lo) std::swap(lo, hi);
+        if (lo == hi) {
+            hi = lo + 1.0;
+            // At a large constant even adding one can round back to lo.
+            if (hi == lo) {
+                if (lo > 0) lo = std::nextafter(lo, 0.0);
+                else hi = std::nextafter(hi, 0.0);
+            }
+        }
+        std::vector<double> bounds;
+        const double span = hi - lo;
+        for (int i = 0; i <= 5; ++i) {
+            // Preserve the original rounding: multiply before dividing. Even a
+            // finite span can overflow when scaled by the boundary index.
+            double v = std::isfinite(span) ? lo + span * i / 5.0 : span;
+            if (!std::isfinite(v)) v = std::lerp(lo, hi, i / 5.0);
+            if (bounds.empty() || v > bounds.back()) bounds.push_back(v);
+        }
+        return bounds;
+    }
+
     namespace {
         // Every table has a frozen gutter: row index and +/- row controls (a bar3d grid
         // adds its u coordinate).
@@ -967,7 +992,7 @@ namespace sextant {
         // The colour norm, inside a field table after vmin/vmax: its kind, a
         // two-slope centre (picking two-slope with a centre that doesn't fit puts
         // it midway) and a boundary list (picking boundaries without a usable
-        // one seeds six even boundaries over vmin..vmax; the list is text,
+        // one seeds up to six even boundaries over vmin..vmax; the list is text,
         // applied on Enter, kept when it isn't usable). One that doesn't fit
         // draws as linear, which a note says.
         // `lo`..`hi`: the range the norm works over (vmin/vmax, or a 3D
@@ -982,12 +1007,8 @@ namespace sextant {
                 o.norm.kind = static_cast<ColorNorm::Kind>(k);
                 if (o.norm.kind == ColorNorm::Kind::TwoSlope && !norm_fits(o.norm, lo_range, hi_range))
                     o.norm.center = 0.5f * static_cast<float>(lo_range + hi_range);
-                if (o.norm.kind == ColorNorm::Kind::Boundaries && !norm_bounds_ok(o.norm.bounds)) {
-                    double lo = std::min(lo_range, hi_range), hi = std::max(lo_range, hi_range);
-                    if (!(hi > lo)) hi = lo + 1.0;
-                    o.norm.bounds.resize(6);
-                    for (int i = 0; i < 6; ++i) o.norm.bounds[static_cast<std::size_t>(i)] = lo + (hi - lo) * i / 5.0;
-                }
+                if (o.norm.kind == ColorNorm::Kind::Boundaries && !norm_bounds_ok(o.norm.bounds))
+                    o.norm.bounds = seed_norm_bounds(lo_range, hi_range);
                 push();
             }
             if (o.norm.kind == ColorNorm::Kind::TwoSlope) {
@@ -2122,6 +2143,157 @@ namespace sextant {
             ImGui::Separator();
         }
 
+        // Bisect the widest unoccupied interval. Include either field endpoint
+        // if it is the only representable value left on that side.
+        std::optional<double> new_level(const CowVec<double>& levels, double lo, double hi) {
+            double left = lo, widest = -1;
+            std::optional<double> result;
+            auto gap = [&](double right) {
+                if (right < left || right - left <= widest) return;
+                widest = right - left;
+                result = std::midpoint(left, right);
+            };
+            for (double level : levels) {
+                if (level < lo) continue;
+                if (level > hi) break;
+                gap(std::nextafter(level, -INFINITY));
+                left = std::nextafter(level, INFINITY);
+            }
+            gap(hi);
+            return result;
+        }
+
+        // ImGui limits double sliders to half the numeric range. A unit slider
+        // works even across both finite extremes. For levels closer than a pixel,
+        // right-click to inspect or enter a double at round-trip precision.
+        bool level_slider(double& level, double lo, double hi) {
+            const double scale = std::isinf(hi - lo) ? 0.5 : 1.0;
+            const double v = std::clamp(level, lo, hi);
+            float t = hi > lo ? static_cast<float>((v * scale - lo * scale) / (hi * scale - lo * scale)) : 0;
+            char label[48];
+            std::snprintf(label, sizeof label, "%.6g", level);
+            ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 5);
+            if (ImGui::SliderFloat("##level", &t, 0, 1, label,
+                                   ImGuiSliderFlags_NoInput | ImGuiSliderFlags_NoRoundToFormat)) {
+                level = std::lerp(lo, hi, static_cast<double>(t));
+                return true;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%.17g (right-click to edit)", level);
+            if (!ImGui::BeginPopupContextItem("exact")) return false;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+            const bool enter = ImGui::InputDouble("##value", &level, 0, 0, "%.17g", ImGuiInputTextFlags_EnterReturnsTrue);
+            if (enter) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            return enter && std::isfinite(level);
+        }
+
+        void draw_levels(const IsosurfacePlot& p, int index, const OpSink& sink) {
+            const auto& range = isosurface_field_range(p);
+            const auto& levels = p.levels;
+            const auto add = range.found ? new_level(levels, range.lo, range.hi) : std::nullopt;
+            // A setter replaces the selection: do not let an active slider,
+            // popup or button retarget the same row. Panel drags keep the revision.
+            ImGui::PushID(std::to_string(p.levels_revision()).c_str());
+            ImGui::SeparatorText("Levels");
+            ImGui::TextDisabled("Sliders stop short of adjacent levels.");
+            for (std::size_t i = 0; i < levels.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                const double lo = range.lo, hi = range.hi;
+                const double lower = i ? std::max(lo, std::nextafter(levels[i - 1], INFINITY)) : lo;
+                const double upper = i + 1 < levels.size() ? std::min(hi, std::nextafter(levels[i + 1], -INFINITY)) : hi;
+                double value = levels[i];
+                const bool enabled = range.found && lower <= upper && lo < hi;
+                ImGui::BeginDisabled(!enabled);
+                if (level_slider(value, lo, hi) && enabled) {
+                    value = std::clamp(value, lower, upper);
+                    if (value != levels[i]) {
+                        auto next = levels.get();
+                        next[i] = value;
+                        sink(IsosurfaceLevelsEdit{index, std::move(next)});
+                    }
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(levels.size() == 1);
+                if (ImGui::Button("Remove")) {
+                    auto next = levels.get();
+                    next.erase(next.begin() + static_cast<std::ptrdiff_t>(i));
+                    sink(IsosurfaceLevelsEdit{index, std::move(next)});
+                }
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            ImGui::BeginDisabled(!add);
+            if (ImGui::Button("Add level") && add) {
+                auto next = levels.get();
+                next.insert(std::lower_bound(next.begin(), next.end(), *add), *add);
+                sink(IsosurfaceLevelsEdit{index, std::move(next)});
+            }
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+
+        void draw_isosurface_tab(DataPanelState& st, FigureEditBox& edit_box, int idx, int index,
+                                 const IsosurfacePlot& p, const OpSink& sink) {
+            const auto& range = isosurface_field_range(p);
+            ImGui::Text("Grid: %zu x %zu x %zu", p.x.size(), p.y.size(), p.z.size());
+            if (range.found) ImGui::Text("Value range: %.6g to %.6g", range.lo, range.hi);
+            else ImGui::TextDisabled("No finite values");
+            const auto drawn = object_shown(p) ? isosurface_levels(p) : std::vector<IsosurfaceLevel>{};
+            auto it = drawn.begin();
+            for (double level : p.levels) {
+                if (it != drawn.end() && it->level == level) {
+                    ImGui::Text("%.6g: %zu triangles", level, it->mesh->face_count());
+                    ++it;
+                } else {
+                    ImGui::TextDisabled("%.6g: 0 triangles drawn (%s)", level, object_shown(p) ? "masked" : "hidden");
+                }
+            }
+            if (!section("Appearance", true)) return;
+            auto& o = st.isosurfaces_local[static_cast<std::size_t>(index)];
+            auto push = [&] {
+                edit_box.update3d(idx, [&](AxesEdit3D& e) {
+                    for (auto er = e.isosurfaces.rbegin(); er != e.isosurfaces.rend(); ++er)
+                        if (er->plot_index == index) {
+                            er->opts = o;
+                            return;
+                        }
+                    e.isosurfaces.push_back({index, o});
+                });
+            };
+            visible_toggle(o.visible, push);
+            zorder_row(o, push);
+            name_and_key(st, o, push);
+            if (ImGui::Checkbox("Colour by level", &o.colormap)) push();
+            if (o.colormap && o.show_legend && !o.name.empty())
+                ImGui::TextDisabled("Coloured by level, so no key is drawn.");
+            if (ImGui::Checkbox("Colorbar", &o.colorbar)) push();
+            if (!o.colormap && o.colorbar) ImGui::TextDisabled("Flat colour, so no bar is drawn.");
+            if (begin_field_table("iso")) {
+                if (!o.colormap) {
+                    field_row("Color");
+                    if (color_swatch("##color", *o.color)) push();
+                } else {
+                    field_row("Colormap");
+                    if (colormap_combo("##cmap", o.cmap)) push();
+                    field_row("vmin");
+                    if (drag_float("##vmin", &o.vmin, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push();
+                    field_row("vmax");
+                    if (drag_float("##vmax", &o.vmax, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push();
+                    const auto vc = isosurface_coloring(p, o);
+                    norm_rows("ison", o, push, vc.vmin, vc.vmax);
+                }
+                field_row("Alpha");
+                if (drag_float("##alpha", &o.alpha, 0.0f, 1.0f, 0.005f, "%.2f")) push();
+                field_row("Shading");
+                if (drag_float("##shade", &o.shading, 0.0f, 1.0f, 0.005f, "%.2f")) push();
+                end_field_table();
+            }
+            if (o.colormap && o.vmin == o.vmax)
+                ImGui::TextDisabled("vmin == vmax: coloured over the field's own range.");
+            draw_levels(p, index, sink);
+        }
+
         // A mesh's topology, read only (editing it would re-mesh). Shown so the face
         // count can be checked. `face(f, a, b, c)` names face f's vertices.
         template <class Face>
@@ -2697,8 +2869,7 @@ namespace sextant {
         // (plane index -1).
         const RenderSnapshot* cur2d = cur->snap2d() ? selected_layer(ctx.selection, *cur) : nullptr;
         const RenderSnapshot3D* cur3d = cur->snap3d();
-        const bool has_isosurfaces = cur3d && !cur3d->isosurfaces.empty();
-        if (cur3d && !has_isosurfaces && cur3d->planes.empty() && cur3d->bars3d.empty() && cur3d->surfaces.empty()
+        if (cur3d && cur3d->isosurfaces.empty() && cur3d->planes.empty() && cur3d->bars3d.empty() && cur3d->surfaces.empty()
             && cur3d->scatter3d.empty() && cur3d->lines3d.empty()
             && cur3d->surface_tri.empty() && cur3d->texts.empty() && cur3d->quivers3d.empty()) {
             ImGui::TextDisabled("3D axes: no plot data.");
@@ -2716,9 +2887,8 @@ namespace sextant {
                                     : collect_plot_data_tables(*cur3d);
         // A 3D slot with a plane always has something to show (the plane's tab).
         const std::size_t nplanes = cur3d ? cur3d->planes.size() : 0;
-        if (has_isosurfaces) ImGui::TextDisabled("Isosurface data is read-only.");
         if (tables.empty() && nplanes == 0) {
-            if (!has_isosurfaces) ImGui::TextDisabled("This axes has no plot objects.");
+            ImGui::TextDisabled("This axes has no plot objects.");
             return requests;
         }
         const std::vector<DataPanelTab> tabs = data_panel_tabs(tables, nplanes);
@@ -2815,6 +2985,11 @@ namespace sextant {
                         return cur3d && t.plot_index >= 0 && k < v.size() ? &v[k] : nullptr;
                     };
                     const OpSink sink = sink_for(t);
+                    if (t.kind == PlotKind::Isosurface) {
+                        draw_isosurface_tab(st, edit_box, idx, t.plot_index, *obj(cur3d->isosurfaces), sink);
+                        ImGui::EndTabItem();
+                        continue;
+                    }
                     if (t.text) {
                         // A form, not a table.
                         draw_text_tab(st, edit_box, idx, is3d, t);

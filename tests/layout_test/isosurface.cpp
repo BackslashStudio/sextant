@@ -2,6 +2,8 @@
 #include "layout_test.h"
 #include "isosurface.h"
 #include "figure_impl.h"
+#include "hint.h"
+#include "renderer/surface_tri.h"
 
 #include <array>
 #include <map>
@@ -334,6 +336,54 @@ namespace lt {
             check(point.tri.empty() && point.positions.empty(), "tet: a point contact leaves no collapsed face or stray vertex");
         }
 
+        void grid_pick() {
+            auto fig = Figure::create();
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            const double axis[]{-1, 1}, levels[]{-0.5, 0.25};
+            // f = -z. Looking down, the negative level hides the positive one.
+            const double field[]{1, -1, 1, -1, 1, -1, 1, -1};
+            ax->isosurface(axis, axis, axis, field, levels);
+            const auto id = ax->last_object();
+            const auto location = ax->find_object(id);
+            auto fs = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+            auto& scene = *fs.axes[0].snap3d();
+            auto& p = scene.isosurfaces[0];
+            const auto drawn = isosurface_levels(p);
+            Transform3D tf;
+            tf.xmin = tf.ymin = tf.zmin = -2;
+            tf.xmax = tf.ymax = tf.zmax = 2;
+            Camera3D cam;
+            cam.elevation = 90;
+            cam.projection = Projection::Orthographic;
+            const Projector3D proj(tf, cam, {0, 0, 400, 400}, 0.1f);
+            const auto q = proj.project(0.95, 0.98, 0);
+            const auto hit = find_pick3d(scene, proj, q.x, q.y);
+            check(hit && hit->kind == PickKind::Isosurface && location && location->index == 0 &&
+                  location->kind == hit->kind &&
+                  pick_object_id(scene, hit->kind, hit->object) == id && hit->element == 0 &&
+                  format_pick3d(scene, *hit) == "x=1, y=1, z=0.5, level=-0.5",
+                  "pick: the front level's index, object and nearest vertex, not the cursor");
+            const auto miss = proj.project(1.2, 0, 0);
+            check(!find_pick3d(scene, proj, miss.x, miss.y), "pick: outside both sheets misses");
+            p.opts.colormap = true;
+            p.opts.norm = ColorNorm::log();
+            const auto back = find_pick3d(scene, proj, q.x, q.y);
+            check(back && back->element == 1 && format_pick3d(scene, *back) == "x=1, y=1, z=-0.25, level=0.25",
+                  "pick: log masking exposes the back sheet without renumbering it");
+            p.opts.visible = false;
+            check(!find_hint3d(scene, proj, q.x, q.y) && drawn.size() == 2 && p.meshes->extractions == 2,
+                  "pick: hidden sheets miss and hovering reuses both drawn meshes");
+
+            ax->set_isosurface_options(0, {.colormap = true, .name = "field", .alpha = 0.4f, .shading = 0.8f});
+            const auto yaml = fig->style_yaml();
+            ax->set_isosurface_options(0, {}).set_isosurface_levels(0, std::span(levels).last(1));
+            check(fig->apply_style_yaml(yaml).empty() && ax->isosurface_options(0).colormap &&
+                  ax->isosurface_options(0).name == "field" && ax->isosurface_options(0).alpha == 0.4f &&
+                  ax->isosurface_options(0).shading == 0.8f &&
+                  ax->isosurface_data(0).levels == std::vector<double>{0.25},
+                  "style: appearance round-trips without restoring the level list");
+        }
+
         void grid_object() {
             auto fig = Figure::create();
             auto ax = fig->add_subplot3d(1, 1, 1);
@@ -393,7 +443,7 @@ namespace lt {
             ImGuiContext* ctx = ImGui::CreateContext();
             ImGui::SetCurrentContext(ctx);
             auto& io = ImGui::GetIO();
-            io.DisplaySize = ImVec2(500, 300);
+            io.DisplaySize = ImVec2(500, 800);
             io.IniFilename = nullptr;
             io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
             io.Fonts->AddFontDefault();
@@ -403,6 +453,11 @@ namespace lt {
             ImGui::NewFrame();
             ImGui::SetNextWindowSize(io.DisplaySize);
             ImGui::Begin("Data");
+            draw_data_panel(panel, st.data); // settle the tab bar before logging its contents
+            ImGui::End();
+            ImGui::Render();
+            ImGui::NewFrame();
+            ImGui::Begin("Data");
             ImGui::LogToBuffer();
             draw_data_panel(panel, st.data);
             const std::string text = ctx->LogBuffer.c_str();
@@ -410,8 +465,12 @@ namespace lt {
             ImGui::End();
             ImGui::Render();
             ImGui::DestroyContext(ctx);
-            check(text.find("Isosurface") != std::string::npos && text.find("read-only") != std::string::npos &&
-                  text.find("no plot") == std::string::npos, "grid: Data panel identifies read-only isosurfaces");
+            check(text.find("Grid: 2 x 2 x 2") != std::string::npos &&
+                  text.find("Value range: -1 to 1") != std::string::npos &&
+                  text.find("-0.5: 8 triangles") != std::string::npos &&
+                  text.find("0.5: 8 triangles") != std::string::npos &&
+                  text.find("Colour by level") != std::string::npos && text.find("Add level") != std::string::npos,
+                  "grid: Data tab reports the grid, field range and both sheet sizes above Appearance");
         }
 
         Color plasma(double t) {
@@ -515,8 +574,8 @@ namespace lt {
             const std::vector<double> v{1, 1, 1, 1, -1, -1, -1, -1}, levels{-0.5, 0.5};
             ax->isosurface(axis, axis, axis, v, levels, {.color = Color::Red, .shading = 1});
             const auto first = snapshot();
-            grid_panel(first);
             const auto original = draw(first);
+            grid_panel(first);
             check(renderer.isosurface_extractions() == 2, "grid: two levels extracted on first draw");
             ax->set_isosurface_visible(0, false);
             check(render_differs(original, cold()), "grid: visible sheets paint the frame");
@@ -695,6 +754,7 @@ namespace lt {
 
     void test_isosurface() {
         grid_object();
+        grid_pick();
         level_colors();
         translucent_shells();
         grid_render();

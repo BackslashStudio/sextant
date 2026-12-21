@@ -206,18 +206,10 @@ namespace sextant {
         return static_cast<float>(std::clamp(1.0 - shading * (1.0 - light), 0.0, 1.0));
     }
 
-    bool surface_tri_ray_hit(const SurfaceTriPlot& s, std::size_t f,
+    static bool mesh_ray_hit(const auto& s, const std::size_t vi[3],
                              const Projector3D& proj, float px, float py,
-                             float& depth, std::size_t& vertex,
-                             const ValueColoring* vc) {
-        if (f >= s.face_count()) return false;
+                             float& depth, std::size_t& vertex) {
         const Transform3D& tf = proj.transform();
-
-        std::size_t vi[3] = {0, 0, 0};
-        s.face_verts(f, vi[0], vi[1], vi[2]);
-        if (vc)
-            for (const std::size_t v: vi)
-                if (vc->masks(s.color_at(v))) return false;
         Vec3 b[3];
         for (int c = 0; c < 3; ++c) {
             const Vec3 p = s.vertex(vi[c]);
@@ -246,6 +238,25 @@ namespace sextant {
         vertex = vi[best];
         depth = proj.project_box(hit).depth;
         return true;
+    }
+
+    bool surface_tri_ray_hit(const SurfaceTriPlot& s, std::size_t f,
+                             const Projector3D& proj, float px, float py,
+                             float& depth, std::size_t& vertex, const ValueColoring* vc) {
+        if (f >= s.face_count()) return false;
+        std::size_t vi[3]{};
+        s.face_verts(f, vi[0], vi[1], vi[2]);
+        if (vc)
+            for (const std::size_t v: vi)
+                if (vc->masks(s.color_at(v))) return false;
+        return mesh_ray_hit(s, vi, proj, px, py, depth, vertex);
+    }
+
+    bool surface_tri_ray_hit(const IsosurfaceMesh& s, std::size_t f,
+                             const Projector3D& proj, float px, float py,
+                             float& depth, std::size_t& vertex) {
+        if (f >= s.face_count()) return false;
+        return mesh_ray_hit(s, s.tri.data() + 3 * f, proj, px, py, depth, vertex);
     }
 
     namespace {

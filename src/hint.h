@@ -121,6 +121,7 @@ struct PickHit {
     double      value = 0.0;
     std::size_t vertex = 0;
     bool        area = false; // a contourf's band (a contour's line is a point hit)
+    Vec3        iso_vertex{}; // nearest vertex on level `element`; the mesh may have expired
 };
 
 // The 2D kinds hit by the area they cover rather than at a point.

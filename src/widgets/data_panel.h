@@ -19,6 +19,9 @@ namespace sextant {
     // otherwise.
     std::vector<BoundCellEdit> draw_data_panel(FigureContext& ctx, DataPanelState& st);
 
+    // Initial boundaries when switching to a boundary norm without a usable list.
+    std::vector<double> seed_norm_bounds(double lo, double hi);
+
     // One Data-panel tab: a plot object's table (`table` indexes
     // collect_plot_data_tables()) or a plane (`table == -1`, `plane` its index).
     // Every plane gets a tab, placed before its objects' tabs.

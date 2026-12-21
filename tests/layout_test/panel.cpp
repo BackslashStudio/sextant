@@ -5,6 +5,7 @@
 #include "figure_impl.h"
 #include "widgets/panel_widgets.h"
 #include "style_file.h"
+#include "renderer/surface_tri.h"
 
 namespace lt {
     // The Cosmetic panel in a null-backend ImGui frame: a 3D slot must seed the
@@ -1265,6 +1266,209 @@ namespace lt {
               "Data: merging a later offset must not revive alpha rejected by a placement setter");
     }
 
+    static void test_panel_norm_bounds() {
+        using namespace sextant;
+        check(seed_norm_bounds(0, 1) == std::vector<double>{0, 0.2, 0.4, 0.6, 0.8, 1} &&
+              seed_norm_bounds(10, 0) == std::vector<double>{0, 2, 4, 6, 8, 10},
+              "Norm: ordinary and reversed ranges keep their six default boundaries");
+        std::vector<double> original;
+        for (int i = 0; i <= 5; ++i) original.push_back(3.0 * i / 5.0);
+        check(seed_norm_bounds(0, 3) == original,
+              "Norm: [0, 3] multiplies before dividing, preserving the exact original boundaries");
+        const auto wide = seed_norm_bounds(-1e308, 1e308);
+        check(wide.size() == 6 && wide.front() == -1e308 && wide.back() == 1e308 && norm_bounds_ok(wide),
+              "Norm: an overflowing span still gives six finite increasing boundaries");
+        const double hi = std::nextafter(1.0, 2.0);
+        const double largest = std::numeric_limits<double>::max();
+        const auto scaled = seed_norm_bounds(0, largest);
+        check(scaled.size() == 6 && scaled.back() == largest && norm_bounds_ok(scaled),
+              "Norm: a finite span can still overflow when multiplied by the boundary index");
+        check(seed_norm_bounds(1, hi) == std::vector<double>{1, hi} &&
+              norm_bounds_ok(seed_norm_bounds(largest, largest)),
+              "Norm: adjacent and constant extreme fields seed usable boundaries");
+    }
+
+    static void test_isosurface_replay() {
+        using namespace sextant;
+        RenderSnapshot3D sequential;
+        sequential.isosurfaces.emplace_back().opts.color = Color::Red;
+        auto merged = sequential;
+        AxesEdit3D panel, file;
+        panel.isosurfaces.push_back({0, IsosurfaceOptions{.color = Color::Blue}});
+        file.isosurfaces.push_back({0, IsosurfaceOptions{.alpha = 0.25f}});
+        apply_axes3d_edit(sequential, panel);
+        apply_axes3d_edit(sequential, file);
+        merge_style_edits(panel, file);
+        apply_axes3d_edit(merged, panel);
+        const auto& expected = sequential.isosurfaces[0].opts;
+        const auto& actual = merged.isosurfaces[0].opts;
+        check(expected.color && expected.color->b == Color::Blue.b && expected.alpha == 0.25f &&
+              actual.color && actual.color->b == expected.color->b &&
+              actual.alpha == expected.alpha, "Levels: a partial import keeps the panel colour on replay");
+
+        // Only adjacent replacements of the same selection may collapse.
+        FigureEditBox box;
+        auto send = [&](ObjectId id, unsigned long long seen, double value) {
+            IsosurfaceLevelsEdit edit{0, std::vector<double>{value}};
+            edit.id = id;
+            edit.seen = seen;
+            box.update3d(0, [&](AxesEdit3D& e) { e.plot_ops.push_back(edit); });
+            box.load_and_clear_journaled();
+        };
+        send(1, 7, 1);
+        send(1, 7, 2);
+        send(2, 7, 3);
+        send(1, 7, 4);
+        send(1, 8, 5);
+        const auto journal = box.take_journal();
+        if (!journal || journal->per_axes.size() != 1) {
+            check(false, "Levels: the journal contains the edited slot");
+            return;
+        }
+        const auto& ops = journal->per_axes[0].second;
+        check(ops.size() == 4 && std::get<IsosurfaceLevelsEdit>(ops[0]).levels[0] == 2 &&
+              std::get<IsosurfaceLevelsEdit>(ops[1]).id == 2 &&
+              std::get<IsosurfaceLevelsEdit>(ops[2]).seen == 7 && std::get<IsosurfaceLevelsEdit>(ops[3]).seen == 8,
+              "Levels: journal never merges across another object or a setter");
+    }
+
+    static void test_isosurface_slider() {
+        using namespace sextant;
+        auto fig = Figure::create();
+        auto ax = fig->add_subplot3d(1, 1, 1);
+        const double axis[]{-1, 1}, field[]{-2, 6, -2, 6, -2, 6, -2, 6};
+        const std::vector<double> levels{1, 3};
+        ax->isosurface(axis, axis, axis, field, levels, {.vmin = 1, .vmax = 3});
+        auto& fi = detail::FigureAccess::impl(*fig);
+        const auto start = fi.host_frame();
+        const auto& original = start->axes[0].snap3d()->isosurfaces[0];
+        const auto before = isosurface_levels(original);
+        FigureWindowState st;
+        ImGuiContext* ctx = ImGui::CreateContext();
+        ImGui::SetCurrentContext(ctx);
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(560, 900);
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.Fonts->AddFontDefault();
+        FigureEdits gesture;
+        auto drain = [&] {
+            FigureEdits delta;
+            auto snap = fi.host_frame(&delta);
+            compose_inverse(gesture, delta);
+            return snap;
+        };
+        // The last row is Add, immediately below the last slider and Remove.
+        float add_y = 0, last_y = 0;
+        auto drawn = before;
+        auto frame = [&](float x, float y, bool down) {
+            const auto current = drain();
+            // The window renderer holds the drawn sheets through the panel pass.
+            drawn = isosurface_levels(current->axes[0].snap3d()->isosurfaces[0]);
+            io.MousePos = ImVec2(x, y);
+            io.MouseDown[0] = down;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(520, 860));
+            draw_data_window(*current, fi.edit_box, st);
+            add_y = ImGui::FindWindowByName("Data")->DC.CursorMaxPos.y - ImGui::GetFrameHeight() / 2;
+            last_y = add_y - ImGui::GetFrameHeightWithSpacing();
+            ImGui::Render();
+        };
+        auto click = [&](float x, float y) {
+            gesture = {};
+            frame(x, y, true);
+            frame(x, y, false);
+            drain();
+            return gesture;
+        };
+        frame(0, 0, false);
+        frame(0, 0, false);
+        const auto add = click(25, add_y);
+        fi.apply_edits_and_publish();
+        const auto more = ax->isosurface_data(0).levels;
+        check(!add.empty() && more.size() == 3 && more[0] >= -2 && more[2] <= 6 &&
+              more[0] < more[1] && more[1] < more[2] && std::ranges::includes(more, levels),
+              "Levels: Add inserts a distinct level in the field range");
+        fi.apply_edits(add);
+        fi.apply_edits_and_publish();
+        const auto remove = click(470, last_y);
+        fi.apply_edits_and_publish();
+        check(!remove.empty() && ax->isosurface_data(0).levels == std::vector<double>{1},
+              "Levels: Remove deletes the selected sheet");
+        frame(0, 0, false);
+        check(click(470, last_y).empty() && !fi.edit_box.has_journal(),
+              "Levels: Remove is disabled for the sole remaining level");
+        fi.apply_edits(remove);
+        fi.apply_edits_and_publish();
+        check(ax->isosurface_data(0).levels == levels, "Levels: undo restores the removed sheet");
+        frame(0, 0, false);
+
+        // A gesture spans many snapshots without a caller refresh. The colour
+        // range ends at 3; only a slider over the field can reach 6.
+        gesture = {};
+        for (float x = 280; x <= 520; x += 20) frame(x, last_y, true);
+        frame(520, last_y, false);
+        const auto end = drain();
+        const auto journal = fi.edit_box.take_journal();
+        check(end->axes[0].snap3d()->isosurfaces[0].levels.get() == std::vector<double>{1, 6} &&
+              journal && journal->per_axes.size() == 1 && journal->per_axes[0].second.size() == 1 &&
+              std::get<IsosurfaceLevelsEdit>(journal->per_axes[0].second[0]).levels[1] == 6,
+              "Levels: one journal entry retains the last frame at the field maximum");
+        check(gesture.per_axes3d.size() == 1 && gesture.per_axes3d[0].second.plot_ops.size() == 1,
+              "Levels: one inverse for a multi-frame drag");
+        fi.apply_edits(gesture);
+        check(fi.host_frame()->axes[0].snap3d()->isosurfaces[0].levels.get() == levels,
+              "Levels: gesture undo restores the pre-drag selection");
+        fi.apply_edits_and_publish();
+        const auto count = original.meshes->extractions;
+        const auto undo = click(10, last_y);
+        const auto changed = fi.host_frame();
+        const auto& edited = changed->axes[0].snap3d()->isosurfaces[0];
+        const auto after = isosurface_levels(edited);
+        const std::vector<double> clamped{1, std::nextafter(1.0, 3.0)};
+        check(!undo.empty() && edited.levels.get() == clamped,
+              "Levels: dragging through a neighbour stops one double short");
+        check(edited.data_stamp == original.data_stamp && &edited.values.get() == &original.values.get() &&
+              edited.meshes == original.meshes && edited.meshes->extractions == count + 1 && after.size() == 2 &&
+              before[0].mesh == after[0].mesh && before[1].mesh != after[1].mesh,
+              "Levels: only the moved sheet is extracted, without copying the field");
+        fi.apply_edits_and_publish();
+        check(ax->isosurface_data(0).levels == clamped, "Levels: slider edit replays on the live axes");
+        auto redo = fi.apply_edits(undo);
+        fi.apply_edits_and_publish();
+        check(!redo.empty() && ax->isosurface_data(0).levels == levels, "Levels: undo restores both levels");
+        fi.apply_edits(redo);
+        const double newer[]{2};
+        ax->set_isosurface_levels(0, newer);
+        fi.apply_edits_and_publish();
+        check(ax->isosurface_data(0).levels == std::vector<double>{2},
+              "Levels: a later levels setter wins over a pending edit, even on the same field");
+
+        ax->set_isosurface_levels(0, levels);
+        fi.apply_edits_and_publish();
+        frame(0, 0, false);
+        frame(470, last_y, true);
+        const std::vector<double> replacement{2, 4};
+        ax->set_isosurface_levels(0, replacement);
+        fi.apply_edits_and_publish();
+        frame(470, last_y, false);
+        fi.apply_edits_and_publish();
+        check(ax->isosurface_data(0).levels == replacement,
+              "Levels: a setter cancels a held Remove before release");
+
+        const double a = 1, b = std::nextafter(a, 2.0);
+        const double tight[]{a, b, a, b, a, b, a, b};
+        const double full[]{a, b};
+        ax->set_isosurface_data(0, axis, axis, axis, tight).set_isosurface_levels(0, full);
+        fi.apply_edits_and_publish();
+        frame(0, 0, false);
+        check(click(25, add_y).empty() && click(10, last_y).empty() && !fi.edit_box.has_journal(),
+              "Levels: adjacent doubles fill the range; neither Add nor dragging through can duplicate one");
+        ImGui::DestroyContext(ctx);
+        ImGui::SetCurrentContext(nullptr);
+    }
+
     // A 3D object's controls live in its Data-panel tab: every plane gets a tab
     // (even empty, in order), each tab's edit reaches the right lane and index,
     // and scratch copies re-seed on an object-count change without the Cosmetic
@@ -1280,6 +1484,9 @@ namespace lt {
         test_import_drag_merge();
         test_partial_style_merge();
         test_plane_placement_merge();
+        test_panel_norm_bounds();
+        test_isosurface_replay();
+        test_isosurface_slider();
 
         // ---- The tab list: a bar grid on the axes, nothing on plane 0, two
         // objects on plane 1, nothing on plane 2.

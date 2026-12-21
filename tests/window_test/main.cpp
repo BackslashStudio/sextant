@@ -1094,6 +1094,30 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
     savefig_and_check_memory(fig, "test_surface_tri");
 }
 
+// Drag the first slider in Data > Levels: the inner shell changes radius,
+// the outer shell and the box stay put. Drag right past the other slider:
+// the levels stay ordered. The export and read-back should follow the edit.
+static void test_isosurface() {
+    auto fig = sextant::Figure::create({.width = 680, .height = 760,
+        .title = "sextant - isosurface", .panel_width = 360});
+    auto ax = fig->add_subplot3d(1, 1, 1);
+    std::vector<double> axis, field;
+    for (int i = -10; i <= 10; ++i) axis.push_back(i / 10.0);
+    for (double x : axis)
+        for (double y : axis)
+            for (double z : axis) field.push_back(x*x + y*y + z*z);
+    const double levels[]{0.2, 0.85};
+    ax->isosurface(axis, axis, axis, field, levels, {.colormap = true, .cmap = sextant::Colormap::Plasma,
+        .vmax = 1, .name = "radius squared", .alpha = 0.5f});
+    ax->set_title("Data > Levels: drag the inner shell");
+    fig->show(true);
+    if (fig->is_open()) fig->refresh(); // drain panel edits before caller-side export and read-back
+    savefig_and_check_memory(fig, "test_isosurface");
+    std::printf("Isosurface levels:");
+    for (double level : ax->isosurface_data(0).levels) std::printf(" %.8g", level);
+    std::printf("\n");
+}
+
 // 3. Non-blocking show — window runs in background while main thread continues
 [[maybe_unused]] static void part_nonblocking() {
     constexpr int N = 100;
@@ -4424,6 +4448,7 @@ int main(int argc, char** argv) {
         {"bar3d", test_bar3d},
         {"surface", test_surface},
         {"surface_tri", test_surface_tri},
+        {"isosurface", test_isosurface},
         {"line3d", test_line3d},
         {"scatter3d", test_scatter3d},
         {"norm3d", test_norm3d},
