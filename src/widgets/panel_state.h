@@ -349,6 +349,9 @@ namespace sextant {
         std::vector<Line3DOptions> line3d_local;
         std::vector<SurfaceTriOptions> surface_tri_local;
         std::vector<IsosurfaceOptions> isosurfaces_local, isosurface_tets_local;
+        std::vector<VolumeOptions> volumes_local;
+        int opacity_drag = -1, opacity_popup = -1;
+        VolumeOpacity opacity_input;
         std::vector<TextStyle> texts_local;
         std::vector<Quiver3DOptions> quiver3d_local;
         std::vector<Seed> scene_seeds;   // kind by kind

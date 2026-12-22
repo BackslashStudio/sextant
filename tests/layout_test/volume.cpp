@@ -9,9 +9,12 @@
 #include "render_frame.h"
 #include "renderer/fbo_readback.h"
 #include "renderer/volume.h"
+#include "widgets/volume_curve.h"
 #include "window_broker.h"
 
 #include <array>
+#include <cfloat>
+#include <numeric>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -1080,6 +1083,15 @@ namespace lt {
             ax->set_volume_options(0, o);
             check(render_differs(before, bench.draw(*fig)) && bench.data.volume_uploads() == uploads,
                   "volume: range, norm and curve edits upload no field");
+            auto& fi = detail::FigureAccess::impl(*fig);
+            const auto snap = fi.host_frame();
+            o.opacity = {{0.2, 0.8f}, {0.5, 0.05f}};
+            fi.edit_box.update3d(snap->axes[0].slot.index, [&](AxesEdit3D& e) { e.volumes.push_back({0, o}); });
+            fi.host_frame();
+            fi.apply_edits_and_publish();
+            bench.draw(*fig);
+            check(ax->volume_options(0).opacity == o.opacity && bench.data.volume_uploads() == uploads,
+                  "volume: a replayed panel curve keeps the uploaded field");
             auto values = base.field.values;
             std::ranges::reverse(values);
             ax->set_volume_data(0, values);
@@ -1312,9 +1324,111 @@ namespace lt {
             check(throws([&] { ax->set_volume_options(0, long_curve); }) && ax->volume_options(0).opacity.size() == 16384,
                   "volume: a refused curve leaves a maximum-size curve intact");
         }
+        void histogram_sampling() {
+            using namespace volume_curve;
+            constexpr std::size_t budget = 256 * 512, depth = 513;
+            std::vector<std::size_t> indices, repeat;
+            sample_indices(budget * depth, [&](std::size_t i) { indices.push_back(i); });
+            sample_indices(budget * depth, [&](std::size_t i) { repeat.push_back(i); });
+            std::array<bool, depth> slices{};
+            bool stratified = indices.size() == budget;
+            for (std::size_t j = 0; j < indices.size(); ++j) {
+                stratified &= indices[j] / depth == j;
+                slices[indices[j] % depth] = true;
+            }
+            check(stratified && indices == repeat && std::ranges::all_of(slices, [](bool b) { return b; }),
+                  "volume histogram: deterministic samples cover every z slice of a 256 x 512 x 513 grid");
+            indices.clear();
+            sample_indices(budget + 17, [&](std::size_t i) { indices.push_back(i); });
+            bool exact = indices.size() == budget;
+            for (std::size_t j = 0; j < indices.size(); ++j)
+                exact &= indices[j] >= j + j * 17 / budget && indices[j] < j + 1 + (j + 1) * 17 / budget;
+            check(exact, "volume histogram: one sample in each stratum even when the count does not divide evenly");
+        }
+
+        void curve_editor() {
+            using namespace volume_curve;
+            const auto log = ColorNorm::log();
+            const auto two = ColorNorm::two_slope(2);
+            const auto bands = ColorNorm::boundaries({1, 2, 100});
+            const ValueColoring vc(1, 100, log), split(0, 10, two), steps(0, 1, bands);
+            check(std::abs(position(vc, 10) - 0.5) < 1e-12 && std::abs(value_at(vc, 0.5) - 10) < 1e-12 &&
+                  !std::isfinite(position(vc, -1)), "volume curve: log coordinates and masking");
+            check(position(split, 6) == 0.75 && value_at(split, 0.25) == 1 && position(steps, 51) == 0.75 &&
+                  value_at(steps, 0.25) == 1.5, "volume curve: straight through two-slope and unequal bands");
+            check(bar_color_index(steps, Colormap::Twilight, 0.75) == 0 &&
+                  bar_color_index(steps, Colormap::Viridis, 0.75) == 255,
+                  "volume histogram: the last boundary band wraps only on a cyclic map");
+            const ValueColoring wide(-DBL_MAX, DBL_MAX);
+            check(position(wide, 0) == 0.5 && value_at(wide, 0.5) == 0, "volume curve: finite extreme range");
+            const Points outside{{-1, 0}, {3, 1}};
+            const auto clipped = visible_curve(outside, {1, 0});
+            check(clipped.size() == 2 && clipped.front() == VolumeOpacity{0, 0.5f} &&
+                  clipped.back() == VolumeOpacity{1, 0.25f}, "volume curve: clip segments through reversed limits");
+            const auto masked = visible_curve(Points{{-2, 0}, {-1, 1}}, vc);
+            check(masked.front().alpha == 1 && masked.back().alpha == 1,
+                  "volume curve: with no positive point log uses the last opacity");
+            const auto flat = visible_curve(Points{{0, 0}, {10, 1}}, {5, 5});
+            check(flat.front().alpha == 0.5f && flat.back().alpha == 0.5f,
+                  "volume curve: evaluate the curve at the field's only value");
+            auto points = ramp(vc);
+            check(points == std::vector<VolumeOpacity>{{1, 0}, {100, 0.3f}} &&
+                  ramp({3, 3}).size() == 1 && ramp({3, 1}).front().alpha == 0.3f,
+                  "volume curve: default, constant and descending ranges");
+            check(insert(points, {10, 0.5f}) && !insert(points, {10, 1}) && !insert(points, {NAN, 0}) &&
+                  !insert(points, {20, 1.5f}), "volume curve: reject duplicate and invalid insertions");
+            check(hit(points, vc, 0.51, 0.5, 0.02, 0.03) == 1 && hit(points, vc, 0.51, 0.6, 0.02, 0.03) == -1,
+                  "volume curve: hit within a handle only");
+            check(move_point(points, 1, {100, 2}) && points[1] == VolumeOpacity{std::nextafter(100., 1.), 1} &&
+                  move_point(points, 1, {0, -1}) && points[1] == VolumeOpacity{std::nextafter(1., 100.), 0},
+                  "volume curve: stop one double from neighbours and clamp alpha");
+            check(!move_point(points, 1, {NAN, 1}) && !move_point(points, 1, {2, NAN}) &&
+                  !volume_opacity_error(points).message, "volume curve: nonfinite input never damages the curve");
+            check(insert(points, {-10, 0.1f}) && remove_point(points, 0) && points.front().value == 1,
+                  "volume curve: an off-scale point can be removed");
+            points = {{1, 0.5f}};
+            check(remove_point(points, 0) && points.empty() && !remove_point(points, 0),
+                  "volume curve: removing the last restores automatic");
+            for (int i = 0; i < 16384; ++i) points.push_back({static_cast<double>(i), 1});
+            check(!insert(points, {20000, 0}) && points.size() == 16384, "volume curve: texture width limit");
+
+            auto fig = Figure::create();
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            const double grid[]{0, 1}, data[]{-1, 0, 1, 10, 10, 100, NAN, INFINITY};
+            ax->volume(grid, grid, grid, data, {.vmin = 1, .vmax = 5});
+            auto& fi = detail::FigureAccess::impl(*fig);
+            const auto start = fi.host_frame();
+            const auto& p = start->axes[0].snap3d()->volumes[0];
+            check(!p.field->histogram && p.field->linear.lo == -1 && p.field->positive.lo == 1 &&
+                  p.field->positive.hi == 100, "volume: both ranges ready without building the panel histogram");
+            const auto& hist = histogram(p);
+            const auto linear = bars(p, {-1, 100}), decades = bars(p, vc);
+            check(std::accumulate(linear.begin(), linear.end(), 0u) == 6 && linear.front() == 2 && linear.back() == 1 &&
+                  decades.front() == 1 && decades[decades.size() / 2] == 2 && decades.back() == 1 &&
+                  std::accumulate(decades.begin(), decades.end(), 0u) == 4,
+                  "volume: histogram ignores nonfinite and counts positive values by decade");
+            ax->set_volume_options(0, {.norm = log});
+            fi.apply_edits_and_publish();
+            check(&histogram(fi.host_frame()->axes[0].snap3d()->volumes[0]) == &hist,
+                  "volume: histogram cached across norm and snapshot changes");
+            ax->set_volume_data(0, std::vector<double>(8, 3));
+            fi.apply_edits_and_publish();
+            const auto next = fi.host_frame();
+            const auto& changed = next->axes[0].snap3d()->volumes[0];
+            check(!changed.field->histogram && bars(changed, {3, 3}).front() == 8,
+                  "volume: a new field builds its own histogram on demand");
+            ax->set_volume_data(0, std::vector<double>{0, 0.25, 0.5, 0.5, 0.5, 0.75, 1, 1e6});
+            fi.apply_edits_and_publish();
+            const auto zoom = bars(fi.host_frame()->axes[0].snap3d()->volumes[0], {0, 1});
+            check(zoom.front() == 1 && zoom[zoom.size() / 2] == 3 && zoom.back() == 1 &&
+                  std::accumulate(zoom.begin(), zoom.end(), 0u) == 7,
+                  "volume: narrow limits still resolve the distribution next to an outlier");
+        }
     } // namespace
 
     void test_volume() {
+        histogram_sampling();
+        curve_editor();
         model();
         picking();
         rendered();

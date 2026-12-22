@@ -12,9 +12,11 @@
 #include "sextant/figure.h"
 #include "tick.h"
 #include "ticker.h"
+#include "volume_validation.h"
 #include "yaml_describe.h"
 #include "yaml_io.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -437,6 +439,39 @@ Node objects_node(const Vec& v) {
     return s;
 }
 
+void volume_opts_read(const Node& n, VolumeOptions& fresh, const VolumeOptions& cur, Issues& is,
+                      const std::string& at) {
+    // A malformed leaf keeps its starting value; an omitted one resets to the default.
+    if (n.find("vmin")) fresh.vmin = cur.vmin;
+    if (n.find("vmax")) fresh.vmax = cur.vmax;
+    if (n.find("opacity")) fresh.opacity = cur.opacity;
+    if (n.find("opacity_depth")) fresh.opacity_depth = cur.opacity_depth;
+    const auto first_issue = is.list.size();
+    read_opts(n, fresh, is, at);
+    if (fresh.norm.kind == ColorNorm::Kind::Boundaries && !norm_bounds_ok(fresh.norm.bounds)) {
+        // A malformed list already has a more specific diagnostic from the leaf reader.
+        const auto path = join(at, "norm.bounds") + ":";
+        if (std::none_of(is.list.begin() + static_cast<std::ptrdiff_t>(first_issue), is.list.end(),
+                         [&](const auto& msg) { return msg.starts_with(path); }))
+            is.add(path + " expected 2 to 16384 finite, strictly increasing boundaries");
+        fresh.norm = cur.norm;
+    }
+    for (auto [key, member] : {std::pair{"vmin", &VolumeOptions::vmin}, std::pair{"vmax", &VolumeOptions::vmax}}) {
+        if (!std::isfinite(fresh.*member)) {
+            is.add(join(at, key) + ": expected a finite number");
+            fresh.*member = cur.*member;
+        }
+    }
+    if (const auto err = volume_opacity_error(fresh.opacity); err.message) {
+        is.add(at_index(join(at, "opacity"), err.index) + ": " + err.message);
+        fresh.opacity = cur.opacity;
+    }
+    if (!valid_opacity_depth(fresh.opacity_depth)) {
+        is.add(join(at, "opacity_depth") + ": expected a finite number above 0");
+        fresh.opacity_depth = cur.opacity_depth;
+    }
+}
+
 template <class Vec, class Edit>
 void objects_read(const Node& n, const Vec& cur, std::vector<Edit>& out, Issues& is, const std::string& at,
                   AppearanceRevision revision) {
@@ -450,6 +485,11 @@ void objects_read(const Node& n, const Vec& cur, std::vector<Edit>& out, Issues&
                    + std::to_string(cur.size()) + "; the rest skipped");
             break;
         }
+        if (dt::is_null(n.seq[i])) continue;
+        if (!n.seq[i].is_map()) {
+            is.add(at_index(at, i) + ": expected a mapping, got " + dt::got(n.seq[i]));
+            continue;
+        }
         using O = std::remove_cvref_t<decltype(cur[i].opts)>;
         O fresh{};
         keep_data(fresh, cur[i].opts);
@@ -457,7 +497,10 @@ void objects_read(const Node& n, const Vec& cur, std::vector<Edit>& out, Issues&
         const Node* fields = &n.seq[i];
         if constexpr (std::is_same_v<O, TextStyle>) fields = fields->find("text");
         if (fields && fields->find("zorder")) zorder_field(fresh) = zorder_field(cur[i].opts);
-        read_opts(n.seq[i], fresh, is, at_index(at, i));
+        if constexpr (std::is_same_v<O, VolumeOptions>)
+            volume_opts_read(n.seq[i], fresh, cur[i].opts, is, at_index(at, i));
+        else
+            read_opts(n.seq[i], fresh, is, at_index(at, i));
         Edit e;
         e.plot_index = static_cast<int>(i);
         e.opts = fresh;
@@ -666,6 +709,7 @@ Node axes3d_node(const A3& d, bool state) {
     list("line3d", d.lines3d);
     list("surface_tri", d.surface_tri);
     list("isosurface", d.isosurfaces);
+    list("volume", d.volumes);
     list("isosurface_tet", d.isosurface_tets);
     list("quiver3d", d.quivers3d);
     list("text", d.texts);
@@ -768,6 +812,7 @@ void axes3d_read(Obj& o, const A3& cur, AxesEdit3D& e) {
     list("line3d", cur.lines3d, e.lines3d);
     list("surface_tri", cur.surface_tri, e.surface_tri);
     list("isosurface", cur.isosurfaces, e.isosurfaces);
+    list("volume", cur.volumes, e.volumes);
     list("isosurface_tet", cur.isosurface_tets, e.isosurface_tets);
     list("quiver3d", cur.quivers3d, e.quivers3d);
     list("text", cur.texts, e.texts);

@@ -4,6 +4,8 @@
 #include "panel_state.h"
 #include "figure_context.h"
 #include "panel_widgets.h"
+#include "volume_curve.h"
+#include "../colormaps.h"
 #include "../color_norm.h"
 #include "../contour_plot.h"
 #include "../edit_box.h"
@@ -999,13 +1001,19 @@ namespace sextant {
         // `lo`..`hi`: the range the norm works over (vmin/vmax, or a 3D
         // field's resolved range when they are equal).
         template<class O, class Push>
-        void norm_rows(const char* id, O& o, Push& push, double lo_range, double hi_range) {
+        void norm_rows(const char* id, O& o, Push& push, double lo_range, double hi_range,
+                       const VolumeField* automatic = nullptr) {
             field_row("Norm");
             static const char* kNorms[] = {"linear", "log", "two-slope", "boundaries"};
             int k = static_cast<int>(o.norm.kind);
             ImGui::PushID(id);
             if (ImGui::Combo("##norm", &k, kNorms, IM_ARRAYSIZE(kNorms))) {
                 o.norm.kind = static_cast<ColorNorm::Kind>(k);
+                if (automatic) {
+                    const auto& range = o.norm.kind == ColorNorm::Kind::Log ? automatic->positive : automatic->linear;
+                    lo_range = range.lo;
+                    hi_range = range.hi;
+                }
                 if (o.norm.kind == ColorNorm::Kind::TwoSlope && !norm_fits(o.norm, lo_range, hi_range))
                     o.norm.center = 0.5f * static_cast<float>(lo_range + hi_range);
                 if (o.norm.kind == ColorNorm::Kind::Boundaries && !norm_bounds_ok(o.norm.bounds))
@@ -2313,6 +2321,175 @@ namespace sextant {
             draw_levels(p, tet ? PlotKind::IsosurfaceTet : PlotKind::Isosurface, index, sink);
         }
 
+        void draw_opacity_graph(const VolumePlot& p, const VolumeOptions& o, const ValueColoring& vc,
+                                const volume_curve::Points& points, ImVec2 origin, ImVec2 size, float radius) {
+            auto* draw = ImGui::GetWindowDrawList();
+            auto xy = [&](double t, float a) {
+                return ImVec2(origin.x + size.x * static_cast<float>(t), origin.y + size.y * (1 - a));
+            };
+            draw->AddRectFilled(origin, xy(1, 0), ImGui::GetColorU32(ImGuiCol_FrameBg));
+            const auto bars = volume_curve::bars(p, vc);
+            const auto peak = std::max(1u, std::ranges::max(bars));
+            const auto* colors = colormaps::get(o.cmap);
+            for (std::size_t i = 0; i < bars.size(); ++i) {
+                const double x = static_cast<double>(i) / bars.size();
+                const double end = static_cast<double>(i + 1) / bars.size();
+                const auto* c = colors + 4 * volume_curve::bar_color_index(vc, o.cmap, (x + end) / 2);
+                const float h = static_cast<float>(bars[i]) / static_cast<float>(peak);
+                draw->AddRectFilled(xy(x, h), xy(end, 0), IM_COL32(c[0], c[1], c[2], 180));
+                draw->AddRectFilled(xy(x, 0), xy(end, -radius / size.y), IM_COL32(c[0], c[1], c[2], 255));
+            }
+            draw->AddLine(xy(0, 0.5f), xy(1, 0.5f), ImGui::GetColorU32(ImGuiCol_Border));
+            const auto ink = ImGui::GetColorU32(ImGuiCol_Text);
+            const auto line = volume_curve::visible_curve(points, vc);
+            for (std::size_t i = 1; i < line.size(); ++i) {
+                const auto& a = line[i - 1];
+                const auto& b = line[i];
+                draw->AddLine(xy(a.value, a.alpha), xy(b.value, b.alpha), ink, radius * 0.45f);
+            }
+            for (const auto& point : points) {
+                const double t = volume_curve::position(vc, point.value);
+                if (!(t >= 0 && t <= 1)) continue;
+                const auto center = xy(t, point.alpha);
+                draw->AddCircleFilled(center, radius, ink);
+                draw->AddCircleFilled(center, radius * 0.6f, ImGui::GetColorU32(ImGuiCol_WindowBg));
+            }
+        }
+
+        bool opacity_editor(DataPanelState& st, const VolumePlot& p, VolumeOptions& o) {
+            using namespace volume_curve;
+            const auto vc = volume_coloring(p, o);
+            ImGui::SeparatorText("Opacity");
+            ImGui::TextWrapped("Drag a point. Double-click to add. Right-click to edit or remove.");
+            ImGui::BeginDisabled(o.opacity.empty());
+            const bool reset = ImGui::Button("Reset");
+            ImGui::EndDisabled();
+            if (reset) o.opacity.clear();
+            // The two virtual handles become explicit only on a successful edit.
+            Points automatic;
+            if (o.opacity.empty()) automatic = ramp(vc);
+            auto& points = o.opacity.empty() ? automatic : o.opacity;
+            int open = -1;
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            // The list also reaches coincident, clipped and log-masked handles.
+            if (ImGui::BeginCombo("##points", o.opacity.empty() ? "Default ramp" : "Edit points")) {
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(points.size()));
+                while (clipper.Step()) {
+                    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                        const auto point = points[static_cast<std::size_t>(i)];
+                        char label[80];
+                        std::snprintf(label, sizeof label, "%.17g : %.9g", point.value, point.alpha);
+                        ImGui::PushID(i);
+                        if (ImGui::Selectable(label)) open = i;
+                        ImGui::PopID();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::Text("%.5g to %.5g", value_at(vc, 0), value_at(vc, 1));
+            const float radius = ImGui::GetFontSize() * 0.35f;
+            const ImVec2 extent(std::max(ImGui::GetContentRegionAvail().x, 3 * radius), 7 * ImGui::GetFrameHeight());
+            ImGui::InvisibleButton("##curve", extent);
+            const auto top = ImGui::GetItemRectMin();
+            const ImVec2 origin(top.x + radius, top.y + radius), size(extent.x - 2 * radius, extent.y - 2 * radius);
+            draw_opacity_graph(p, o, vc, points, origin, size, radius);
+            const auto mouse = ImGui::GetMousePos();
+            const double x = (mouse.x - origin.x) / size.x;
+            const float y = 1 - (mouse.y - origin.y) / size.y;
+            bool changed = false;
+            if (ImGui::IsItemHovered()) {
+                const int index = hit(points, vc, x, y, 1.5f * radius / size.x, 1.5f * radius / size.y);
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) st.opacity_drag = index;
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) open = index;
+                if (index >= 0) {
+                    const auto point = points[static_cast<std::size_t>(index)];
+                    ImGui::SetTooltip("Value %.17g\nAlpha %.9g", point.value, point.alpha);
+                } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    changed = insert(points, {value_at(vc, x), std::clamp(y, 0.f, 1.f)});
+                }
+            }
+            if (ImGui::IsItemActive() && st.opacity_drag >= 0 && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+                changed = move_point(points, static_cast<std::size_t>(st.opacity_drag), {value_at(vc, x), y});
+            if (open >= 0) {
+                st.opacity_popup = open;
+                st.opacity_input = points[static_cast<std::size_t>(open)];
+                ImGui::OpenPopup("Edit opacity");
+            }
+            if (ImGui::BeginPopup("Edit opacity")) {
+                auto& input = st.opacity_input;
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+                bool enter = ImGui::InputDouble("Value", &input.value, 0, 0, "%.17g", ImGuiInputTextFlags_EnterReturnsTrue);
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+                enter |= ImGui::InputFloat("Alpha", &input.alpha, 0, 0, "%.9g", ImGuiInputTextFlags_EnterReturnsTrue);
+                const auto i = static_cast<std::size_t>(st.opacity_popup);
+                if (ImGui::Button("Apply") || enter) {
+                    changed = move_point(points, i, input);
+                    ImGui::CloseCurrentPopup();
+                }
+                if (ImGui::Button("Remove")) {
+                    changed = remove_point(points, i);
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
+            if (changed && &points == &automatic) o.opacity = std::move(automatic);
+            return reset || changed;
+        }
+
+        void draw_volume_tab(DataPanelState& st, FigureEditBox& edit_box, int idx, int index, const VolumePlot& p) {
+            ImGui::Text("Grid: %zu x %zu x %zu", p.x.size(), p.y.size(), p.z.size());
+            auto axis = [](const char* label, const CowVec<double>& v) {
+                const auto [lo, hi] = std::minmax(v[0], v[v.size() - 1]);
+                ImGui::Text("%s: %.6g to %.6g", label, lo, hi);
+            };
+            axis("x", p.x);
+            axis("y", p.y);
+            axis("z", p.z);
+            const auto& range = volume_field_range(p);
+            if (range.found) ImGui::Text("Value range: %.6g to %.6g", range.lo, range.hi);
+            else ImGui::TextDisabled("No finite values");
+            if (!section("Appearance", true)) return;
+            auto& o = st.volumes_local[static_cast<std::size_t>(index)];
+            bool changed = false;
+            auto push = [&] { changed = true; };
+            visible_toggle(o.visible, push);
+            zorder_row(o, push);
+            name_and_key(st, o, push);
+            if (ImGui::Checkbox("Colorbar", &o.colorbar)) push();
+            if (begin_field_table("volume")) {
+                field_row("Colormap");
+                if (colormap_combo("##cmap", o.cmap)) push();
+                field_row("vmin");
+                if (drag_float("##vmin", &o.vmin, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push();
+                field_row("vmax");
+                if (drag_float("##vmax", &o.vmax, -FLT_MAX, FLT_MAX, 0.01f, "%.4g")) push();
+                const auto vc = volume_coloring(p, o);
+                norm_rows("vn", o, push, vc.vmin, vc.vmax, o.vmin == o.vmax ? p.field.get() : nullptr);
+                field_row("Alpha");
+                if (drag_float("##alpha", &o.alpha, 0.0f, 1.0f, 0.005f, "%.2f")) push();
+                field_row("Opacity\ndepth");
+                float depth = o.opacity_depth;
+                if (drag_float("##depth", &depth, FLT_MIN, FLT_MAX, 0.001f, "%.4g") && valid_opacity_depth(depth)) {
+                    o.opacity_depth = depth;
+                    push();
+                }
+                end_field_table();
+            }
+            if (o.vmin == o.vmax && o.norm.kind != ColorNorm::Kind::Boundaries)
+                ImGui::TextWrapped("vmin == vmax: using the field's range.");
+            // A data setter can move the automatic handles without changing the options.
+            ImGui::PushID(std::to_string(p.data_stamp).c_str());
+            ImGui::PushID(std::to_string(p.opts_stamp).c_str());
+            ImGui::PushID(std::to_string(p.refresh_stamp).c_str());
+            if (opacity_editor(st, p, o)) push();
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+            if (changed) edit_box.update3d(idx, [&](AxesEdit3D& e) { e.volumes.push_back({index, o}); });
+        }
+
         // A mesh's topology, read only (editing it would re-mesh). Shown so the face
         // count can be checked. `face(f, a, b, c)` names face f's vertices.
         template <class Face>
@@ -2888,7 +3065,7 @@ namespace sextant {
         // (plane index -1).
         const RenderSnapshot* cur2d = cur->snap2d() ? selected_layer(ctx.selection, *cur) : nullptr;
         const RenderSnapshot3D* cur3d = cur->snap3d();
-        if (cur3d && cur3d->isosurfaces.empty() && cur3d->isosurface_tets.empty()
+        if (cur3d && cur3d->volumes.empty() && cur3d->isosurfaces.empty() && cur3d->isosurface_tets.empty()
             && cur3d->planes.empty() && cur3d->bars3d.empty() && cur3d->surfaces.empty()
             && cur3d->scatter3d.empty() && cur3d->lines3d.empty()
             && cur3d->surface_tri.empty() && cur3d->texts.empty() && cur3d->quivers3d.empty()) {
@@ -3004,6 +3181,11 @@ namespace sextant {
                         return cur3d && t.plot_index >= 0 && k < v.size() ? &v[k] : nullptr;
                     };
                     const OpSink sink = sink_for(t, t.data_stamp);
+                    if (t.kind == PlotKind::Volume) {
+                        draw_volume_tab(st, edit_box, idx, t.plot_index, *obj(cur3d->volumes));
+                        ImGui::EndTabItem();
+                        continue;
+                    }
                     if (t.kind == PlotKind::Isosurface) {
                         draw_isosurface_tab(st, edit_box, idx, t.plot_index, *obj(cur3d->isosurfaces), sink);
                         ImGui::EndTabItem();

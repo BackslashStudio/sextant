@@ -464,6 +464,18 @@ std::vector<PlotDataTable> collect_plot_data_tables(const RenderSnapshot3D& snap
         out.push_back(std::move(t));
     }
 
+    for (std::size_t i = 0; i < snap.volumes.size(); ++i) {
+        const auto& p = snap.volumes[i];
+        PlotDataTable t;
+        t.kind = PlotKind::Volume;
+        t.plot_index = static_cast<int>(i);
+        t.data_stamp = p.data_stamp;
+        t.id = p.id;
+        t.label = pick_label(p.opts.name, "volume", t.plot_index);
+        t.rows_fixed = true;
+        out.push_back(std::move(t));
+    }
+
     // Tetrahedra index the points, so only the individual cells can change.
     for (std::size_t i = 0; i < snap.isosurface_tets.size(); ++i) {
         const auto& p = snap.isosurface_tets[i];

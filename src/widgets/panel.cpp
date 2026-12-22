@@ -350,6 +350,7 @@ void sync_scene(DataPanelState& d, const RenderSnapshot3D& sn, bool reset) {
     copy(d.line3d_local, sn.lines3d);
     copy(d.surface_tri_local, sn.surface_tri);
     copy(d.isosurfaces_local, sn.isosurfaces);
+    copy(d.volumes_local, sn.volumes);
     copy(d.isosurface_tets_local, sn.isosurface_tets);
     copy(d.texts_local, sn.texts);
     copy(d.quiver3d_local, sn.quivers3d);

@@ -92,6 +92,102 @@ namespace lt {
     void test_style_file() {
         std::printf("\n[style files: figure look as YAML]\n");
 
+        {
+            auto f = Figure::create();
+            auto ax = f->add_subplot3d(1, 1, 1);
+            const V u{0, 1};
+            VolumeOptions opts;
+            opts.opacity = {{-1.25, 0}, {0.123456789012, 0.4f}, {2, 1}};
+            opts.opacity_depth = 0.35f;
+            opts.vmin = -2;
+            opts.vmax = 2;
+            opts.name = "mist";
+            ax->volume(u, u, u, V(8, 1), opts);
+            const auto styled = f->style_yaml();
+            ax->set_volume_options(0, {});
+            const auto ramp = f->style_yaml();
+            const std::string head = "sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes3d\n";
+            check(f->apply_style_yaml(styled).empty()
+                  && ax->volume_options(0).opacity == opts.opacity
+                  && ax->volume_options(0).opacity_depth == opts.opacity_depth
+                  && ax->volume_options(0).name == opts.name,
+                  "volume: style restores the exact curve, depth and name");
+            check(f->apply_style_yaml(head + "    title: old\n").empty() && ax->title() == "old"
+                  && ax->volume_options(0).opacity == opts.opacity,
+                  "volume: an older file with no volume list changes the title but keeps the curve");
+            ax->set_volume_options(0, opts);
+            check(f->apply_style_yaml(ramp).empty() && ax->volume_options(0).opacity.empty()
+                  && ax->volume_options(0).opacity_depth == VolumeOptions{}.opacity_depth,
+                  "volume: the default style clears a curve and resets depth");
+
+            ax->set_volume_options(0, opts);
+            const auto limits = f->apply_style_yaml(head + "    volume:\n      - vmin: .nan\n        vmax: .inf\n");
+            check(limits.size() == 2 && ax->volume_options(0).vmin == -2 && ax->volume_options(0).vmax == 2,
+                  "volume: reject nonfinite ramp endpoints and keep the current limits");
+            const auto bad = [&](const std::string& key, const std::string& value, const std::string& label) {
+                ax->set_volume_options(0, opts);
+                const auto issues = f->apply_style_yaml(head + "    volume:\n      - name: fog\n        "
+                                                       + key + ": " + value + "\n");
+                const auto got = ax->volume_options(0);
+                check(issues.size() == 1 && issues[0].starts_with("axes[0].volume[0]." + key)
+                      && got.name == "fog" && (key == "opacity" ? got.opacity == opts.opacity
+                                                               : got.opacity_depth == opts.opacity_depth),
+                      "volume: report and keep only the bad " + key + " (" + label + ")");
+            };
+            for (const char* curve : {"null", "1", "[1, 2]", "[[0, 0], [1]]", "[[1, 0, 1]]", "[[x, 1]]",
+                                      "[[1, '0']]", "[[.nan, 1]]", "[[.inf, 0]]", "[[0, .nan]]", "[[0, .inf]]",
+                                      "[[1, -0.1]]", "[[0, 1.1]]", "[[1, 0], [1, 1]]", "[[1, 0], [0, 1]]"})
+                bad("opacity", curve, curve);
+            std::string many = "[";
+            for (int i = 0; i < 16384; ++i) many += "[" + std::to_string(i) + ", 0], ";
+            bad("opacity", many + "[16384, 1]]", "too many points");
+            for (const char* depth : {"null", "bad", "0", "-1", ".nan", ".inf", "-.inf"})
+                bad("opacity_depth", depth, depth);
+        }
+
+        {
+            auto f = Figure::create();
+            auto ax = f->add_subplot3d(1, 1, 1);
+            const V grid{0, 1};
+            const auto norm = ColorNorm::two_slope(0.5f);
+            ax->volume(grid, grid, grid, V{0, 1, 0, 1, 0, 1, 0, 1}, {.norm = norm});
+            const std::string head = "sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes3d\n";
+            for (const char* bounds : {"[]", "[0, 0]", "[0, .inf]", "[0, bad]"}) {
+                ax->set_volume_options(0, {.norm = norm});
+                const auto issues = f->apply_style_yaml(head + "    volume:\n      - name: mist\n        norm: "
+                                                         "{kind: boundaries, bounds: " + bounds + "}\n");
+                const auto got = ax->volume_options(0);
+                check(issues.size() == 1 && issues.front().starts_with("axes[0].volume[0].norm.bounds:") &&
+                      got.norm == norm && got.name == "mist",
+                      std::string("volume: one bounds issue keeps the entire current norm: ") + bounds);
+            }
+            const auto missing = f->apply_style_yaml(head + "    volume: [{norm: {kind: boundaries}}]\n");
+            const auto kept = ax->volume_options(0).norm;
+            const auto log = f->apply_style_yaml(head + "    volume: [{vmin: -1, vmax: 1, norm: {kind: log}}]\n");
+            check(missing.size() == 1 && missing.front().starts_with("axes[0].volume[0].norm.bounds:") &&
+                  kept == norm && log.empty() && ax->volume_options(0).norm == ColorNorm::log() &&
+                  volume_coloring(detail::FigureAccess::impl(*f).host_frame()->axes[0].snap3d()->volumes[0]).kind ==
+                      ColorNorm::Kind::Linear,
+                  "volume: missing boundaries are invalid, a well-formed norm need not fit the field");
+
+            ax->text("label", 0, 0, 0, {.zorder = 3});
+            const auto label = ax->last_object();
+            for (const char* entry : {"null", "~", "'null'", "42", "[1, 2]"}) {
+                const std::string item = entry;
+                const bool null = item == "null" || item == "~";
+                ax->set_volume_options(0, {.name = "fog"});
+                ax->set_zorder(label, 3);
+                const auto issues = f->apply_style_yaml(head + "    volume: [" + item + "]\n    text: [" + item + "]\n");
+                const bool reported = null ? issues.empty() : issues.size() == 2 &&
+                    issues[0].starts_with("axes[0].volume[0]: expected a mapping") &&
+                    issues[1].starts_with("axes[0].text[0]: expected a mapping");
+                const bool unchanged = ax->volume_options(0).name == "fog" && ax->zorder(label) == 3;
+                const auto reset = f->apply_style_yaml(head + "    volume: [{}]\n    text: [{}]\n");
+                check(reported && unchanged && reset.empty() && ax->volume_options(0).name.empty() &&
+                      ax->zorder(label) == 0, "3D styles: skip " + item + " but reset on an empty mapping");
+            }
+        }
+
         // Style from a restyled figure A onto B (other data): B renders as A's
         // structure restyled by hand.
         {

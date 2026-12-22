@@ -1466,6 +1466,143 @@ namespace lt {
         ImGui::DestroyContext(ctx);
     }
 
+    static void test_volume_editor() {
+        using namespace sextant;
+        auto fig = Figure::create();
+        auto ax = fig->add_subplot3d(1, 1, 1);
+        const double axis[]{0, 1}, values[]{1, 2, 4, 8, 16, 32, 64, 100};
+        ax->volume(axis, axis, axis, values, {.norm = ColorNorm::log(), .name = "Density"});
+        auto& fi = detail::FigureAccess::impl(*fig);
+        const auto start = fi.host_frame();
+        const auto tabs = collect_plot_data_tables(*start->axes[0].snap3d());
+        check(tabs.size() == 1 && tabs[0].kind == PlotKind::Volume && tabs[0].id == ax->last_object() &&
+              tabs[0].label == "Density" && tabs[0].columns.empty() && tabs[0].rows_fixed,
+              "volume: a named tab with no editable cells");
+        FigureWindowState st;
+        auto* ctx = ImGui::CreateContext();
+        ImGui::SetCurrentContext(ctx);
+        auto& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(540, 900);
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.Fonts->AddFontDefault();
+        FigureEdits gesture;
+        auto drain = [&] {
+            FigureEdits delta;
+            auto current = fi.host_frame(&delta);
+            compose_inverse(gesture, delta);
+            return current;
+        };
+        auto frame = [&](ImVec2 pos, bool left = false, bool right = false) {
+            const auto current = drain();
+            io.MousePos = pos;
+            io.MouseDown[0] = left;
+            io.MouseDown[1] = right;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(500, 860));
+            draw_data_window(*current, fi.edit_box, st);
+            ImGui::Render();
+        };
+        frame({});
+        frame({});
+        // The canvas is the last item. Its centre is halfway along the log colorbar.
+        const auto* w = ImGui::FindWindowByName("Data");
+        const float h = ImGui::GetFrameHeight() * 7;
+        const ImVec2 middle{w->Size.x / 2, w->DC.CursorMaxPos.y - h / 2};
+        frame(middle, true);
+        frame(middle);
+        frame(middle, true);
+        frame(middle);
+        drain();
+        fi.apply_edits_and_publish();
+        const auto added = ax->volume_options(0).opacity;
+        check(added.size() == 3 && std::abs(added[1].value - 10) < 0.5 && std::abs(added[1].alpha - 0.5f) < 0.02f,
+              "volume: double-click materializes the ramp and adds a point at the mouse");
+        gesture = {};
+        frame(middle, true);
+        const ImVec2 moved{middle.x + 55, middle.y - 32};
+        frame({middle.x + 20, middle.y - 10}, true);
+        frame(moved, true);
+        frame(moved);
+        drain();
+        const auto journal = fi.edit_box.take_journal();
+        check(journal && journal->styles3d.size() == 1 && journal->styles3d[0].second.volumes.size() == 1 &&
+              journal->styles3d[0].second.volumes[0].opts && journal->styles3d[0].second.volumes[0].opts->opacity.size() == 3 &&
+              journal->styles3d[0].second.volumes[0].opts->opacity[1].value > 15 &&
+              journal->styles3d[0].second.volumes[0].opts->opacity[1].alpha > 0.7f,
+              "volume: a drag journals one curve at the final position");
+        const auto redo = fi.apply_edits(gesture);
+        check(!gesture.empty() && fi.host_frame()->axes[0].snap3d()->volumes[0].opts.opacity == added,
+              "volume: a single undo restores the pre-drag curve");
+        fi.apply_edits(redo);
+        frame(moved);
+        frame(moved, false, true);
+        frame(moved);
+        frame(moved);
+        if (!ctx->OpenPopupStack.empty() && ctx->OpenPopupStack.back().Window) {
+            const auto* popup = ctx->OpenPopupStack.back().Window;
+            const ImVec2 remove{popup->Pos.x + 20, popup->DC.CursorMaxPos.y - ImGui::GetFrameHeight() / 2};
+            frame(remove, true);
+            frame(remove);
+        }
+        drain();
+        fi.apply_edits_and_publish();
+        check(ax->volume_options(0).opacity == std::vector<VolumeOpacity>{{1, 0}, {100, 0.3f}},
+              "volume: right-click Remove keeps the other points");
+
+        // The automatic handles belong to this field, not its replacement.
+        ax->set_volume_options(0, {.norm = ColorNorm::log()});
+        fi.apply_edits_and_publish();
+        frame({});
+        const float radius = ImGui::GetFontSize() * 0.35f;
+        const ImVec2 first{w->WorkRect.Min.x + radius, w->DC.CursorMaxPos.y - radius};
+        frame(first, false, true);
+        frame(first);
+        frame(first);
+        const auto* popup = ctx->OpenPopupStack.empty() ? nullptr : ctx->OpenPopupStack.back().Window;
+        if (popup) {
+            const ImVec2 remove{popup->Pos.x + 20, popup->DC.CursorMaxPos.y - ImGui::GetFrameHeight() / 2};
+            ax->set_volume_data(0, std::vector<double>{2, 4, 8, 16, 32, 64, 100, 200});
+            fi.apply_edits_and_publish();
+            frame(remove);
+            frame(remove, true);
+            frame(remove);
+        }
+        drain();
+        check(popup && !fi.edit_box.has_journal() && st.data.volumes_local[0].opacity.empty(),
+              "volume: a data replacement cancels Remove on the old automatic ramp");
+        fi.apply_edits_and_publish();
+
+        // Click the second row of the appearance table and type into the real drag.
+        frame({});
+        ImVec2 vmin{};
+        ImGuiID vmin_id = 0;
+        for (int i = 0; i < ctx->Tables.GetBufSize(); ++i) {
+            const auto* table = ctx->Tables.GetByIndex(i);
+            if (table->CurrentRow != 5) continue;
+            vmin = {table->Columns[1].WorkMinX + 10, table->OuterRect.Min.y +
+                    (table->RowPosY1 - table->OuterRect.Min.y) * 0.3f};
+            vmin_id = ImHashStr("##vmin", 0, table->ID);
+        }
+        io.ConfigDragClickToInputText = true;
+        frame(vmin, true);
+        frame(vmin);
+        io.AddInputCharactersUTF8("nan");
+        frame(vmin);
+        const auto* input = ImGui::GetInputTextState(vmin_id);
+        const bool typed = input && std::string(input->TextA.Data) == "nan";
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        frame(vmin);
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        frame(vmin);
+        const auto after = drain();
+        check(typed && !fi.edit_box.has_journal() && st.data.volumes_local[0].vmin == 0 &&
+              after->axes[0].snap3d()->volumes[0].opts.vmin == 0,
+              "volume: typing nan in vmin changes neither the drag nor the journal");
+        ImGui::DestroyContext(ctx);
+    }
+
     static void test_isosurface_slider() {
         using namespace sextant;
         auto fig = Figure::create();
@@ -1623,6 +1760,7 @@ namespace lt {
         test_isosurface_tet_table();
         test_isosurface_tet_input();
         test_isosurface_slider();
+        test_volume_editor();
 
         // ---- The tab list: a bar grid on the axes, nothing on plane 0, two
         // objects on plane 1, nothing on plane 2.

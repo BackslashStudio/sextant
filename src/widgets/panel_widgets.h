@@ -155,8 +155,14 @@ namespace sextant {
 
     inline bool drag_float(const char* label, float* v, float lo, float hi,
                            float speed, const char* fmt = "%.2f") {
-        return ImGui::DragFloat(label, v, speed, lo, hi, fmt,
-                                ImGuiSliderFlags_AlwaysClamp);
+        const float old = *v;
+        const bool changed = ImGui::DragFloat(label, v, speed, lo, hi, fmt, ImGuiSliderFlags_AlwaysClamp);
+        // A typed NaN passes both of AlwaysClamp's comparisons.
+        if (!std::isfinite(*v)) {
+            *v = old;
+            return false;
+        }
+        return changed;
     }
 
     // Drag speed for an axis-limit box, derived from the visible span.

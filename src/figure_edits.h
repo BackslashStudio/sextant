@@ -567,6 +567,7 @@ struct AxesEdit3D {
     using Line3DEdit     = ObjectEdit<Line3DOptions>;
     using SurfaceTriEdit = ObjectEdit<SurfaceTriOptions>;
     using IsosurfaceEdit = ObjectEdit<IsosurfaceOptions>;
+    using VolumeEdit     = ObjectEdit<VolumeOptions>;
     using Quiver3DEdit   = ObjectEdit<Quiver3DOptions>;
     // A text's look (its content is a TextDataEdit in plot_ops).
     using TextEdit       = ObjectEdit<TextStyle>;
@@ -576,6 +577,7 @@ struct AxesEdit3D {
     std::vector<Line3DEdit>    lines3d;
     std::vector<SurfaceTriEdit> surface_tri;
     std::vector<IsosurfaceEdit> isosurfaces, isosurface_tets;
+    std::vector<VolumeEdit>    volumes;
     std::vector<TextEdit>      texts;
     std::vector<Quiver3DEdit>  quivers3d;
 
@@ -642,7 +644,7 @@ inline bool is_navigation_only(const FigureEdits& f) {
             || e.xscale || e.yscale || e.zscale || e.xtick_format || e.ytick_format || e.ztick_format
             || !e.bars3d.empty() || !e.surfaces.empty() || !e.scatter3d.empty()
             || !e.lines3d.empty() || !e.surface_tri.empty() || !e.isosurfaces.empty()
-            || !e.isosurface_tets.empty() || !e.texts.empty()
+            || !e.isosurface_tets.empty() || !e.volumes.empty() || !e.texts.empty()
             || !e.quivers3d.empty() || !e.plot_ops.empty() || !e.plot_styles.empty())
             return false;
     }
@@ -2097,6 +2099,7 @@ void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr,
     objects(dst.lines3d, e.lines3d, inv ? &inv->lines3d : nullptr);
     objects(dst.surface_tri, e.surface_tri, inv ? &inv->surface_tri : nullptr);
     objects(dst.isosurfaces, e.isosurfaces, inv ? &inv->isosurfaces : nullptr);
+    objects(dst.volumes, e.volumes, inv ? &inv->volumes : nullptr);
     objects(dst.isosurface_tets, e.isosurface_tets, inv ? &inv->isosurface_tets : nullptr);
     objects(dst.texts, e.texts, inv ? &inv->texts : nullptr);
     objects(dst.quivers3d, e.quivers3d, inv ? &inv->quivers3d : nullptr);
@@ -2276,6 +2279,7 @@ void merge_style_edits(E& dst, const E& src) {
         };
         for (const auto& o : src.isosurfaces) upsert(dst.isosurfaces, o, by_object, replaces_iso);
         for (const auto& o : src.isosurface_tets) upsert(dst.isosurface_tets, o, by_object, replaces_iso);
+        for (const auto& o : src.volumes)     upsert(dst.volumes, o, by_object);
         for (const auto& o : src.texts)       upsert(dst.texts, o, by_object);
         for (const auto& o : src.quivers3d)   upsert(dst.quivers3d, o, by_object);
     }
@@ -2316,7 +2320,7 @@ bool style_edits_empty(const E& e) {
         empty = empty && e.planes.empty()
                 && e.bars3d.empty() && e.surfaces.empty() && e.scatter3d.empty()
                 && e.lines3d.empty() && e.surface_tri.empty() && e.isosurfaces.empty()
-                && e.isosurface_tets.empty() && e.texts.empty()
+                && e.isosurface_tets.empty() && e.volumes.empty() && e.texts.empty()
                 && e.quivers3d.empty();
     return empty;
 }
@@ -2486,6 +2490,7 @@ void compose_axes_inverse(E& older, const E& newer) {
         edits_detail::compose_entries(older.lines3d, newer.lines3d, by_object);
         edits_detail::compose_entries(older.surface_tri, newer.surface_tri, by_object);
         edits_detail::compose_entries(older.isosurfaces, newer.isosurfaces, by_object);
+        edits_detail::compose_entries(older.volumes, newer.volumes, by_object);
         edits_detail::compose_entries(older.isosurface_tets, newer.isosurface_tets, by_object);
         edits_detail::compose_entries(older.texts, newer.texts, by_object);
         edits_detail::compose_entries(older.quivers3d, newer.quivers3d, by_object);

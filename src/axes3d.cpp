@@ -7,6 +7,7 @@
 #include "coord_transform3d.h"   // clamp_camera
 #include "delaunay.h"
 #include "ticker.h"              // tick_format_ok
+#include "volume_validation.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -308,33 +309,16 @@ namespace sextant {
     }
 
     namespace {
-        void check_volume_options(const char* who, const VolumeOptions& o, std::span<const double> values,
-                                  VolumeField& field, bool mathtext) {
+        void check_volume_options(const char* who, const VolumeOptions& o, const VolumePlot& p, bool mathtext) {
             const std::string w = who;
             if (!std::isfinite(o.vmin) || !std::isfinite(o.vmax))
                 throw std::invalid_argument(w + ": vmin and vmax must be finite");
-            if (!std::isfinite(o.opacity_depth) || !(o.opacity_depth > 0.0f))
+            if (!valid_opacity_depth(o.opacity_depth))
                 throw std::invalid_argument(w + ": opacity_depth must be finite and above 0");
-            // The opacity curve and the norm bounds share one texture width.
-            if (o.opacity.size() > kMaxNormBounds)
-                throw std::invalid_argument(w + ": at most 16384 opacity points");
-            for (std::size_t i = 0; i < o.opacity.size(); ++i) {
-                const auto& p = o.opacity[i];
-                if (!std::isfinite(p.value) || (i && !(p.value > o.opacity[i - 1].value)))
-                    throw std::invalid_argument(w + ": opacity values must be finite and strictly increasing");
-                if (!(p.alpha >= 0.0f && p.alpha <= 1.0f))
-                    throw std::invalid_argument(w + ": opacity alphas must be in 0..1");
-            }
-            const auto range = check_value_norm(o, values, who);
-            // A pick can precede the first draw. Save only the field's own
-            // range, never an explicit limit pair from the current options.
-            if (o.vmin == o.vmax) {
-                auto& cached = o.norm.kind == ColorNorm::Kind::Log ? field.positive : field.linear;
-                std::call_once(cached.init, [&] {
-                    cached.lo = range.lo;
-                    cached.hi = range.hi;
-                });
-            }
+            if (const auto err = volume_opacity_error(o.opacity); err.message)
+                throw std::invalid_argument(w + ": " + err.message);
+            const auto vc = volume_coloring(p, o);
+            check_norm(o.norm, vc.vmin, vc.vmax, who);
             warn_math(mathtext, who, o.name);
         }
     }
@@ -344,7 +328,8 @@ namespace sextant {
         const char* who = "Axes3D::volume";
         check_grid(who, x, y, z, values);
         VolumePlot p;
-        check_volume_options(who, opts, values, *p.field, d->mathtext);
+        p.field = std::make_shared<VolumeField>(values);
+        check_volume_options(who, opts, p, d->mathtext);
         p.warnings = d->volumes.empty() ? std::make_shared<VolumeWarnings>() : d->volumes.front().warnings;
         p.x = read_back::own(x);
         p.y = read_back::own(y);
@@ -1246,8 +1231,7 @@ namespace sextant {
         next.y = v.y;
         next.z = v.z;
         next.values = v.values;
-        next.field = std::make_shared<VolumeField>();
-        volume_coloring(next); // seed the automatic range before hover
+        next.field = std::make_shared<VolumeField>(v.values);
         next.data_stamp = next.field->stamp;
         p = std::move(next);
         return *this;
@@ -1259,8 +1243,7 @@ namespace sextant {
             throw std::invalid_argument(std::string(who) + ": values must have length |x| * |y| * |z|");
         auto next = p;
         next.values = read_back::own(values);
-        next.field = std::make_shared<VolumeField>();
-        volume_coloring(next); // seed the automatic range before hover
+        next.field = std::make_shared<VolumeField>(values);
         next.data_stamp = next.field->stamp;
         p = std::move(next);
         return *this;
@@ -1402,7 +1385,7 @@ namespace sextant {
     Axes3D& Axes3D::set_volume_options(std::size_t i, VolumeOptions opts) {
         const char* who = "Axes3D::set_volume_options";
         auto& p = read_back::at(d->volumes, i, who);
-        check_volume_options(who, opts, p.values, *p.field, d->mathtext);
+        check_volume_options(who, opts, p, d->mathtext);
         read_back::replace_opts(p, std::move(opts));
         return *this;
     }

@@ -429,6 +429,49 @@ namespace lt {
         check(svg(sc.snap()) == before, "compose: the gesture's inverse undoes all three frames");
     }
 
+    static void volume_gesture() {
+        auto fig = Figure::create();
+        auto ax = fig->add_subplot3d(1, 1, 1);
+        const double grid[]{1, 2}, field[]{1, 2, 3, 4, 5, 6, 7, 8};
+        ax->volume(grid, grid, grid, field);
+        const auto first = ax->last_object();
+        ax->volume(grid, grid, grid, field);
+        const auto second = ax->last_object();
+        auto& fi = detail::FigureAccess::impl(*fig);
+        const auto start = fi.host_frame();
+        const auto cache = start->axes[0].snap3d()->volumes[1].field;
+        FigureEdits gesture;
+        VolumeOptions o;
+        for (double v : {2., 4.}) {
+            o.opacity = {{v, 0.5f}};
+            fi.edit_box.update3d(start->axes[0].slot.index, [&](AxesEdit3D& e) { e.volumes.push_back({1, o}); });
+            FigureEdits frame;
+            const auto shown = fi.host_frame(&frame);
+            const auto& plot = shown->axes[0].snap3d()->volumes[1];
+            check(plot.opts.opacity == o.opacity && plot.field == cache && fi.edit_box.has_journal(),
+                  "volume: preview and journal the option edit without replacing the field");
+            compose_inverse(gesture, frame);
+        }
+        check(gesture.per_axes3d.size() == 1 && gesture.per_axes3d[0].second.volumes.size() == 1 &&
+              gesture.per_axes3d[0].second.volumes[0].id == second, "volume: one inverse addressed by id");
+        ax->remove(first);
+        ax->set_volume_visible(0, false);
+        fi.apply_edits_and_publish();
+        check(ax->volume_options(0).opacity == o.opacity && !ax->volume_visible(0),
+              "volume: refresh replays the last curve after removal and respects a visibility setter");
+        const auto redo = fi.apply_edits(gesture);
+        fi.apply_edits_and_publish();
+        check(ax->volume_options(0).opacity.empty(), "volume: undo both frames");
+        fi.apply_edits(redo);
+        fi.apply_edits_and_publish();
+        check(ax->volume_options(0).opacity == o.opacity, "volume: redo survives refresh");
+        fi.edit_box.update3d(start->axes[0].slot.index, [](AxesEdit3D& e) { e.volumes.push_back({0, VolumeOptions{}}); });
+        fi.host_frame();
+        ax->set_volume_options(0, {.name = "newer"});
+        fi.apply_edits_and_publish();
+        check(ax->volume_options(0).name == "newer", "volume: an options setter wins over replay");
+    }
+
     void test_undo() {
         std::printf("\n[undo: inverses of every edit]\n");
         round_trip_2d();
@@ -438,5 +481,6 @@ namespace lt {
         undo_after_reorder();
         restore_removed();
         composed_gesture();
+        volume_gesture();
     }
 } // namespace lt

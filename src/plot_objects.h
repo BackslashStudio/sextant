@@ -580,13 +580,33 @@ inline ValueColoring isosurface_coloring(const IsosurfacePlot& s) {
 }
 
 // What is worked out once per field, shared by the snapshots of a volume.
+struct VolumeHistogram;
 struct VolumeField {
     const unsigned long long stamp = next_snapshot_generation();
     std::atomic_flag size_warned{};
     struct Range {
-        std::once_flag init;
         double lo = 0, hi = 1;
+        bool found = false;
     } linear, positive;
+    std::once_flag histogram_init;
+    std::shared_ptr<const VolumeHistogram> histogram;
+
+    // A panel edit can turn off explicit limits or change norm on the window
+    // thread. Collect both ranges together on the caller's thread instead.
+    explicit VolumeField(std::span<const double> values) {
+        auto add = [](Range& r, double v) {
+            if (!r.found) r = {v, v, true};
+            else {
+                r.lo = std::min(r.lo, v);
+                r.hi = std::max(r.hi, v);
+            }
+        };
+        for (double v : values) {
+            if (!std::isfinite(v)) continue;
+            add(linear, v);
+            if (v > 0) add(positive, v);
+        }
+    }
 };
 
 // Shared by an axes' volumes across snapshots, renderers and raster groups.
@@ -604,7 +624,7 @@ struct VolumePlot {
     std::shared_ptr<VolumeWarnings> warnings;
     CowVec<double> x, y, z, values;
     VolumeOptions opts;
-    std::shared_ptr<VolumeField> field = std::make_shared<VolumeField>();
+    std::shared_ptr<VolumeField> field;
     unsigned long long data_stamp = 0;
     ObjectId id = 0;
     unsigned long long visible_stamp = 0;
@@ -614,13 +634,7 @@ struct VolumePlot {
 
 // The field's own finite range; under a log norm, of its values above 0.
 inline const VolumeField::Range& volume_field_range(const VolumePlot& s, bool positive = false) {
-    auto& range = positive ? s.field->positive : s.field->linear;
-    std::call_once(range.init, [&] {
-        VolumeOptions o;
-        if (positive) o.norm = ColorNorm::log();
-        value_range_3d(o, s.values, s.values.size(), range.lo, range.hi);
-    });
-    return range;
+    return positive ? s.field->positive : s.field->linear;
 }
 
 inline ValueColoring volume_coloring(const VolumePlot& s, const VolumeOptions& o) {
