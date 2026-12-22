@@ -1152,6 +1152,77 @@ static void test_isosurface_tet() {
     std::printf("\n");
 }
 
+// Ray-marched volumes. Left: a hot core in thin smoke, with a translucent shell
+// and an opaque slice inside. Turn it: the slice hides only the smoke behind it,
+// the shell tints what is behind it, and nothing pops as they change order. Hover
+// the core: the tooltip gives the value there, not the smoke's edge; hover the
+// slice where little smoke covers it: the slice answers. Data > the volume: drag a
+// point of the opacity curve, double-click to add one, right-click to type or
+// remove; the picture follows, and one undo takes back a whole drag.
+// Right: two volumes that overlap. Their colors mix where they cross, with no
+// seam, from every side. The exports should match the window.
+static void test_volume() {
+    auto fig = sextant::Figure::create({.width = 1240, .height = 720,
+        .title = "sextant - volume", .panel_width = 360});
+    constexpr int N = 64;
+    const auto grid = [](double lo, double hi) {
+        std::vector<double> v(N);
+        for (int i = 0; i < N; ++i) v[i] = lo + (hi - lo) * i / (N - 1);
+        return v;
+    };
+    const auto sample = [](const std::vector<double>& x, const std::vector<double>& y,
+                           const std::vector<double>& z, auto f) {
+        std::vector<double> values;
+        values.reserve(x.size() * y.size() * z.size());
+        for (double a : x)
+            for (double b : y)
+                for (double c : z) values.push_back(f(a, b, c));
+        return values;
+    };
+    const auto axis = grid(-1.0, 1.0);
+    auto smoke = fig->add_subplot3d(1, 2, 1);
+    {
+        const auto& ax = smoke;
+        const auto field = sample(axis, axis, axis, [](double x, double y, double z) {
+            const double r2 = x*x + y*y + z*z;
+            return 25.0 * std::exp(-r2 / 0.6) * (1.0 + 0.3 * std::sin(9.0*x) * std::sin(9.0*y)) +
+                   75.0 * std::exp(-r2 / 0.05);
+        });
+        ax->volume(axis, axis, axis, field, {.cmap = sextant::Colormap::Inferno, .vmin = 0.0f, .vmax = 100.0f,
+            .opacity = {{5.0, 0.0f}, {25.0, 0.08f}, {60.0, 0.5f}, {100.0, 0.9f}},
+            .colorbar = true, .name = "temperature"});
+        const auto radius = sample(axis, axis, axis, [](double x, double y, double z) {
+            return std::sqrt(x*x + y*y + z*z);
+        });
+        const double level[]{0.6};
+        ax->isosurface(axis, axis, axis, radius, level, {.color = sextant::Color::Cyan, .alpha = 0.25f});
+        const std::vector<double> slice{0.0, 1.0, 1.0, 0.0};
+        ax->plane(sextant::PlaneOrientation::XY, -0.4)
+            ->heatmap(slice, {-0.8, 0.8}, {-0.8, 0.8}, 2, 2, {.cmap = sextant::Colormap::Viridis});
+        ax->set_title("smoke, a shell and a slice");
+    }
+    {
+        auto ax = fig->add_subplot3d(1, 2, 2);
+        const auto blob = [](double cx) {
+            return [cx](double x, double y, double z) {
+                return std::exp(-((x - cx)*(x - cx) + y*y + z*z) / 0.2);
+            };
+        };
+        const auto left = grid(-1.4, 0.6), right = grid(-0.6, 1.4);
+        ax->volume(left, axis, axis, sample(left, axis, axis, blob(-0.4)),
+                   {.cmap = sextant::Colormap::Viridis, .name = "left"});
+        ax->volume(right, axis, axis, sample(right, axis, axis, blob(0.4)),
+                   {.cmap = sextant::Colormap::Plasma, .name = "right"});
+        ax->set_title("two overlapping volumes");
+    }
+    fig->show(true);
+    if (fig->is_open()) fig->refresh(); // drain panel edits before caller-side export and read-back
+    savefig_and_check_memory(fig, "test_volume");
+    std::printf("Volume opacity curve:");
+    for (const auto& p : smoke->volume_options(0).opacity) std::printf(" {%g, %g}", p.value, p.alpha);
+    std::printf("\n");
+}
+
 // 3. Non-blocking show — window runs in background while main thread continues
 [[maybe_unused]] static void part_nonblocking() {
     constexpr int N = 100;
@@ -4486,6 +4557,7 @@ int main(int argc, char** argv) {
         {"surface_tri", test_surface_tri},
         {"isosurface", test_isosurface},
         {"isosurface_tet", test_isosurface_tet},
+        {"volume", test_volume},
         {"line3d", test_line3d},
         {"scatter3d", test_scatter3d},
         {"norm3d", test_norm3d},
