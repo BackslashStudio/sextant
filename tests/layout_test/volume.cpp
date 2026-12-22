@@ -1,11 +1,17 @@
 // Volumes against a CPU ray marcher that shares no marching, scale or norm code with src/:
 // it takes only the pixel's ray (Projector3D) and the colormap table from there.
+#include <glad/glad.h>
 #include "layout_test.h"
 #include "colormaps.h"
 #include "figure_impl.h"
+#include "window_broker.h"
 
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <functional>
+#include <thread>
 #include <random>
 
 namespace lt {
@@ -45,14 +51,22 @@ namespace lt {
             }
         };
 
+        struct Medium {
+            VolumeData field;
+            VolumeOptions opts;
+        };
+
         struct Scene {
             VolumeData field;
             VolumeOptions opts;
             std::array<Axis, 3> axes{};
             Camera3D camera{};
             Triple side{1, 1, 1};
-            bool wall = false; // an opaque red sheet at x = 0
+            float wall = 0; // red surface at x = 0
+            float plane = 0; // black heatmap
+            double plane_x = 0.4;
             int steps = 700;
+            std::vector<Medium> extra{};
         };
 
         // The field at a data point; NaN outside it or in a cell touching a NaN.
@@ -79,7 +93,7 @@ namespace lt {
         }
 
         struct Range { double lo = 0, hi = 0; };
-        Range color_range(const Scene& s) {
+        Range color_range(const auto& s) {
             if (s.opts.vmin != s.opts.vmax) return {s.opts.vmin, s.opts.vmax};
             Range r{1e300, -1e300};
             for (double v : s.field.values) {
@@ -115,11 +129,12 @@ namespace lt {
             return {t, t};
         }
 
-        double opacity(const Scene& s, Range r, double q) {
+        double opacity(const auto& s, Range r, double q) {
+            if (s.opts.opacity.empty()) return 0.3 * std::clamp(q, 0.0, 1.0);
+            if (s.opts.opacity.size() == 1) return s.opts.opacity.front().alpha;
             std::vector<std::array<double, 2>> c;
             for (const auto& p : s.opts.opacity)
                 if (const double at = on_bar(s.opts.norm, r, p.value).first; !std::isnan(at)) c.push_back({at, p.alpha});
-            if (s.opts.opacity.empty()) c = {{0, 0}, {1, 0.3}};
             std::ranges::sort(c); // a reversed range runs the bar backwards
             if (q <= c.front()[0]) return c.front()[1];
             for (std::size_t i = 1; i < c.size(); ++i)
@@ -131,7 +146,7 @@ namespace lt {
         Triple march(const Scene& s, const Projector3D& proj, const Triple& paper, double px, double py) {
             const auto ray = proj.ray_from_pixel(static_cast<float>(px), static_cast<float>(py));
             const Triple o{ray.origin.x, ray.origin.y, ray.origin.z}, d{ray.dir.x, ray.dir.y, ray.dir.z};
-            double t0 = proj.has_eye_point() ? 1e-3 : -1e9, t1 = 1e9, unit = 0, longest = 0;
+            double t0 = proj.has_eye_point() ? 1e-3 : -1e9, t1 = 1e9, unit = 0;
             for (std::size_t a = 0; a < 3; ++a) {
                 unit += d[a] * d[a];
                 const double u = (-s.side[a] / 2 - o[a]) / d[a], v = (s.side[a] / 2 - o[a]) / d[a];
@@ -142,39 +157,73 @@ namespace lt {
                 t0 = std::max(t0, std::min(u, v));
                 t1 = std::min(t1, std::max(u, v));
             }
-            const std::vector<double>* grid[3] = {&s.field.x, &s.field.y, &s.field.z};
-            for (std::size_t a = 0; a < 3; ++a) longest = std::max(longest, s.axes[a].drawn(*grid[a], s.side[a]));
-            Triple back = paper;
-            if (s.wall && d[0] != 0) {
-                const double hit = -o[0] / d[0];
-                if (hit > t0 && hit < t1) {
-                    t1 = hit;
-                    back = {Color::Red.r, Color::Red.g, Color::Red.b};
-                }
-            }
-            if (!(t0 < t1)) return back;
-
-            const Range r = color_range(s);
-            const std::uint8_t* map = colormaps::get(s.opts.cmap);
-            const double dt = (t1 - t0) / s.steps, ds = dt * std::sqrt(unit) / (longest * s.opts.opacity_depth);
+            if (!(t0 < t1)) return paper;
+            struct Field {
+                const VolumeData& data;
+                const VolumeOptions& opts;
+                Range range;
+                double depth;
+                const std::uint8_t* map;
+            };
+            std::vector<Field> fields;
+            const auto add = [&](const auto& m) {
+                const std::vector<double>* grid[3] = {&m.field.x, &m.field.y, &m.field.z};
+                double longest = 0;
+                for (std::size_t a = 0; a < 3; ++a) longest = std::max(longest, s.axes[a].drawn(*grid[a], s.side[a]));
+                fields.push_back({m.field, m.opts, color_range(m), longest * m.opts.opacity_depth, colormaps::get(m.opts.cmap)});
+            };
+            add(s);
+            for (const auto& m : s.extra) add(m);
             Triple rgb{};
             double through = 1;
-            for (int i = 0; i < s.steps && through > 1e-4; ++i) {
-                Triple p;
-                for (std::size_t a = 0; a < 3; ++a) p[a] = s.axes[a].data(o[a] + (t0 + (i + 0.5) * dt) * d[a], s.side[a]);
-                const double v = sample(s.field, p);
-                if (!std::isfinite(v)) continue;
-                const auto [q, t] = on_bar(s.opts.norm, r, v);
-                if (std::isnan(t)) continue;
-                const double hide = 1 - std::pow(1 - opacity(s, r, q) * s.opts.alpha, ds);
-                const double at = std::clamp(t, 0.0, 1.0) * 255;
-                const int k = std::min(254, static_cast<int>(at));
-                for (int c = 0; c < 3; ++c)
-                    rgb[static_cast<std::size_t>(c)] += through * hide *
-                        std::lerp(map[4 * k + c] / 255.0, map[4 * k + 4 + c] / 255.0, at - k);
-                through *= 1 - hide;
+            // Uniform steps independent of the grids, stopping exactly at each sheet.
+            const auto integrate = [&](double start, double stop, int group) {
+                const double dt = (stop - start) / s.steps, ds = dt * std::sqrt(unit);
+                for (int i = 0; i < s.steps && through > 1e-4; ++i) {
+                    Triple p;
+                    for (std::size_t a = 0; a < 3; ++a)
+                        p[a] = s.axes[a].data(o[a] + (start + (i + 0.5) * dt) * d[a], s.side[a]);
+                    double tau = 0;
+                    Triple light{};
+                    for (const auto& f : fields) {
+                        if (f.opts.zorder != group) continue;
+                        const double v = sample(f.data, p);
+                        if (!std::isfinite(v)) continue;
+                        const auto [q, t] = on_bar(f.opts.norm, f.range, v);
+                        if (std::isnan(t)) continue;
+                        const double alpha = opacity(f, f.range, q) * f.opts.alpha;
+                        const double weight = alpha >= 1 ? 1e50 : -std::log1p(-alpha) * ds / f.depth;
+                        tau += weight;
+                        const double at = std::clamp(t, 0.0, 1.0) * 255;
+                        const int k = std::min(254, static_cast<int>(at));
+                        for (int c = 0; c < 3; ++c)
+                            light[static_cast<std::size_t>(c)] += weight *
+                                std::lerp(f.map[4 * k + c] / 255.0, f.map[4 * k + 4 + c] / 255.0, at - k);
+                    }
+                    if (tau == 0) continue;
+                    const double hide = -std::expm1(-tau);
+                    for (std::size_t c = 0; c < 3; ++c) rgb[c] += through * hide * light[c] / tau;
+                    through *= 1 - hide;
+                }
+            };
+            // Fixtures use groups 1 over 0, and sheets in group 0 only.
+            if (std::ranges::any_of(fields, [](const Field& f) { return f.opts.zorder == 1; })) integrate(t0, t1, 1);
+            struct Hit { double t, alpha; Triple color; };
+            std::vector<Hit> hits;
+            if (d[0] != 0) {
+                if (s.wall > 0) hits.push_back({-o[0] / d[0], s.wall, {Color::Red.r, Color::Red.g, Color::Red.b}});
+                if (s.plane > 0) hits.push_back({(s.plane_x / 2 - o[0]) / d[0], s.plane, {0, 0, 0}});
             }
-            for (std::size_t c = 0; c < 3; ++c) rgb[c] += through * back[c];
+            std::ranges::sort(hits, {}, &Hit::t);
+            for (const auto& hit : hits) {
+                if (hit.t <= t0 || hit.t >= t1) continue;
+                integrate(t0, hit.t, 0);
+                for (std::size_t c = 0; c < 3; ++c) rgb[c] += through * hit.alpha * hit.color[c];
+                through *= 1 - hit.alpha;
+                t0 = hit.t;
+            }
+            integrate(t0, t1, 0);
+            for (std::size_t c = 0; c < 3; ++c) rgb[c] += through * paper[c];
             return rgb;
         }
 
@@ -188,11 +237,18 @@ namespace lt {
             ax->set_xlim(s.axes[0].lo, s.axes[0].hi).set_ylim(s.axes[1].lo, s.axes[1].hi)
               .set_zlim(s.axes[2].lo, s.axes[2].hi);
             if (draw) ax->volume(s.field.x, s.field.y, s.field.z, s.field.values, s.opts);
-            if (s.wall) {
+            for (const auto& m : s.extra) ax->volume(m.field.x, m.field.y, m.field.z, m.field.values, m.opts);
+            if (s.wall == 1) {
                 const double x[]{0, 0, 0, 0}, y[]{-1, 1, 1, -1}, z[]{-1, -1, 1, 1};
                 const std::uint32_t tri[]{0, 1, 2, 0, 2, 3};
                 ax->surface_tri(x, y, z, tri, {.color = Color::Red, .shading = 0});
+            } else if (s.wall > 0) {
+                const double ends[]{-1, 1}, heights[]{0, 0, 0, 0};
+                ax->surface(PlaneOrientation::YZ, ends, ends, heights, {.color = Color::Red, .alpha = s.wall, .shading = 0});
             }
+            if (s.plane > 0)
+                ax->plane(PlaneOrientation::YZ, s.plane_x, {.alpha = s.plane})->heatmap(
+                    std::vector<double>(4), {-1, 1}, {-1, 1}, 2, 2, {.cmap = Colormap::Gray});
             return fig;
         }
 
@@ -265,6 +321,326 @@ namespace lt {
 
         double blob(double x, double y, double z) {
             return std::exp(-3 * ((x - 0.2) * (x - 0.2) + y * y + (z + 0.1) * (z + 0.1)));
+        }
+
+        Scene crowded() {
+            // The farthest field is inserted in the middle. The eight nearest
+            // overlap one another and must still be integrated together.
+            const auto slab = [](double right, double value) {
+                return grid({-1, right}, {-1, 1}, {-1, 1}, [=](double, double, double) { return value; });
+            };
+            const VolumeOptions o{.cmap = Colormap::Gray, .vmax = 1, .opacity = {{0, 0.025f}}};
+            Scene s{.field = slab(1, 0), .opts = o, .steps = 120};
+            for (int i = 1; i < 8; ++i) s.extra.push_back({slab(1, i % 2), o});
+            s.extra.insert(s.extra.begin() + 2, Medium{slab(0.5, 0), {.vmax = 1, .opacity = {{0, 0.5f}}}});
+            return s;
+        }
+
+        // Refuse only the two-colour peel FBO, not the scene's own target.
+        PFNGLCHECKFRAMEBUFFERSTATUSPROC original_status = nullptr;
+        bool refused = false;
+        GLenum APIENTRY no_peel(GLenum target) {
+            GLint z = 0;
+            glGetFramebufferAttachmentParameteriv(target, GL_COLOR_ATTACHMENT1, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &z);
+            if (z == GL_NONE) return original_status(target);
+            refused = true;
+            return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+        }
+
+        void sorted_fallback(bool peeling) {
+            Bench bench;
+            struct Restore {
+                ~Restore() { glad_glCheckFramebufferStatus = original_status; }
+            } restore;
+            original_status = glad_glCheckFramebufferStatus;
+            glad_glCheckFramebufferStatus = no_peel;
+            refused = false;
+            Scene s{.field = grid({-1, -0.1}, {-1, 1}, {-1, 1}, [](double, double, double) { return 0.5; }),
+                    .opts = {.vmax = 1}, .camera = {.azimuth = 0, .elevation = 0}, .wall = 1, .steps = 200};
+            bench.compare("opaque blocker without peel targets", s);
+            check(!peeling || refused, "volume: exercised the peel allocation failure");
+            s.wall = 0.6f;
+            bench.compare("separate surface in front without peeling", s);
+            s.field.x = {0.1, 1};
+            bench.compare("separate surface behind without peeling", s);
+        }
+
+        void scene_order(Bench& bench, Scene s) {
+            const char* env = std::getenv("SEXTANT_PEEL_LAYERS");
+            const bool peeling = !env || std::atoi(env) > 0;
+            sorted_fallback(peeling);
+            s.wall = 0.6f;
+            auto fig = build(s);
+            int ink = 0;
+            const double error = bench.error(bench.draw(*fig), *fig, s, ink);
+            check(ink > 40 && (peeling ? error < 0.015 : error > 0.06),
+                  "volume: translucent surface inside (whole-object control with peeling off), worst " + std::to_string(error));
+            // Force the entire medium in front, even on a peeling renderer.
+            Scene whole = s;
+            whole.opts.zorder = 1;
+            auto control = build(whole);
+            check(bench.error(bench.draw(*control), *control, s, ink) > 0.06,
+                  "volume: a whole-object draw fails the same surface oracle");
+            bench.compare("higher zorder ignores the surface depth", whole);
+            if (!peeling) return;
+            bench.data.set_peel_layers_override(1);
+            bench.compare("tail after the last allowed peel", s);
+            bench.data.set_peel_layers_override(-1);
+            check(bench.error(bench.draw(*fig), *fig, s, ink) > 0.06, "volume: force whole objects between two peels");
+            bench.data.set_peel_layers_override(1);
+            bench.compare("peeling resumes at the same size after whole objects", s);
+            check(glGetError() == GL_NO_ERROR, "volume: depth copy still valid after whole objects");
+            s.wall = 0;
+            s.plane = 0.55f;
+            s.camera = {.azimuth = 28, .elevation = 17, .projection = Projection::Perspective, .fov = 60};
+            bench.compare("plane through material in perspective", s, 0.016);
+            bench.data.set_peel_layers_override(4);
+            s.wall = 1;
+            bench.compare("peeled plane before an opaque blocker", s, 0.016);
+            s.wall = 0.45f;
+            bench.compare("material between plane and surface", s, 0.016);
+            s.extra.push_back({grid({-0.8, -0.61, 0.1, 1}, steps(1, -1, 6), {-1, 0, 1},
+                                    [](double x, double y, double z) { return 1.1 + x * y + z * 0.15; }),
+                               {.cmap = Colormap::Hot, .vmin = 0.2f, .vmax = 2, .norm = ColorNorm::log(),
+                                .opacity = {{0.1, 0.04f}, {2, 0.23f}}, .opacity_depth = 0.17f}});
+            bench.compare("overlapping grids cut by two layers", s, 0.02);
+            s.wall = s.plane = 0;
+            bench.compare("overlapping grids without peels", s, 0.018);
+            s.opts.opacity = {{0, 1}};
+            bench.compare("solid material dominates a mixture", s, 0.025);
+            bench.data.set_peel_layers_override(0);
+
+            const std::vector<double> ends{-1, 1};
+            const auto uniform = [&](double c) { return grid(ends, ends, ends, [=](double, double, double) { return c; }); };
+            Scene dense{.field = uniform(0), .opts = {.cmap = Colormap::Gray, .vmax = 1, .opacity = {{0, 1}}}, .steps = 32};
+            dense.extra.push_back({uniform(1), dense.opts});
+            bench.compare("two solid fields share the color", dense);
+            std::swap(dense.field, dense.extra.front().field);
+            bench.compare("solid tie in reverse order", dense);
+            dense.opts.opacity = dense.extra.front().opts.opacity = {{0, 0.5f}};
+            dense.opts.opacity_depth = 1e-35f;
+            dense.extra.front().opts.opacity_depth = 1e-36f;
+            bench.compare("dense finite media keep their relative weights", dense);
+
+            dense.opts.opacity_depth = 0.1f;
+            dense.extra.front().opts.opacity_depth = std::numeric_limits<float>::max();
+            std::swap(dense.field, dense.extra.front().field);
+            dense.extra.front().field.x = {-2, 2}; // longest side times opacity depth exceeds float range
+            bench.compare("maximum opacity depth last", dense);
+            std::swap(dense.field, dense.extra.front().field);
+            std::swap(dense.opts, dense.extra.front().opts);
+            bench.compare("maximum opacity depth first", dense);
+
+            Scene flush{.field = uniform(1), .opts = {.cmap = Colormap::Gray, .vmax = 1, .opacity = {{0, 1}}},
+                        .camera = {.azimuth = 22, .elevation = 13, .fov = 60}, .plane = 0.55f, .steps = 64};
+            for (const auto projection : {Projection::Orthographic, Projection::Perspective}) {
+                flush.camera.projection = projection;
+                const std::string view = projection == Projection::Perspective ? "perspective" : "ortho";
+                for (double face : {-0.25, 0.4, 0.75}) {
+                    flush.plane_x = flush.field.x.back() = face;
+                    bench.compare(view + " plane flush with solid face at " + std::to_string(face), flush);
+                }
+                Scene boundary = flush;
+                boundary.plane_x = 0.4;
+                boundary.field = grid({-1, boundary.plane_x, 1}, ends, ends,
+                                      [](double x, double, double) { return x == 1 ? kNaN : 1.0; });
+                bench.compare(view + " plane between empty and solid cells", boundary);
+                // Renderers round the sheet's depth differently at each slope.
+                Scene turned = flush;
+                turned.plane_x = turned.field.x.back() = 0.4;
+                for (const double azimuth : {-40.0, -20.0, 5.0, 30.0, 45.0})
+                    for (const double elevation : {-18.0, 8.0, 30.0}) {
+                        turned.camera.azimuth = azimuth;
+                        turned.camera.elevation = elevation;
+                        bench.compare(view + " flush plane seen from " + std::to_string(static_cast<int>(azimuth)) + ", " +
+                                      std::to_string(static_cast<int>(elevation)), turned);
+                    }
+            }
+
+            Scene nine = crowded();
+            auto many = build(nine);
+            nine.opts.zorder = 1;
+            for (auto& m : nine.extra) if (m.field.x.back() == 1) m.opts.zorder = 1;
+            const double batched = bench.error(bench.draw(*many), *many, nine, ink);
+            check(ink > 40 && batched < 0.015, "volume: nearest eight together over the ninth, worst " + std::to_string(batched));
+        }
+
+        bool wait_frames(const Figure& fig, unsigned long long frames) {
+            const auto drew = [&] { return fig.frame_stats().frames >= frames; };
+            if (pump_runs_here()) pump_until(drew, 10.0);
+            else {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                while (!drew() && std::chrono::steady_clock::now() < deadline)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return drew();
+        }
+
+        // Intercept only the volume fragment sources. Keep the real driver
+        // compile and error log, including when a window owns the context.
+        PFNGLSHADERSOURCEPROC original_source = nullptr;
+        std::atomic<int> single_builds{0}, multi_builds{0};
+        std::atomic<bool> reject_volume{false};
+        thread_local GLuint last_shader = 0, failed_vertex = 0, failed_fragment = 0;
+
+        void APIENTRY volume_source(GLuint shader, GLsizei n, const GLchar* const* text, const GLint* lengths) {
+            if (n == 1 && !lengths) {
+                const std::string_view src(text[0]);
+                if (src.find("#define CAPACITY ") != std::string_view::npos) {
+                    if (src.find("#define CAPACITY 1") != std::string_view::npos) ++single_builds;
+                    else ++multi_builds;
+                    if (reject_volume) {
+                        failed_vertex = last_shader;
+                        failed_fragment = shader;
+                        const char* bad = "#version 410 core\n#error volume_test\n";
+                        original_source(shader, 1, &bad, nullptr);
+                        return;
+                    }
+                }
+            }
+            last_shader = shader;
+            original_source(shader, n, text, lengths);
+        }
+
+        void volume_programs() {
+            struct Restore {
+                ~Restore() { glad_glShaderSource = original_source; }
+            } restore;
+            original_source = glad_glShaderSource;
+            glad_glShaderSource = volume_source;
+            single_builds = multi_builds = 0;
+            reject_volume = false;
+            const Scene one{.field = grid({-1, 1}, {-1, 1}, {-1, 1}, blob), .wall = 0.5f};
+            const char* env = std::getenv("SEXTANT_PEEL_LAYERS");
+            const bool peel = !env || std::atoi(env) != 0;
+            const auto compile_error = [](auto draw) {
+                try { draw(); } catch (const std::runtime_error& e) {
+                    const std::string_view text(e.what());
+                    constexpr std::string_view prefix = "shader compile error: ";
+                    return text.starts_with(prefix) && text.size() > prefix.size();
+                }
+                return false;
+            };
+            {
+                GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
+                Bench bench;
+                bench.draw(*build(one, false));
+                check(single_builds == 0 && multi_builds == 0, "volume: a surface alone builds neither program");
+                bench.draw(*build(one));
+                bench.draw(*build(one));
+                check(single_builds == 1 && multi_builds == 0, "volume: first use builds only the single program once");
+                bench.draw(*build(crowded()));
+                check(single_builds == 1 && multi_builds == (peel ? 1 : 0), "volume: only joint marches need the multi program");
+
+                Bench fresh;
+                reject_volume = true;
+                glViewport(2, 3, 17, 29);
+                check(compile_error([&] { fresh.draw(*build(one)); }), "volume: rejected fragment reports the driver error");
+                int viewport[4]{};
+                glGetIntegerv(GL_VIEWPORT, viewport);
+                check(viewport[0] == 2 && viewport[1] == 3 && viewport[2] == 17 && viewport[3] == 29,
+                      "volume: a failed export restores the caller's viewport");
+                check(failed_vertex && failed_fragment && !glIsShader(failed_vertex) && !glIsShader(failed_fragment),
+                      "volume: fragment failure releases both shaders");
+
+                // The joint program needs to know if peel allocation worked.
+                // Neither that probe nor a rejected shader may change bindings.
+                Scene two = one;
+                two.extra.push_back({one.field, one.opts});
+                const auto scene = detail::FigureAccess::impl(*build(two)).build_figure_snapshot();
+                const auto layout = compute_figure_layout(scene, W, H);
+                const auto& cell = layout.cells.front();
+                GLuint read = 0, texture = 0;
+                glGenFramebuffers(1, &read);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+                glGenTextures(1, &texture);
+                glBindTexture(GL_TEXTURE_2D, texture);
+                check(compile_error([&] {
+                    fresh.data.draw_scene3d(*scene.axes[0].snap3d(), cell.box3d->proj, cell.frame, W, H);
+                }), "volume: joint scene propagates a failed compile");
+                GLint target = 0, bound = 0;
+                glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &target);
+                glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+                check(static_cast<GLuint>(target) == read && static_cast<GLuint>(bound) == texture,
+                      "volume: failed preflight restores the read target and texture binding");
+                glDeleteTextures(1, &texture);
+                glDeleteFramebuffers(1, &read);
+            }
+
+            auto fig = build(one);
+            check(compile_error([&] { fig->render_rgba(); }), "volume: headless export rethrows the driver error");
+            const auto caller = std::this_thread::get_id();
+            std::atomic<int> messages{0}, off_thread{0};
+            auto previous = Figure::set_message_handler([&](std::string_view message) {
+                constexpr std::string_view prefix = "shader compile error: ";
+                const auto at = message.find(prefix);
+                if (at == std::string_view::npos || message.size() == at + prefix.size()) return;
+                if (std::this_thread::get_id() != caller) ++off_thread;
+                ++messages;
+            });
+            single_builds = multi_builds = 0;
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->volume(one.field.x, one.field.y, one.field.z, one.field.values);
+            fig->show(false);
+            check(wait_frames(*fig, 3) && messages == 0 && (peel ? multi_builds : single_builds) == 1,
+                  "volume: live rejection queues a diagnostic and never retries on later frames");
+            fig->dispatch_events();
+            check(messages == 1 && off_thread == 0, "volume: live diagnostic delivered once on caller");
+            check(compile_error([&] { fig->render_rgba(); }), "volume: open-window export rethrows the driver error");
+            ax->set_volume_visible(0, false).set_volume_visible(1, false);
+            fig->refresh();
+            check(wait_frames(*fig, fig->frame_stats().frames + 2) && fig->is_open() && !fig->render_rgba().pixels.empty(),
+                  "volume: window still refreshes and exports without volumes");
+            fig->close();
+            check(!fig->is_open() && messages == 1 && off_thread == 0 && single_builds + multi_builds == 2,
+                  "volume: clean close after one live and one export failure");
+            Figure::set_message_handler(std::move(previous));
+        }
+
+        void batch_warning() {
+            const auto caller = std::this_thread::get_id();
+            std::atomic<int> count{0}, off_thread{0};
+            auto previous = Figure::set_message_handler([&](std::string_view message) {
+                if (message.find("volumes") == std::string_view::npos) return;
+                if (std::this_thread::get_id() != caller) ++off_thread;
+                ++count;
+            });
+            const char* env = std::getenv("SEXTANT_PEEL_LAYERS");
+            const int expected = env && std::atoi(env) == 0 ? 0 : 1;
+            Scene clipped = crowded();
+            clipped.extra.back().field.x = {1.1, 1.5};
+            auto fig = build(clipped);
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_volume_visible(8, false);
+            fig->render_rgba();
+            check(count == 0, "volume: eight visible fields need no warning");
+            ax->set_volume_visible(8, true);
+            fig->render_rgba();
+            check(count == 0, "volume: a ninth field outside the limits needs no warning");
+            ax->set_xlim(-1, 2);
+            fig->render_rgba();
+            check(count == expected, "volume: widening the limits warns only if batching");
+            fig->render_svg();
+            check(count == expected && off_thread == 0, "volume: no duplicate warning across exports");
+
+            count = 0;
+            auto live = build(crowded());
+            live->show(false);
+            check(wait_frames(*live, 1) && count == 0, "volume: live draw queues without calling the handler");
+            live->close();
+            check(count == expected && off_thread == 0, "volume: live-only warning delivered on close");
+
+            count = 0;
+            auto window = build(crowded());
+            auto axes = window->add_subplot3d(1, 1, 1);
+            axes->set_volume_visible(0, false);
+            window->show(false);
+            axes->set_volume_visible(0, true); // no refresh: only the export sees nine
+            window->render_rgba();
+            check(count == 0, "volume: window export queues without calling the handler");
+            window->close();
+            check(count == expected && off_thread == 0, "volume: window export warning delivered on close");
+            Figure::set_message_handler(std::move(previous));
         }
 
         void rendered() {
@@ -348,8 +724,9 @@ namespace lt {
             bench.compare("holes at samples that are not finite", s, 0.02);
 
             s = base;
-            s.wall = true;
+            s.wall = 1;
             bench.compare("opaque sheet inside", s);
+            scene_order(bench, base);
 
             // Norms, with a curve whose bends fall inside cells.
             s = base;
@@ -470,5 +847,7 @@ namespace lt {
     void test_volume() {
         model();
         rendered();
+        volume_programs();
+        batch_warning();
     }
 }

@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -587,7 +588,19 @@ struct VolumeField {
     } linear, positive;
 };
 
+// Shared by an axes' volumes across snapshots, renderers and raster groups.
+struct VolumeWarnings {
+    std::mutex mutex;
+    std::set<int> batched;
+
+    bool first_batch(int zorder) {
+        std::lock_guard lock(mutex);
+        return batched.insert(zorder).second;
+    }
+};
+
 struct VolumePlot {
+    std::shared_ptr<VolumeWarnings> warnings;
     CowVec<double> x, y, z, values;
     VolumeOptions opts;
     std::shared_ptr<VolumeField> field = std::make_shared<VolumeField>();

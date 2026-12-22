@@ -120,7 +120,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
     const std::vector<AxesLayout> layout = axes_layouts(fl);
     plot_fbo.bind();
     data.polar().set_nav_active(polar_drag_);
-    render_frame(dev, data, fsnap, render_w, render_h, pixel_ratio, nullptr, &fl);
+    render_frame(dev, data, fsnap, render_w, render_h, pixel_ratio, nullptr, &fl, pv.events);
     data.polar().set_nav_active(false);
     plot_fbo.unbind();
 

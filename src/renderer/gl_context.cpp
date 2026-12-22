@@ -31,6 +31,7 @@ namespace sextant {
 
     ExportDiagnostics::~ExportDiagnostics() {
         if (!context_warning.empty()) emit_message(context_warning);
+        for (const auto& message : render_warnings) emit_message(message);
     }
 
     GLContext::GLContext(const GLContextOptions& opts) {

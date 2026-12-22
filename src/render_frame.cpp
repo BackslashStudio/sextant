@@ -33,7 +33,7 @@ std::vector<AxesLayout> axes_layouts(const FigureLayout& layout) {
 void render_frame(RenderDevice& dev, DataRenderer& data,
                   const FigureSnapshot& fsnap, int target_w, int target_h,
                   float pixel_ratio, std::vector<AxesLayout>* out_layout,
-                  const FigureLayout* given)
+                  const FigureLayout* given, EventChannel* live_events)
 {
     // FigureOptions::mathtext for every label measured and drawn below.
     const MathTextScope math(fsnap.mathtext, fsnap.math_font);
@@ -90,7 +90,7 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
             data.set_frame_key(fsnap.data_generation, c.slot.index);
             // draw_scene3d() owns the ordering across all 3D kinds.
             const float fw = static_cast<float>(iw), fh = static_cast<float>(ih);
-            data.draw_scene3d(*s3, c.box3d->proj, c.frame, fw, fh);
+            data.draw_scene3d(*s3, c.box3d->proj, c.frame, fw, fh, live_events);
             continue;
         }
         const RenderSnapshot* s2 = fsnap.axes[i].snap2d();

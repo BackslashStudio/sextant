@@ -15,10 +15,13 @@
 #include <map>
 #include <memory>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace sextant {
+
+class EventChannel;
 
 class DataRenderer {
 public:
@@ -27,6 +30,10 @@ public:
 
     DataRenderer(const DataRenderer&) = delete;
     DataRenderer& operator=(const DataRenderer&) = delete;
+
+    // Borrowed for the window lifetime or a single headless export job.
+    void set_window_events(EventChannel* events) { window_events_ = events; }
+    void set_export_warnings(std::vector<std::string>* out) { export_warnings_ = out; }
 
     // Between unrelated headless jobs: keep programs, not the figure's data.
     void release_export_data();
@@ -71,10 +78,10 @@ public:
     // The fallback sorts translucent objects by distance within each group.
     // False if a plane or peel target was unavailable; SVG retries in vector mode.
     bool draw_scene3d(const RenderSnapshot3D& snap, const Projector3D& proj,
-                      const PlotRect& pr, float win_w, float win_h);
+                      const PlotRect& pr, float win_w, float win_h, EventChannel* live_events = nullptr);
 
-    // Per-renderer peel-layer override (0 = none); set for one PNG export and
-    // restored (see PeelLayerScope in figure_export.cpp).
+    // Per-renderer override (0 = use default, negative = force whole objects).
+    // Positive counts are scoped to a PNG export by PeelLayerScope.
     int  peel_layers_override() const { return peel_layers_override_; }
     void set_peel_layers_override(int n) { peel_layers_override_ = n; }
 
@@ -93,11 +100,13 @@ private:
     // the same ray sampler as the sorted fallback's translucent pass.
     enum class ScenePass { Opaque, SortedOpaque, Translucent, Partial };
     struct SceneOrder;
+    struct VolumeItem;
     void draw_scene_pass(const RenderSnapshot3D& snap, const Projector3D& proj,
                          const PlotRect& pr, float win_w, float win_h,
                          ScenePass pass, const SceneOrder& order);
     void draw_sorted3d(const RenderSnapshot3D& snap, const Projector3D& proj,
-                       const PlotRect& pr, float win_w, float win_h, const SceneOrder& order);
+                       const PlotRect& pr, float win_w, float win_h, const SceneOrder& order,
+                       std::span<const VolumeItem> volumes, int ox, int oy);
 
     // Per-kind draws take original object indices, already filtered to the
     // group and pass, sorted only for the fallback.
@@ -128,13 +137,18 @@ private:
     void draw_scatter3d(const std::vector<Scatter3DPlot>& points, const Projector3D& proj,
                         const PlotRect& pr, float win_w, float win_h, std::span<const std::size_t> order);
 
-    // Volumes, each ray-marched over the plot rect as far as the opaque depth in
-    // peel_.opaque_tex (`depth`: it holds this group's), far to near.
-    void draw_volumes(const std::vector<VolumePlot>& volumes, const Projector3D& proj,
-                      const PlotRect& pr, float win_w, float win_h, std::span<const std::size_t> order,
-                      bool depth, int ox, int oy);
+    // Prepare once per group. A peeled segment starts at prev_z and ends at
+    // next_z (0 for the opaque tail); the sorted fallback draws a whole field.
+    std::vector<VolumeItem> prepare_volumes(const std::vector<VolumePlot>& volumes,
+                                            const Projector3D& proj, std::span<const std::size_t> order);
+    void draw_volumes(std::span<const VolumeItem> items, const Projector3D& proj,
+                      const PlotRect& pr, float win_w, float win_h, int ox, int oy,
+                      unsigned int prev_z, unsigned int next_z);
+    EventChannel* window_events_ = nullptr;
+    std::vector<std::string>* export_warnings_ = nullptr;
     // The bound framebuffer's depth over the peel rect, into peel_.opaque_tex.
     void copy_opaque_depth(int ox, int oy) const;
+    void copy_sorted_depth(int ox, int oy, int w, int h);
     struct VolumeCache;
     void upload_volume(const VolumePlot& v, VolumeCache& c, bool half);
 
@@ -199,7 +213,7 @@ private:
     // Targets are prepared before the opaque pass, at framebuffer origin (ox, oy).
     void peel_translucent3d(const RenderSnapshot3D& snap, const Projector3D& proj,
                             const PlotRect& pr, float win_w, float win_h, const SceneOrder& order,
-                            int layers, int ox, int oy);
+                            int layers, int ox, int oy, std::span<const VolumeItem> volumes);
 
     // A textured NDC quad for the peel composites; `flip_alpha` converts the
     // accumulated transmittance to coverage.
@@ -550,12 +564,19 @@ private:
     std::map<std::pair<unsigned long long, bool>, VolumeCache> volume_cache_;
     std::size_t volume_uploads_ = 0;
     struct VolumeUniforms {
-        int clip = -1, near = -1, has_depth = -1, depth_org = -1, box_lo = -1, box_hi = -1, pieces_n = -1,
+        int box_lo = -1, box_hi = -1, pieces_n = -1,
             size = -1, exact = -1, gaps = -1, norm = -1, n = -1, curve_n = -1, bands_n = -1, step = -1,
             min_len = -1, depth_len = -1, alpha = -1, cyclic = -1;
     };
-    VolumeUniforms volume_u_{};
-    unsigned int volume_program_ = 0;
+    static constexpr int max_volumes = 8;
+    struct VolumeProgram {
+        unsigned int id = 0;
+        int clip = -1, near = -1, depth_org = -1, segment = -1, count = -1;
+        VolumeUniforms field[max_volumes];
+    };
+    VolumeProgram volume_single_, volume_multi_;
+    bool live_volume_failed_ = false;
+    void init_volume_program(VolumeProgram& program, int capacity);
     unsigned int volume_cmap_tex_ = 0, volume_pieces_tex_ = 0, volume_curve_tex_ = 0;
 
     // 3D scatter: one instance per point (centre - anchor, size, RGBA). No
@@ -768,7 +789,7 @@ private:
     PeelTargets peel_{};
     void release_plot_caches(bool keep_vaos);
     void release_peel_targets();
-    bool ensure_peel_targets(int w, int h);
+    bool ensure_peel_targets(int w, int h, bool preflight = false);
 
     // Peel layers: this renderer's override, else SEXTANT_PEEL_LAYERS (read
     // once), else 8. 0 from the environment disables peeling.

@@ -447,7 +447,10 @@ void Figure::Impl::resolve_live_save_size(Figure& fig, int& w, int& h) {
 
 std::optional<RgbaImage> Figure::Impl::render_via_window(WindowThread::ExportDraw draw) {
     if (!open.load() || !window_thread) return std::nullopt;
-    auto fut = window_thread->submit_rgba_export(std::move(draw));
+    auto fut = window_thread->submit_rgba_export([this, draw = std::move(draw)](RenderDevice& dev, DataRenderer& data) {
+        data.set_window_events(events.get());
+        return draw(dev, data);
+    });
     // On macOS the render thread can need the main run loop even for a GL
     // draw. Keep it moving without dispatching figure callbacks mid-export.
     // The draw borrows the caller's snapshot: a pump that throws keeps

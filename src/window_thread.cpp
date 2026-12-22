@@ -121,7 +121,10 @@ namespace sextant {
 #endif
                     session.emplace(std::move(ctx));
                 }
+                // On failure execute() destroys the session before completing the job.
+                session->data.set_export_warnings(&job.diagnostics->render_warnings);
                 auto image = job.draw(session->dev, session->data);
+                session->data.set_export_warnings(nullptr);
                 if (session->ctx->is_headless()) {
                     session->data.release_export_data();
                     session->dev.release_export_data();

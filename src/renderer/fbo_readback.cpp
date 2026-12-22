@@ -36,6 +36,7 @@ FboReadback::FboReadback(int width, int height, int supersample)
 }
 
 FboReadback::~FboReadback() {
+    unbind(); // a draw can throw before the normal unbind
     if (depth_rb_) glDeleteRenderbuffers(1, &depth_rb_);
     if (color_rb_) glDeleteRenderbuffers(1, &color_rb_);
     if (fbo_)      glDeleteFramebuffers(1, &fbo_);

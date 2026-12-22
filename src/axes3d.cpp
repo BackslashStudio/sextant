@@ -332,6 +332,7 @@ namespace sextant {
         check_grid(who, x, y, z, values);
         check_volume_options(who, opts, values, d->mathtext);
         VolumePlot p;
+        p.warnings = d->volumes.empty() ? std::make_shared<VolumeWarnings>() : d->volumes.front().warnings;
         p.x = read_back::own(x);
         p.y = read_back::own(y);
         p.z = read_back::own(z);

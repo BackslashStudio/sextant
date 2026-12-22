@@ -197,6 +197,7 @@ void FigureWindowShell::frame(GLContext& ctx, RenderDevice& dev, const FigureSna
                               FigureEditBox& edit_box, FigureWindowState& st) {
     const FigureOptions& opts = opts_;
     PlotView& view = view_;
+    view.data_renderer().set_window_events(st.plot.events);
 
     // Base clear, to avoid undefined content before the docks are laid out.
     glViewport(0, 0, ctx.width(), ctx.height());

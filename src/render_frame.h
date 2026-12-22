@@ -9,6 +9,7 @@
 namespace sextant {
 class RenderDevice;
 class DataRenderer;
+class EventChannel;
 struct FigureLayout;
 
 // One axes' resolved layout for the frame just rendered, reused by pan/zoom and
@@ -43,10 +44,11 @@ std::vector<AxesLayout> axes_layouts(const FigureLayout& layout);
 // supersample factor, so not necessarily whole -- and the caller must allocate
 // the target at that scale (and filter any supersampling down). `out_layout`
 // receives one entry per axes. `layout`, if given, is a precomputed layout at
-// this size; null lays out afresh.
+// this size; null lays out afresh. Only interactive frames may report a
+// shader failure through live_events and continue without the affected data.
 void render_frame(RenderDevice& dev, DataRenderer& data,
                   const FigureSnapshot& fsnap, int target_w, int target_h,
                   float pixel_ratio = 1.0f,
                   std::vector<AxesLayout>* out_layout = nullptr,
-                  const FigureLayout* layout = nullptr);
+                  const FigureLayout* layout = nullptr, EventChannel* live_events = nullptr);
 } // namespace sextant

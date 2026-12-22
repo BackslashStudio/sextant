@@ -2,6 +2,7 @@
 #include "data_gl.h"
 #include "coord_transform.h"
 #include "../colormaps.h"
+#include "../event_channel.h"
 #include "bar3d.h"
 #include "surface.h"
 #include "surface_tri.h"
@@ -437,73 +438,105 @@ void main() {
     // holds each axis as pieces in box space (VolumePiece, two rows per axis), so
     // uneven and scaled axes and empty cells are exact. Inside a cell the value is
     // trilinear in data space, sampled finely enough to see the opacity curve bend.
-    // uExact: eight fetches, since hardware filtering has only 1/256-cell steps.
+    // Walk the union of the cell boundaries, mixing optical depths over each
+    // common step. The single-field variant keeps just one cursor per ray.
     static constexpr char k_volume_frag[] = R"(
 #version 410 core
 in vec3 vOrigin;
 in vec3 vDir;
-uniform sampler3D uField;       // r: stored value, g: 1 where the cell above the sample is whole
-uniform sampler2D uDepth;
+#define CAPACITY VOLUME_CAPACITY
+uniform int uCount;
+uniform sampler3D uField[CAPACITY]; // r: stored value, g: cell validity
+uniform sampler2D uDepth, uPrevZ, uNextZ;
+uniform int uSegment; // 0 whole, 1 tail, 2 between peels
 uniform sampler2D uPieces;
 uniform sampler2D uCurve;       // row 0: (q, alpha), row 1: (boundary, colormap position)
 uniform sampler2D uCmap;
 uniform mat4  uClip;
 uniform float uNear;
-uniform bool  uHasDepth;
 uniform ivec2 uDepthOrg;
-uniform vec3  uBoxLo;
-uniform vec3  uBoxHi;
-uniform ivec3 uPiecesN;
-uniform vec3  uSize;
-uniform bool  uExact;
-uniform bool  uGaps;
-uniform int   uNorm;            // VolumeTransfer::norm
-uniform vec3  uN;               // linear, log: slope, offset (log: + the value's offset); two-slope: min, centre, max
-uniform int   uCurveN;
-uniform int   uBandsN;
-uniform float uStep;
-uniform float uMinLen;
-uniform float uDepthLen;
-uniform float uAlpha;
-uniform bool  uCyclic;
+struct Medium {
+    vec3 boxLo, boxHi, size;
+    ivec3 pieces;
+    bool exact, gaps, cyclic;
+    int norm, curveN, bandsN;
+    vec3 n; // slope, offset, log shift; two-slope: min, centre, max
+    float stepQ, minLen, depthLen, alpha;
+};
+uniform Medium uM[CAPACITY];
 out vec4 FragColor;
 
-ivec3 gPiece;
-vec4  gA[3];
-vec2  gF[3];
+struct Cursor {
+    float start, stop;
+    ivec3 piece;
+    vec3 exits;
+    vec4 axis[3];
+    vec2 fraction[3];
+    bool whole, known;
+    float q0;
+};
+Cursor walk[CAPACITY];
 
-void load(int a) {
-    gA[a] = texelFetch(uPieces, ivec2(gPiece[a], 2 * a), 0);
-    gF[a] = texelFetch(uPieces, ivec2(gPiece[a], 2 * a + 1), 0).xy;
+void load(int v, int a) {
+    ivec2 at = ivec2(walk[v].piece[a], 6 * v + 2 * a);
+    vec4 axis = texelFetch(uPieces, at, 0);
+    walk[v].axis[a] = axis;
+    walk[v].fraction[a] = texelFetch(uPieces, at + ivec2(0, 1), 0).xy;
+    float edge = vDir[a] > 0.0 ? axis.y : axis.x;
+    walk[v].exits[a] = vDir[a] == 0.0 ? 1e30 : (edge - vOrigin[a]) / vDir[a];
+}
+
+// The active fields vary per fragment. GLSL 4.10 requires dynamically
+// uniform sampler indices, so select the sampler with constant subscripts.
+vec2 field(int v, ivec3 at, vec3 uvw, bool filtered) {
+#define READ(I) (filtered ? textureLod(uField[I], uvw, 0.0).rg : texelFetch(uField[I], at, 0).rg)
+#if CAPACITY > 1
+    switch (v) {
+        case 1: return READ(1);
+        case 2: return READ(2);
+        case 3: return READ(3);
+        case 4: return READ(4);
+        case 5: return READ(5);
+        case 6: return READ(6);
+        case 7: return READ(7);
+    }
+#endif
+    return READ(0);
+#undef READ
 }
 
 float expm1f(float x) {
     return abs(x) < 0.3 ? x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0)))) : exp(x) - 1.0;
 }
 
-float stored(float t) {
+float stored(int index, float t) {
     vec3 p = vOrigin + t * vDir, f, c;
     for (int a = 0; a < 3; ++a) {
-        float w = clamp((p[a] - gA[a].x) / (gA[a].y - gA[a].x), 0.0, 1.0);
-        float k = gA[a].w;
+        vec4 axis = walk[index].axis[a];
+        float w = clamp((p[a] - axis.x) / (axis.y - axis.x), 0.0, 1.0);
+        float k = axis.w;
         if (k > 1.0) w = (exp(k * (w - 1.0)) - exp(-k)) / (1.0 - exp(-k));
         else if (k != 0.0) w = expm1f(k * w) / expm1f(k);
-        f[a] = mix(gF[a].x, gF[a].y, w);
-        c[a] = gA[a].z;
+        vec2 ends = walk[index].fraction[a];
+        f[a] = mix(ends.x, ends.y, w);
+        c[a] = axis.z;
     }
-    if (!uExact) return texture(uField, ((c + f + 0.5) / uSize).zyx).r;
+    if (!uM[index].exact) return field(index, ivec3(0), ((c + f + 0.5) / uM[index].size).zyx, true).r;
     ivec3 i = ivec3(c).zyx;
     f = f.zyx;
     float v[4];
     for (int m = 0; m < 4; ++m) {
         ivec3 at = i + ivec3(0, m & 1, m >> 1);
-        v[m] = mix(texelFetch(uField, at, 0).r, texelFetch(uField, at + ivec3(1, 0, 0), 0).r, f.x);
+        v[m] = mix(field(index, at, vec3(0), false).r, field(index, at + ivec3(1, 0, 0), vec3(0), false).r, f.x);
     }
     return mix(mix(v[0], v[1], f.y), mix(v[2], v[3], f.y), f.z);
 }
 
 // q (where the opacity curve is read) and the colormap position; false: no color.
-bool place(float s, out float q, out float t) {
+bool place(int index, float s, out float q, out float t) {
+    int uNorm = uM[index].norm, uBandsN = uM[index].bandsN;
+    vec3 uN = uM[index].n;
+    int row = 2 * index + 1;
     q = s;
     t = 0.0;
     if (uNorm == 0) {
@@ -522,10 +555,10 @@ bool place(float s, out float q, out float t) {
         int lo = 0, hi = uBandsN - 1;
         for (int it = 0; it < 16 && hi - lo > 1; ++it) {
             int mid = (lo + hi) / 2;
-            if (texelFetch(uCurve, ivec2(mid, 1), 0).r <= s) lo = mid; else hi = mid;
+            if (texelFetch(uCurve, ivec2(mid, row), 0).r <= s) lo = mid; else hi = mid;
         }
-        vec2 a = texelFetch(uCurve, ivec2(lo, 1), 0).rg;
-        float b = texelFetch(uCurve, ivec2(lo + 1, 1), 0).r;
+        vec2 a = texelFetch(uCurve, ivec2(lo, row), 0).rg;
+        float b = texelFetch(uCurve, ivec2(lo + 1, row), 0).r;
         q = float(lo) + (s - a.x) / (b - a.x);
         t = a.y;
         return q >= -1e-4 && q <= float(uBandsN - 1) + 1e-4;
@@ -533,97 +566,169 @@ bool place(float s, out float q, out float t) {
     return true;
 }
 
-float opacity(float q) {
-    int lo = 0, hi = uCurveN - 1;
-    vec2 a = texelFetch(uCurve, ivec2(0, 0), 0).rg;
-    vec2 b = texelFetch(uCurve, ivec2(hi, 0), 0).rg;
+float opacity(int v, float q) {
+    int lo = 0, hi = uM[v].curveN - 1, row = 2 * v;
+    vec2 a = texelFetch(uCurve, ivec2(0, row), 0).rg;
+    vec2 b = texelFetch(uCurve, ivec2(hi, row), 0).rg;
     if (q <= a.x) return a.y;
     if (q >= b.x) return b.y;
     for (int it = 0; it < 24 && hi - lo > 1; ++it) {
         int mid = (lo + hi) / 2;
-        vec2 m = texelFetch(uCurve, ivec2(mid, 0), 0).rg;
+        vec2 m = texelFetch(uCurve, ivec2(mid, row), 0).rg;
         if (m.x <= q) { lo = mid; a = m; } else { hi = mid; b = m; }
     }
     return mix(a.y, b.y, (q - a.x) / (b.x - a.x));
 }
 
-void main() {
-    float t = uNear, end = 1e30;
+// Both the peel winner and opaque depth are window z, not distance.
+float rayT(float depth) {
+    float z = 2.0 * depth - 1.0;
+    vec4 o = uClip * vec4(vOrigin, 1.0), d = uClip * vec4(vDir, 0.0);
+    return (z * o.w - o.z) / (d.z - z * d.w);
+}
+
+void enter(int v, float t, float end) {
+    walk[v].start = 1e30;
+    walk[v].stop = -1e30;
     for (int a = 0; a < 3; ++a) {
+        float low = uM[v].boxLo[a], high = uM[v].boxHi[a];
         if (vDir[a] == 0.0) {
-            if (vOrigin[a] < uBoxLo[a] || vOrigin[a] > uBoxHi[a]) discard;
+            if (vOrigin[a] < low || vOrigin[a] > high) return;
             continue;
         }
-        float t0 = (uBoxLo[a] - vOrigin[a]) / vDir[a], t1 = (uBoxHi[a] - vOrigin[a]) / vDir[a];
-        t   = max(t, min(t0, t1));
+        float t0 = (low - vOrigin[a]) / vDir[a], t1 = (high - vOrigin[a]) / vDir[a];
+        t = max(t, min(t0, t1));
         end = min(end, max(t0, t1));
     }
-    if (uHasDepth) {
-        float z = texelFetch(uDepth, ivec2(gl_FragCoord.xy) - uDepthOrg, 0).r;
-        if (z < 1.0) {
-            z = 2.0 * z - 1.0;
-            vec4 o = uClip * vec4(vOrigin, 1.0), d = uClip * vec4(vDir, 0.0);
-            end = min(end, (z * o.w - o.z) / (d.z - z * d.w));
-        }
-    }
-    if (!(t < end)) discard;
-
-    vec3 exits;
+    if (!(t < end)) return;
+    walk[v].start = t;
+    walk[v].stop = end;
+    walk[v].known = false;
     for (int a = 0; a < 3; ++a) {
         float p = vOrigin[a] + t * vDir[a];
-        int lo = 0, hi = uPiecesN[a];
+        int lo = 0, hi = uM[v].pieces[a];
         for (int it = 0; it < 24 && hi - lo > 1; ++it) {
             int mid = (lo + hi) / 2;
-            if (texelFetch(uPieces, ivec2(mid, 2 * a), 0).x <= p) lo = mid; else hi = mid;
+            if (texelFetch(uPieces, ivec2(mid, 6 * v + 2 * a), 0).x <= p) lo = mid; else hi = mid;
         }
-        gPiece[a] = lo;
-        load(a);
-        exits[a] = vDir[a] == 0.0 ? 1e30 : ((vDir[a] > 0.0 ? gA[a].y : gA[a].x) - vOrigin[a]) / vDir[a];
+        walk[v].piece[a] = lo;
+        load(v, a);
     }
+}
 
-    float unit = length(vDir);
-    float trans = 1.0;
-    vec3  rgb = vec3(0.0);
-    bool  known = false;    // q0 is the value at t
-    float q0 = 0.0, c;
-    int   steps = uPiecesN.x + uPiecesN.y + uPiecesN.z;
+void main() {
+    float start = uNear, end = 1e30;
+    ivec2 px = ivec2(gl_FragCoord.xy) - uDepthOrg;
+    float z = texelFetch(uDepth, px, 0).r;
+    if (uSegment != 0) {
+        float prev = texelFetch(uPrevZ, px, 0).r;
+        if (uSegment == 2) z = min(z, texelFetch(uNextZ, px, 0).r);
+        // A missing layer has z=1: its pixel already marched to opaque.
+        if (prev >= z) discard;
+        if (prev > 0.0) start = max(start, rayT(prev));
+    }
+    // Depth24 and the float peel winner have spacing about 2^-24 near
+    // the far plane, which perspective stretches into the larger error, and
+    // the ray's own rounding is the larger one in an orthographic view. Allow
+    // for both: eight steps, and a ten-thousandth of a box unit.
+    // Only reject a final sliver starting in that band: shortening every
+    // interval would also thin real material in front of the sheet.
+    float lastStart = end;
+    if (z < 1.0) {
+        end = rayT(z);
+        lastStart = min(rayT(z - 8.0 / 16777216.0), end - 1e-4 / length(vDir));
+    }
+    float t = 1e30;
+    int steps = 0;
+    for (int v = 0; v < uCount; ++v) {
+        enter(v, start, end);
+        t = min(t, walk[v].start);
+        ivec3 n = uM[v].pieces;
+        steps += n.x + n.y + n.z + 2;
+    }
+    if (t >= end) discard;
+    float unit = length(vDir), trans = 1.0;
+    vec3 rgb = vec3(0.0);
     for (int i = 0; i < steps; ++i) {
-        float next = min(end, min(exits.x, min(exits.y, exits.z)));
+        if (t >= lastStart) break;
+        float next = 1e30;
+        for (int v = 0; v < uCount; ++v) {
+            walk[v].whole = false;
+            if (t >= walk[v].stop) continue;
+            if (t < walk[v].start) { next = min(next, walk[v].start); continue; }
+            vec3 e = walk[v].exits;
+            next = min(next, min(walk[v].stop, min(e.x, min(e.y, e.z))));
+        }
+        if (next == 1e30) break;
         if (next > t) {
-            bool whole = !uGaps || texelFetch(uField, ivec3(gA[2].z, gA[1].z, gA[0].z), 0).g > 0.5;
-            if (whole) {
-                float q1;
-                if (!known) place(stored(t), q0, c);
-                place(stored(next), q1, c);
-                float len = (next - t) * unit;
-                int n = int(clamp(ceil(max(abs(q1 - q0) / uStep, len / uMinLen)), 1.0, 64.0));
-                float dt = (next - t) / float(n), ds = len / float(n) / uDepthLen;
-                for (int j = 0; j < n; ++j) {
-                    float q;
-                    if (!place(stored(t + (float(j) + 0.5) * dt), q, c)) continue;
-                    float a = clamp(opacity(q) * uAlpha, 0.0, 1.0);
+            float len = (next - t) * unit;
+            int n = 0;
+            for (int v = 0; v < uCount; ++v) {
+                if (t < walk[v].start || t >= walk[v].stop) continue;
+                ivec3 cell = ivec3(walk[v].axis[2].z, walk[v].axis[1].z, walk[v].axis[0].z);
+                if (uM[v].gaps && field(v, cell, vec3(0), false).g <= 0.5) {
+                    walk[v].known = false;
+                    continue;
+                }
+                walk[v].whole = true;
+                float q1, c;
+                if (!walk[v].known) place(v, stored(v, t), walk[v].q0, c);
+                place(v, stored(v, next), q1, c);
+                float rate = max(abs(q1 - walk[v].q0) / uM[v].stepQ, len / uM[v].minLen);
+                n = max(n, int(clamp(ceil(rate), 1.0, 64.0)));
+                walk[v].q0 = q1;
+                walk[v].known = true;
+            }
+            float dt = (next - t) / float(max(n, 1));
+            for (int j = 0; j < n; ++j) {
+                float tau = 0.0, solids = 0.0, reference = 0.0;
+                vec3 light = vec3(0.0), solid = vec3(0.0);
+                for (int v = 0; v < uCount; ++v) {
+                    if (!walk[v].whole) continue;
+                    float q, c;
+                    if (!place(v, stored(v, t + (float(j) + 0.5) * dt), q, c)) continue;
+                    float a = opacity(v, q) * uM[v].alpha;
                     if (a <= 0.0) continue;
-                    float left = a >= 1.0 ? 0.0 : exp((a < 1e-3 ? -a * (1.0 + 0.5 * a) : log(1.0 - a)) * ds);
-                    c = uCyclic ? fract(c) : clamp(c, 0.0, 1.0);
-                    rgb += trans * (1.0 - left) * textureLod(uCmap, vec2(c, 0.5), 0.0).rgb;
+                    c = uM[v].cyclic ? fract(c) : clamp(c, 0.0, 1.0);
+                    vec2 uv = vec2(c, (float(v) + 0.5) / float(uCount));
+                    vec3 color = textureLod(uCmap, uv, 0.0).rgb;
+                    // Solid samples dominate finite depths; ties share equally.
+                    if (a >= 1.0) { solid += color; solids += 1.0; continue; }
+                    float k = a < 1e-3 ? a * (1.0 + 0.5 * a) : -log(1.0 - a);
+                    // Measure optical depths in units of the smallest D so
+                    // even very dense media keep their relative weights.
+                    float depth = uM[v].depthLen;
+                    if (reference == 0.0) reference = depth;
+                    if (depth < reference) {
+                        tau *= depth / reference;
+                        light *= depth / reference;
+                        reference = depth;
+                    }
+                    float weight = k * (reference / depth);
+                    tau += weight;
+                    light += weight * color;
+                }
+                if (solids > 0.0) { rgb += trans * solid / solids; trans = 0.0; break; }
+                if (tau > 0.0) {
+                    float left = exp(-tau * dt * unit / reference);
+                    rgb += trans * (1.0 - left) * (light / tau);
                     trans *= left;
                 }
-                q0 = q1;
             }
-            known = whole;
             t = next;
         }
         if (t >= end) break;
         if (trans < 1e-3) { trans = 0.0; break; }
-        bool gone = false;
-        for (int a = 0; a < 3; ++a) {
-            if (exits[a] > t) continue;
-            gPiece[a] += vDir[a] > 0.0 ? 1 : -1;
-            if (gPiece[a] < 0 || gPiece[a] >= uPiecesN[a]) { gone = true; break; }
-            load(a);
-            exits[a] = ((vDir[a] > 0.0 ? gA[a].y : gA[a].x) - vOrigin[a]) / vDir[a];
+        for (int v = 0; v < uCount; ++v) {
+            if (t < walk[v].start || t >= walk[v].stop) continue;
+            for (int a = 0; a < 3; ++a) {
+                if (walk[v].exits[a] > t) continue;
+                int p = walk[v].piece[a] + (vDir[a] > 0.0 ? 1 : -1);
+                if (p < 0 || p >= uM[v].pieces[a]) { walk[v].stop = t; break; }
+                walk[v].piece[a] = p;
+                load(v, a);
+            }
         }
-        if (gone) break;
     }
     if (trans >= 1.0) discard;
     FragColor = vec4(rgb, 1.0 - trans);
@@ -1578,14 +1683,6 @@ void main() {
         }
         glUseProgram(0);
 
-        // --- Volumes (drawn with the composite's vertex array) ---
-        volume_program_ = build_program(k_plane_comp_vert, k_volume_frag);
-        glUseProgram(volume_program_);
-        for (const auto& [name, unit] : {std::pair{"uField", 0}, {"uDepth", 2}, {"uPieces", 3}, {"uCurve", 4},
-                                         {"uCmap", 5}})
-            glUniform1i(glGetUniformLocation(volume_program_, name), unit);
-        glUseProgram(0);
-
         // --- 3D scatter markers ---
         scatter3d_program_ = build_program(
             k_scatter3d_vert, scatter3d_marker_source(k_scatter3d_frag).c_str());
@@ -1784,14 +1881,7 @@ void main() {
             loc(plane_comp_program_, "uAxis[0]"), loc(plane_comp_program_, "uAlpha[0]"),
             loc(plane_comp_program_, "uOpaque")
         };
-        const auto volume_loc = [&](const char* name) { return loc(volume_program_, name); };
-        volume_u_ = {
-            volume_loc("uClip"), volume_loc("uNear"), volume_loc("uHasDepth"), volume_loc("uDepthOrg"),
-            volume_loc("uBoxLo"), volume_loc("uBoxHi"), volume_loc("uPiecesN"), volume_loc("uSize"),
-            volume_loc("uExact"), volume_loc("uGaps"), volume_loc("uNorm"), volume_loc("uN"),
-            volume_loc("uCurveN"), volume_loc("uBandsN"), volume_loc("uStep"), volume_loc("uMinLen"),
-            volume_loc("uDepthLen"), volume_loc("uAlpha"), volume_loc("uCyclic")
-        };
+
         surface_u_ = {
             loc(surface_program_, "uClip"), loc(surface_program_, "uBoxScale"),
             loc(surface_program_, "uBoxOffset")
@@ -1946,7 +2036,8 @@ void main() {
         if (plane_comp_vbo_) glDeleteBuffers(1, &plane_comp_vbo_);
         if (plane_comp_vao_) glDeleteVertexArrays(1, &plane_comp_vao_);
         if (plane_comp_program_) glDeleteProgram(plane_comp_program_);
-        if (volume_program_) glDeleteProgram(volume_program_);
+        if (volume_single_.id) glDeleteProgram(volume_single_.id);
+        if (volume_multi_.id) glDeleteProgram(volume_multi_.id);
         for (const unsigned int tex : {volume_cmap_tex_, volume_pieces_tex_, volume_curve_tex_})
             if (tex) glDeleteTextures(1, &tex);
 
@@ -3837,6 +3928,15 @@ void main() {
         float shading;
     };
 
+    struct DataRenderer::VolumeItem {
+        const VolumePlot* plot;
+        const VolumeCache* cache = nullptr;
+        VolumeTransfer transfer;
+        std::vector<VolumePiece> pieces[3];
+        float lo[3], hi[3];
+        double extent = 0.0, distance = 0.0;
+    };
+
     struct DataRenderer::SceneOrder {
         std::vector<std::size_t> planes, bars, surfaces, meshes, clouds, paths, errors, fields, volumes;
         std::vector<IsosurfaceDraw> isosurfaces;
@@ -3848,9 +3948,12 @@ void main() {
     };
 
     bool DataRenderer::draw_scene3d(const RenderSnapshot3D& snap, const Projector3D& proj,
-                                    const PlotRect& pr, float win_w, float win_h) {
+                                    const PlotRect& pr, float win_w, float win_h, EventChannel* live_events) {
         plane_failed_ = false;
-        struct Group { SceneOrder opaque, translucent; };
+        struct Group {
+            SceneOrder opaque, translucent;
+            std::vector<VolumeItem> volumes;
+        };
         std::map<int, Group> groups;
         for (std::size_t i = 0; i < snap.planes.size(); ++i) {
             const auto& p = snap.planes[i];
@@ -3893,7 +3996,8 @@ void main() {
         collect(snap.scatter3d, &SceneOrder::clouds, scatter3d_translucent);
         collect(snap.lines3d, &SceneOrder::paths, line3d_translucent);
         collect(snap.quivers3d, &SceneOrder::fields, quiver3d_translucent);
-        collect(snap.volumes, &SceneOrder::volumes, [](const VolumePlot&) { return true; });
+        const bool with_volumes = !snap.volumes.empty() && (!live_events || !live_volume_failed_);
+        if (with_volumes) collect(snap.volumes, &SceneOrder::volumes, [](const VolumePlot&) { return true; });
         // One series can have both opaque and translucent error pieces.
         auto errors = [&](const auto& plots, std::size_t base) {
             for (std::size_t i = 0; i < plots.size(); ++i) {
@@ -3915,6 +4019,39 @@ void main() {
         const int py1 = cell_h_ ? cell_h_ : static_cast<int>(std::ceil((win_h - pr.y) * s));
         const int layers = peel_layer_count();
         bool peel_ok = true;
+        // Resolve every program before drawing any group. A late failure must
+        // not leave half a scene's volumes drawn, or interrupt an active peel.
+        if (with_volumes) {
+            bool single = false, multi = false;
+            for (auto& [_, group] : groups) {
+                const auto& indices = group.translucent.volumes;
+                if (indices.empty()) continue;
+                group.volumes = prepare_volumes(snap.volumes, proj, indices);
+                const auto count = group.volumes.size();
+                if (count % max_volumes == 1) single = true; // also the tail after a full batch
+                if (count > 1) multi = true;
+            }
+            // Without peel targets even overlapping volumes march singly.
+            if (multi && layers > 0) peel_ok = ensure_peel_targets(px1 - ox, py1 - oy, true);
+            if (multi && (layers == 0 || !peel_ok)) {
+                single = true;
+                multi = false;
+            }
+            try {
+                if (single && !volume_single_.id) init_volume_program(volume_single_, 1);
+                if (multi && !volume_multi_.id) init_volume_program(volume_multi_, max_volumes);
+            } catch (const std::runtime_error& e) {
+                // A window export also has a message channel, but unlike a
+                // live frame it has a caller waiting for the exception.
+                if (!live_events) throw;
+                live_volume_failed_ = true;
+                live_events->push_message(std::string("Cannot draw volumes: ") + e.what());
+                for (auto& [_, group] : groups) {
+                    group.volumes.clear();
+                    group.translucent.volumes.clear();
+                }
+            }
+        }
         for (auto it = groups.begin(); it != groups.end(); ++it) {
             if (it != groups.begin()) {
                 begin_pass(pr, win_h); // scissor the clear to this cell; keep its colour
@@ -3922,7 +4059,7 @@ void main() {
                 glClear(GL_DEPTH_BUFFER_BIT);
                 end_pass();
             }
-            const Group& g = it->second;
+            Group& g = it->second;
             // Only a lone alpha-1 sheet can blend directly against opaque
             // depth. Two sheets can cross, even if only their texels have alpha.
             const bool direct = g.translucent.planes_only() && g.translucent.planes.size() <= 1 &&
@@ -3933,18 +4070,27 @@ void main() {
             const bool sorted = !direct && (layers == 0 || !peel_ok);
             draw_scene_pass(snap, proj, pr, win_w, win_h,
                             sorted ? ScenePass::SortedOpaque : ScenePass::Opaque, g.opaque);
-            if (!g.translucent.volumes.empty()) {
-                // The march stops at the opaque depth, which peeling copies too.
-                const bool depth = ensure_peel_targets(px1 - ox, py1 - oy);
-                if (depth) copy_opaque_depth(ox, oy);
-                draw_volumes(snap.volumes, proj, pr, win_w, win_h, g.translucent.volumes, depth, ox, oy);
-            }
-            if (direct)
+            if (direct) {
                 draw_planes3d(snap.planes, proj, pr, win_w, win_h, ScenePass::Partial, g.opaque.planes);
-            else if (sorted)
-                draw_sorted3d(snap, proj, pr, win_w, win_h, g.translucent);
-            else
-                peel_translucent3d(snap, proj, pr, win_w, win_h, g.translucent, layers, ox, oy);
+                continue;
+            }
+            auto& volumes = g.volumes;
+            for (auto& item : volumes) {
+                const auto& v = *item.plot;
+                const ValueColoring vc = volume_coloring(v);
+                const bool log = vc.kind == ColorNorm::Kind::Log;
+                VolumeCache& c = volume_cache_[{v.field->stamp, log}];
+                if (!c.tex) upload_volume(v, c, log);
+                c.used = true;
+                item.cache = &c;
+                item.transfer = volume_transfer(v.opts, vc, c.store);
+            }
+            if (sorted) {
+                if (!volumes.empty()) copy_sorted_depth(ox, oy, px1 - ox, py1 - oy);
+                draw_sorted3d(snap, proj, pr, win_w, win_h, g.translucent, volumes, ox, oy);
+            } else {
+                peel_translucent3d(snap, proj, pr, win_w, win_h, g.translucent, layers, ox, oy, volumes);
+            }
         }
         return peel_ok && !plane_failed_;
     }
@@ -4008,29 +4154,45 @@ void main() {
         ++volume_uploads_;
     }
 
-    void DataRenderer::draw_volumes(const std::vector<VolumePlot>& volumes, const Projector3D& proj,
-                                    const PlotRect& pr, float win_w, float win_h,
-                                    std::span<const std::size_t> order, bool depth, int ox, int oy) {
-        if (order.empty()) return;
+    void DataRenderer::init_volume_program(VolumeProgram& program, int capacity) {
+        const auto frag = expand_shader(k_volume_frag, "VOLUME_CAPACITY", std::to_string(capacity).c_str());
+        program.id = build_program(k_plane_comp_vert, frag.c_str());
+        // Set up samplers without disturbing the caller's current program.
+        const auto loc = [&](const std::string& name) { return glGetUniformLocation(program.id, name.c_str()); };
+        program.clip = loc("uClip");
+        program.near = loc("uNear");
+        program.depth_org = loc("uDepthOrg");
+        program.segment = loc("uSegment");
+        program.count = loc("uCount");
+        // Three depth maps and three shared tables leave ten fragment units on GL 4.1.
+        for (const auto& [name, unit] : {std::pair{"uDepth", 0}, {"uPrevZ", 1}, {"uNextZ", 2},
+                                        {"uPieces", 3}, {"uCurve", 4}, {"uCmap", 5}})
+            glProgramUniform1i(program.id, loc(name), unit);
+        for (int i = 0; i < capacity; ++i) {
+            const std::string sub = "[" + std::to_string(i) + "]";
+            glProgramUniform1i(program.id, loc("uField" + sub), 6 + i);
+            const auto field = [&](const char* name) { return loc("uM" + sub + "." + name); };
+            program.field[i] = {field("boxLo"), field("boxHi"), field("pieces"), field("size"), field("exact"),
+                                field("gaps"), field("norm"), field("n"), field("curveN"), field("bandsN"),
+                                field("stepQ"), field("minLen"), field("depthLen"), field("alpha"), field("cyclic")};
+        }
+    }
+
+    std::vector<DataRenderer::VolumeItem> DataRenderer::prepare_volumes(
+            const std::vector<VolumePlot>& volumes, const Projector3D& proj, std::span<const std::size_t> order) {
         const Transform3D& tf = proj.transform();
         const AxisScale* scales[3] = {&tf.xs, &tf.ys, &tf.zs};
         const double sides[3] = {tf.aspect.x, tf.aspect.y, tf.aspect.z};
         const double lows[3] = {tf.xmin, tf.ymin, tf.zmin}, highs[3] = {tf.xmax, tf.ymax, tf.zmax};
 
-        struct Item {
-            const VolumePlot* plot;
-            std::vector<VolumePiece> pieces[3];
-            float lo[3], hi[3];
-            double extent = 0.0, distance = 0.0;
-        };
         int limit = 0;
         glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &limit);
-        std::vector<Item> items;
+        std::vector<VolumeItem> items;
         for (const auto i : order) {
             const VolumePlot& v = volumes[i];
             const CowVec<double>* axes[3] = {&v.x, &v.y, &v.z};
-            Item it{.plot = &v};
-            Vec3 centre{};
+            VolumeItem it{.plot = &v};
+            std::array<double, 3> centre{};
             bool visible = true;
             for (int a = 0; a < 3; ++a) {
                 const std::span<const double> axis(axes[a]->data(), axes[a]->size());
@@ -4043,15 +4205,21 @@ void main() {
                 }
                 it.lo[a] = it.pieces[a].front().p0;
                 it.hi[a] = it.pieces[a].back().p1;
-                (&centre.x)[a] = 0.5 * (it.lo[a] + it.hi[a]);
+                centre[static_cast<std::size_t>(a)] = 0.5 * (it.lo[a] + it.hi[a]);
             }
             if (!visible || !(it.extent > 0.0)) continue;
-            it.distance = proj.eye_depth(centre);
+            it.distance = length(Vec3{centre[0], centre[1], centre[2]} - eye_coord(proj));
             items.push_back(std::move(it));
         }
-        std::ranges::stable_sort(items, std::greater{}, &Item::distance);
-        if (items.empty()) return;
+        // The accumulation takes the nearest batch first. Within a batch
+        // retain insertion order unless partitioning by distance is necessary.
+        if (items.size() > max_volumes) std::ranges::stable_sort(items, {}, &VolumeItem::distance);
+        return items;
+    }
 
+    void DataRenderer::draw_volumes(std::span<const VolumeItem> items, const Projector3D& proj,
+                                    const PlotRect& pr, float win_w, float win_h, int ox, int oy,
+                                    unsigned int prev_z, unsigned int next_z) {
         // The plot rect with each corner's ray.
         const float cx[4] = {pr.x, pr.x + pr.w, pr.x + pr.w, pr.x};
         const float cy[4] = {pr.y, pr.y, pr.y + pr.h, pr.y + pr.h};
@@ -4064,11 +4232,23 @@ void main() {
             for (const double value : row) *out++ = static_cast<float>(value);
         }
 
-        begin_pass(pr, win_h);
-        glDepthMask(GL_FALSE);
-        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); // the march is premultiplied
+        // The peel caller sets the accumulation blend and shifted viewport.
+        // In the sorted fallback we instead paint directly over the scene.
+        if (!prev_z) {
+            begin_pass(pr, win_h);
+            glDepthMask(GL_FALSE);
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        }
         const auto clip = proj.clip_matrix(win_w, win_h);
-        const auto& u = volume_u_;
+        glBindVertexArray(plane_comp_vao_);
+        glBindBuffer(GL_ARRAY_BUFFER, plane_comp_vbo_);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_DYNAMIC_DRAW);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, peel_.opaque_tex);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, prev_z);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, next_z);
         const auto table = [](unsigned int& tex, int unit, GLenum filter) {
             glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
             const bool fresh = !tex;
@@ -4080,86 +4260,91 @@ void main() {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         };
-        for (const Item& it : items) {
-            const VolumePlot& v = *it.plot;
-            const ValueColoring vc = volume_coloring(v);
-            const bool log = vc.kind == ColorNorm::Kind::Log;
-            VolumeCache& c = volume_cache_[{v.field->stamp, log}];
-            if (!c.tex) upload_volume(v, c, log);
-            c.used = true;
-            const VolumeTransfer tr = volume_transfer(v.opts, vc, c.store);
+        const auto units = std::min<std::size_t>(items.size(), max_volumes);
+        while (!items.empty()) {
+            const auto batch = items.first(std::min<std::size_t>(items.size(), max_volumes));
+            items = items.subspan(batch.size());
+            const int count = static_cast<int>(batch.size());
+            const auto& program = count == 1 ? volume_single_ : volume_multi_;
+            glUseProgram(program.id);
+            glUniformMatrix4fv(program.clip, 1, GL_FALSE, clip.data());
+            glUniform1f(program.near, static_cast<float>(std::max(proj.ray_near(), -1e30)));
+            glUniform2i(program.depth_org, ox, oy);
+            glUniform1i(program.segment, next_z ? 2 : prev_z ? 1 : 0);
+            glUniform1i(program.count, count);
 
-            glUseProgram(volume_program_);
-            std::size_t width = 0;
-            for (const auto& p : it.pieces) width = std::max(width, p.size());
-            std::vector<float> texels(width * 6 * 4);
-            for (std::size_t a = 0; a < 3; ++a)
-                for (std::size_t j = 0; j < it.pieces[a].size(); ++j) {
-                    const VolumePiece& p = it.pieces[a][j];
-                    float* first = &texels[(2 * a * width + j) * 4];
-                    float* second = &texels[((2 * a + 1) * width + j) * 4];
-                    first[0] = p.p0;
-                    first[1] = p.p1;
-                    first[2] = static_cast<float>(p.cell);
-                    first[3] = p.k;
-                    second[0] = p.f0;
-                    second[1] = p.f1;
-                }
+            std::size_t width = 0, curve_w = 0;
+            for (const auto& it : batch) {
+                for (const auto& p : it.pieces) width = std::max(width, p.size());
+                curve_w = std::max({curve_w, it.transfer.curve.size(), it.transfer.bands.size()});
+            }
+            std::vector<std::array<float, 4>> texels(width * 6 * batch.size());
+            std::vector<std::array<float, 2>> curve(curve_w * 2 * batch.size());
+            std::vector<std::uint8_t> maps(1024 * batch.size());
+            for (std::size_t i = 0; i < batch.size(); ++i) {
+                const auto& it = batch[i];
+                const auto& v = *it.plot;
+                const auto& tr = it.transfer;
+                for (std::size_t a = 0; a < 3; ++a)
+                    for (std::size_t j = 0; j < it.pieces[a].size(); ++j) {
+                        const VolumePiece& p = it.pieces[a][j];
+                        const std::size_t at = (6 * i + 2 * a) * width + j;
+                        texels[at] = {p.p0, p.p1, static_cast<float>(p.cell), p.k};
+                        texels[at + width] = {p.f0, p.f1, 0, 0};
+                    }
+                std::ranges::copy(tr.curve, curve.data() + 2 * i * curve_w);
+                std::ranges::copy(tr.bands, curve.data() + (2 * i + 1) * curve_w);
+                std::copy_n(colormaps::get(v.opts.cmap), 1024, maps.data() + 1024 * i);
+                glActiveTexture(static_cast<GLenum>(GL_TEXTURE6 + i));
+                glBindTexture(GL_TEXTURE_3D, it.cache->tex);
+                const auto& u = program.field[i];
+                glUniform3fv(u.box_lo, 1, it.lo);
+                glUniform3fv(u.box_hi, 1, it.hi);
+                glUniform3i(u.pieces_n, static_cast<int>(it.pieces[0].size()), static_cast<int>(it.pieces[1].size()),
+                            static_cast<int>(it.pieces[2].size()));
+                glUniform3f(u.size, static_cast<float>(v.x.size()), static_cast<float>(v.y.size()),
+                            static_cast<float>(v.z.size()));
+                // Coarse cells show the filter's steps, and a log norm magnifies them.
+                glUniform1i(u.exact, it.cache->store.half || std::max({v.x.size(), v.y.size(), v.z.size()}) <= 32);
+                glUniform1i(u.gaps, it.cache->store.gaps);
+                glUniform1i(u.norm, tr.norm);
+                glUniform3fv(u.n, 1, tr.n.data());
+                glUniform1i(u.curve_n, static_cast<int>(tr.curve.size()));
+                glUniform1i(u.bands_n, static_cast<int>(tr.bands.size()));
+                glUniform1f(u.step, tr.step);
+                glUniform1f(u.min_len, static_cast<float>(it.extent / 64.0));
+                // Optical weights divide by this length. Clamp before narrowing;
+                // GPUs can also flush subnormal uniforms to zero.
+                const double depth = std::clamp<double>(it.extent * v.opts.opacity_depth,
+                    std::numeric_limits<float>::min(), std::numeric_limits<float>::max());
+                glUniform1f(u.depth_len, static_cast<float>(depth));
+                glUniform1f(u.alpha, v.opts.alpha);
+                glUniform1i(u.cyclic, v.opts.cmap.is_cyclic());
+            }
             table(volume_pieces_tex_, 3, GL_NEAREST);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, static_cast<GLsizei>(width), 6, 0, GL_RGBA, GL_FLOAT,
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, static_cast<GLsizei>(width), 6 * count, 0, GL_RGBA, GL_FLOAT,
                          texels.data());
-            const std::size_t curve_w = std::max(tr.curve.size(), tr.bands.size());
-            std::vector<std::array<float, 2>> curve(curve_w * 2);
-            std::ranges::copy(tr.curve, curve.begin());
-            std::ranges::copy(tr.bands, curve.begin() + static_cast<std::ptrdiff_t>(curve_w));
             table(volume_curve_tex_, 4, GL_NEAREST);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, static_cast<GLsizei>(curve_w), 2, 0, GL_RG, GL_FLOAT,
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, static_cast<GLsizei>(curve_w), 2 * count, 0, GL_RG, GL_FLOAT,
                          curve.data());
             table(volume_cmap_tex_, 5, GL_LINEAR);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                         colormaps::get(v.opts.cmap));
-            glActiveTexture(GL_TEXTURE2);
-            glBindTexture(GL_TEXTURE_2D, depth ? peel_.opaque_tex : 0);
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_3D, c.tex);
-
-            glUniformMatrix4fv(u.clip, 1, GL_FALSE, clip.data());
-            glUniform1f(u.near, static_cast<float>(std::max(proj.ray_near(), -1e30)));
-            glUniform1i(u.has_depth, depth);
-            glUniform2i(u.depth_org, ox, oy);
-            glUniform3fv(u.box_lo, 1, it.lo);
-            glUniform3fv(u.box_hi, 1, it.hi);
-            glUniform3i(u.pieces_n, static_cast<int>(it.pieces[0].size()), static_cast<int>(it.pieces[1].size()),
-                        static_cast<int>(it.pieces[2].size()));
-            glUniform3f(u.size, static_cast<float>(v.x.size()), static_cast<float>(v.y.size()),
-                        static_cast<float>(v.z.size()));
-            // Coarse cells show the filter's steps, and a log norm magnifies them.
-            glUniform1i(u.exact, log || std::max({v.x.size(), v.y.size(), v.z.size()}) <= 32);
-            glUniform1i(u.gaps, c.store.gaps);
-            glUniform1i(u.norm, tr.norm);
-            glUniform3fv(u.n, 1, tr.n.data());
-            glUniform1i(u.curve_n, static_cast<int>(tr.curve.size()));
-            glUniform1i(u.bands_n, static_cast<int>(tr.bands.size()));
-            glUniform1f(u.step, tr.step);
-            glUniform1f(u.min_len, static_cast<float>(it.extent / 64.0));
-            glUniform1f(u.depth_len, static_cast<float>(it.extent * v.opts.opacity_depth));
-            glUniform1f(u.alpha, v.opts.alpha);
-            glUniform1i(u.cyclic, v.opts.cmap.is_cyclic());
-
-            glBindVertexArray(plane_comp_vao_);
-            glBindBuffer(GL_ARRAY_BUFFER, plane_comp_vbo_);
-            glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_DYNAMIC_DRAW);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, count, 0, GL_RGBA, GL_UNSIGNED_BYTE, maps.data());
             glDrawArrays(GL_TRIANGLES, 0, 6);
         }
         glBindVertexArray(0);
-        glBindTexture(GL_TEXTURE_3D, 0);
-        for (const int unit : {5, 4, 3, 2, 0}) {
+        for (std::size_t i = 0; i < units; ++i) {
+            glActiveTexture(static_cast<GLenum>(GL_TEXTURE6 + i));
+            glBindTexture(GL_TEXTURE_3D, 0);
+        }
+        for (int unit = 5; unit >= 0; --unit) {
             glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
             glBindTexture(GL_TEXTURE_2D, 0);
         }
         glUseProgram(0);
-        glDepthMask(GL_TRUE);
-        end_pass();
+        if (!prev_z) {
+            glDepthMask(GL_TRUE);
+            end_pass();
+        }
     }
 
     void DataRenderer::end_frame() {
@@ -4202,10 +4387,11 @@ void main() {
     }
 
     void DataRenderer::draw_sorted3d(const RenderSnapshot3D& snap, const Projector3D& proj,
-                                     const PlotRect& pr, float win_w, float win_h, const SceneOrder& order) {
+                                     const PlotRect& pr, float win_w, float win_h, const SceneOrder& order,
+                                     std::span<const VolumeItem> volumes, int ox, int oy) {
         // ---- Phase 2: all translucent objects far to near (exact only
         // for objects separated in depth).
-        enum class Kind { Plane, Bar, Surface, Mesh, Isosurface, Scatter, Line, ErrorBar, Quiver };
+        enum class Kind { Plane, Bar, Surface, Mesh, Isosurface, Scatter, Line, ErrorBar, Quiver, Volume };
         struct Item {
             Kind kind;
             std::size_t index;
@@ -4214,7 +4400,7 @@ void main() {
         std::vector<Item> list;
         list.reserve(order.planes.size() + order.bars.size() + order.surfaces.size() + order.meshes.size() +
                      order.isosurfaces.size() + order.clouds.size() + order.paths.size() + order.errors.size() +
-                     order.fields.size());
+                     order.fields.size() + volumes.size());
 
         for (auto i : order.planes)
             list.push_back({Kind::Plane, i, plane_distance(snap.planes[i], proj)});
@@ -4237,6 +4423,9 @@ void main() {
                                                        : line3d_plot_distance(snap.lines3d[i - ns], proj)});
         for (auto i : order.fields)
             list.push_back({Kind::Quiver, i, quiver3d_plot_distance(snap.quivers3d[i], proj)});
+
+        for (std::size_t i = 0; i < volumes.size(); ++i)
+            list.push_back({Kind::Volume, i, volumes[i].distance});
 
         // Stable, for deterministic frames.
         std::stable_sort(list.begin(), list.end(),
@@ -4277,6 +4466,10 @@ void main() {
                 case Kind::Quiver:
                     draw_quivers3d(snap.quivers3d, proj, pr, win_w, win_h, ScenePass::Translucent, run);
                     break;
+                case Kind::Volume:
+                    for (auto k : run)
+                        draw_volumes(volumes.subspan(k, 1), proj, pr, win_w, win_h, ox, oy, 0, 0);
+                    break;
             }
         }
     }
@@ -4302,7 +4495,7 @@ void main() {
     // Override > environment > default. SEXTANT_PEEL_LAYERS=0 must stay effective
     // even when an export requests layers (it is the test baseline).
     int DataRenderer::peel_layer_count() const {
-        if (peel_layer_default() == 0) return 0;
+        if (peel_layer_default() == 0 || peel_layers_override_ < 0) return 0;
         if (peel_layers_override_ > 0) return std::min(peel_layers_override_, 64);
         return peel_layer_default();
     }
@@ -4332,11 +4525,17 @@ void main() {
         peel_.query = query;
     }
 
-    bool DataRenderer::ensure_peel_targets(int w, int h) {
+    bool DataRenderer::ensure_peel_targets(int w, int h, bool preflight) {
         if (w <= 0 || h <= 0) return false;
         if (peel_.fbo && peel_.w == w && peel_.h == h) return true;
 
         release_peel_targets();
+        // A preflight can be followed by a shader exception instead of a draw.
+        int texture = 0, read_fbo = 0;
+        if (preflight) {
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fbo);
+        }
         if (!peel_.query) glGenQueries(1, &peel_.query);
 
         auto make_color = [&](unsigned int& t) {
@@ -4378,7 +4577,7 @@ void main() {
         make_depth(peel_.depth_tex[1]);
         make_z(peel_.z_tex[0]);
         make_z(peel_.z_tex[1]);
-        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindTexture(GL_TEXTURE_2D, static_cast<unsigned int>(texture));
 
         int prev_fbo = 0;
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
@@ -4410,6 +4609,7 @@ void main() {
         attach(peel_.accum_fbo, peel_.accum_tex, 0);
         attach(peel_.copy_fbo, 0, peel_.opaque_tex);
         glBindFramebuffer(GL_FRAMEBUFFER, static_cast<unsigned int>(prev_fbo));
+        if (preflight) glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<unsigned int>(read_fbo));
 
         if (!ok) {
             // A large export must not disable peeling on the next window frame.
@@ -4440,6 +4640,23 @@ void main() {
         glBindTexture(GL_TEXTURE_2D, 0);
     }
 
+    // No peel targets (disabled or allocation failed). Only a depth copy is
+    // needed to keep opaque occlusion in the whole-object fallback.
+    void DataRenderer::copy_sorted_depth(int ox, int oy, int w, int h) {
+        // Replacing the depth-stencil image would invalidate its copy FBO.
+        if (peel_.fbo) release_peel_targets();
+        int fbo = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<unsigned int>(fbo));
+        glActiveTexture(GL_TEXTURE0);
+        if (!peel_.opaque_tex) glGenTextures(1, &peel_.opaque_tex);
+        glBindTexture(GL_TEXTURE_2D, peel_.opaque_tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, ox, oy, w, h, 0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
     void DataRenderer::copy_opaque_depth(int ox, int oy) const {
         int fbo = 0;
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
@@ -4456,7 +4673,7 @@ void main() {
     void DataRenderer::peel_translucent3d(const RenderSnapshot3D& snap,
                                           const Projector3D& proj, const PlotRect& pr,
                                           float win_w, float win_h, const SceneOrder& order,
-                                          int layers, int ox, int oy) {
+                                          int layers, int ox, int oy, std::span<const VolumeItem> volumes) {
         const int w = peel_.w, h = peel_.h;
 
         int prev_fbo = 0, prev_vp[4] = {0, 0, 0, 0};
@@ -4465,6 +4682,16 @@ void main() {
         glGetIntegerv(GL_VIEWPORT, prev_vp);
         glGetFloatv(GL_COLOR_CLEAR_VALUE, prev_clear);
         const int fb_w = prev_vp[2], fb_h = prev_vp[3];
+
+        if (volumes.size() > max_volumes && (window_events_ || export_warnings_)) {
+            const auto& first = *volumes.front().plot;
+            if (first.warnings && first.warnings->first_batch(first.opts.zorder)) {
+                auto message = "More than eight volumes at zorder " + std::to_string(first.opts.zorder) +
+                               "; ordering by distance between batches, so overlap may be approximate.";
+                if (window_events_) window_events_->push_message(std::move(message));
+                else export_warnings_->push_back(std::move(message));
+            }
+        }
 
         // Plane rasters before the loop (see prepare_plane_rasters()).
         prepare_plane_rasters(snap.planes, proj, order.planes);
@@ -4488,6 +4715,22 @@ void main() {
                                GL_TEXTURE_2D, peel_.z_tex[1], 0);
         glClearBufferfv(GL_COLOR, 1, z_none);
 
+        const auto march = [&](unsigned int previous, unsigned int next) {
+            // The quad carries rays for the original viewport. The depth maps,
+            // like the accumulation target, are local to the plot rect.
+            glViewport(-ox, -oy, fb_w, fb_h);
+            draw_volumes(volumes, proj, pr, win_w, win_h, 0, 0, previous, next);
+            glViewport(0, 0, w, h);
+        };
+        const auto accumulate = [&] {
+            glBindFramebuffer(GL_FRAMEBUFFER, peel_.accum_fbo);
+            glViewport(0, 0, w, h);
+            glDisable(GL_SCISSOR_TEST);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND);
+            glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+        };
         int cur = 0;
         int peeled = 0;
         for (int n = 0; n < layers; ++n) {
@@ -4528,22 +4771,24 @@ void main() {
             // Composite this layer under the accumulation (front to back):
             //     rgb += layer.rgb * accum.a        (GL_DST_ALPHA, GL_ONE)
             //     a   *= 1 - layer.a                (GL_ZERO, GL_ONE_MINUS_SRC_ALPHA)
-            glBindFramebuffer(GL_FRAMEBUFFER, peel_.accum_fbo);
-            glViewport(0, 0, w, h);
-            glDisable(GL_SCISSOR_TEST);
-            glDisable(GL_DEPTH_TEST);
-            glEnable(GL_BLEND);
-            glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+            accumulate();
+            if (!volumes.empty()) march(peel_.z_tex[prev], peel_.z_tex[cur]);
             draw_peel_quad(peel_.layer_tex, false, -1.0f, -1.0f, 1.0f, 1.0f);
 
             cur = prev;
+        }
+
+        // Keep the tail even on an empty first query or a spent layer budget.
+        if (!volumes.empty()) {
+            accumulate();
+            march(peel_.z_tex[1 - cur], 0);
         }
 
         // Composite the accumulation over the scene; `flip_alpha` turns
         // transmittance into coverage for a premultiplied `over`.
         glBindFramebuffer(GL_FRAMEBUFFER, static_cast<unsigned int>(prev_fbo));
         glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
-        if (peeled > 0) {
+        if (peeled > 0 || !volumes.empty()) {
             begin_pass(pr, win_h);
             glDisable(GL_DEPTH_TEST);
             glDepthMask(GL_FALSE);

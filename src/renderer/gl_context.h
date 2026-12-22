@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 struct GLFWwindow;
 
@@ -14,6 +15,7 @@ namespace sextant {
     struct ExportDiagnostics {
         std::atomic<bool> no_pump{false};
         std::string context_warning;
+        std::vector<std::string> render_warnings;
         ~ExportDiagnostics();
     };
 

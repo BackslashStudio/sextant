@@ -299,12 +299,13 @@ void main() {
 
     inline unsigned int compile_shader(GLenum type, const char* src) {
         unsigned int s = glCreateShader(type);
+        if (!s) throw std::runtime_error("could not create shader");
         glShaderSource(s, 1, &src, nullptr);
         glCompileShader(s);
         int ok;
         glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
         if (!ok) {
-            char log[512];
+            char log[512]{};
             glGetShaderInfoLog(s, sizeof(log), nullptr, log);
             glDeleteShader(s);
             throw std::runtime_error(std::string("shader compile error: ") + log);
@@ -314,13 +315,14 @@ void main() {
 
     inline unsigned int link_program(unsigned int vert, unsigned int frag) {
         unsigned int p = glCreateProgram();
+        if (!p) throw std::runtime_error("could not create shader program");
         glAttachShader(p, vert);
         glAttachShader(p, frag);
         glLinkProgram(p);
         int ok;
         glGetProgramiv(p, GL_LINK_STATUS, &ok);
         if (!ok) {
-            char log[512];
+            char log[512]{};
             glGetProgramInfoLog(p, sizeof(log), nullptr, log);
             glDeleteProgram(p);
             throw std::runtime_error(std::string("program link error: ") + log);
@@ -329,12 +331,15 @@ void main() {
     }
 
     inline unsigned int build_program(const char* vert_src, const char* frag_src) {
-        unsigned int v = compile_shader(GL_VERTEX_SHADER, vert_src);
-        unsigned int f = compile_shader(GL_FRAGMENT_SHADER, frag_src);
-        unsigned int p = link_program(v, f);
-        glDeleteShader(v);
-        glDeleteShader(f);
-        return p;
+        // Release the vertex shader even if the fragment fails, and both
+        // shaders if linking fails. The linked program retains its own references.
+        struct Shader {
+            unsigned int id;
+            ~Shader() { glDeleteShader(id); }
+        };
+        const Shader v{compile_shader(GL_VERTEX_SHADER, vert_src)};
+        const Shader f{compile_shader(GL_FRAGMENT_SHADER, frag_src)};
+        return link_program(v.id, f.id);
     }
 
     // GLSL has no include: a line containing only RIBBON is replaced with
