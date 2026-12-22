@@ -12,6 +12,8 @@ namespace sextant {
 // selection and grid-drag logic beside it is. It only reports: nothing here
 // changes what the panel does with the input.
 
+int event_pick_index(std::size_t element);
+
 // One frame of what the pointer and keys did, in plot (layout) pixels.
 struct PlotInputFrame {
     float x = 0.0f, y = 0.0f;

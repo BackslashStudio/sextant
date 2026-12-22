@@ -24,10 +24,11 @@ namespace sextant {
         // A colormapped 3D call's norm check, over the range it resolves to
         // (value_range_3d() over its `n` values).
         template <class O>
-        void check_value_norm(const O& o, std::span<const double> v, const char* who) {
-            double lo = 0.0, hi = 1.0;
-            value_range_3d(o, v, v.size(), lo, hi);
-            check_norm(o.norm, lo, hi, who);
+        Range check_value_norm(const O& o, std::span<const double> v, const char* who) {
+            Range range;
+            value_range_3d(o, v, v.size(), range.lo, range.hi);
+            check_norm(o.norm, range.lo, range.hi, who);
+            return range;
         }
 
         // Rejects a limit pair that can't be divided by.
@@ -308,12 +309,15 @@ namespace sextant {
 
     namespace {
         void check_volume_options(const char* who, const VolumeOptions& o, std::span<const double> values,
-                                  bool mathtext) {
+                                  VolumeField& field, bool mathtext) {
             const std::string w = who;
             if (!std::isfinite(o.vmin) || !std::isfinite(o.vmax))
                 throw std::invalid_argument(w + ": vmin and vmax must be finite");
             if (!std::isfinite(o.opacity_depth) || !(o.opacity_depth > 0.0f))
                 throw std::invalid_argument(w + ": opacity_depth must be finite and above 0");
+            // The opacity curve and the norm bounds share one texture width.
+            if (o.opacity.size() > kMaxNormBounds)
+                throw std::invalid_argument(w + ": at most 16384 opacity points");
             for (std::size_t i = 0; i < o.opacity.size(); ++i) {
                 const auto& p = o.opacity[i];
                 if (!std::isfinite(p.value) || (i && !(p.value > o.opacity[i - 1].value)))
@@ -321,7 +325,16 @@ namespace sextant {
                 if (!(p.alpha >= 0.0f && p.alpha <= 1.0f))
                     throw std::invalid_argument(w + ": opacity alphas must be in 0..1");
             }
-            check_value_norm(o, values, who);
+            const auto range = check_value_norm(o, values, who);
+            // A pick can precede the first draw. Save only the field's own
+            // range, never an explicit limit pair from the current options.
+            if (o.vmin == o.vmax) {
+                auto& cached = o.norm.kind == ColorNorm::Kind::Log ? field.positive : field.linear;
+                std::call_once(cached.init, [&] {
+                    cached.lo = range.lo;
+                    cached.hi = range.hi;
+                });
+            }
             warn_math(mathtext, who, o.name);
         }
     }
@@ -330,8 +343,8 @@ namespace sextant {
                            std::span<const double> values, VolumeOptions opts) {
         const char* who = "Axes3D::volume";
         check_grid(who, x, y, z, values);
-        check_volume_options(who, opts, values, d->mathtext);
         VolumePlot p;
+        check_volume_options(who, opts, values, *p.field, d->mathtext);
         p.warnings = d->volumes.empty() ? std::make_shared<VolumeWarnings>() : d->volumes.front().warnings;
         p.x = read_back::own(x);
         p.y = read_back::own(y);
@@ -1234,6 +1247,7 @@ namespace sextant {
         next.z = v.z;
         next.values = v.values;
         next.field = std::make_shared<VolumeField>();
+        volume_coloring(next); // seed the automatic range before hover
         next.data_stamp = next.field->stamp;
         p = std::move(next);
         return *this;
@@ -1246,6 +1260,7 @@ namespace sextant {
         auto next = p;
         next.values = read_back::own(values);
         next.field = std::make_shared<VolumeField>();
+        volume_coloring(next); // seed the automatic range before hover
         next.data_stamp = next.field->stamp;
         p = std::move(next);
         return *this;
@@ -1387,7 +1402,7 @@ namespace sextant {
     Axes3D& Axes3D::set_volume_options(std::size_t i, VolumeOptions opts) {
         const char* who = "Axes3D::set_volume_options";
         auto& p = read_back::at(d->volumes, i, who);
-        check_volume_options(who, opts, p.values, d->mathtext);
+        check_volume_options(who, opts, p.values, *p.field, d->mathtext);
         read_back::replace_opts(p, std::move(opts));
         return *this;
     }

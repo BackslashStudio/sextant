@@ -4,9 +4,11 @@
 #include "layout_test.h"
 #include "colormaps.h"
 #include "figure_impl.h"
+#include "hint.h"
 #include "event_channel.h"
 #include "render_frame.h"
 #include "renderer/fbo_readback.h"
+#include "renderer/volume.h"
 #include "window_broker.h"
 
 #include <array>
@@ -573,7 +575,9 @@ namespace lt {
                     fresh.data.draw_scene3d(*scene.axes[0].snap3d(), cell.box3d->proj, cell.frame, W, H);
                 }), "volume: joint scene propagates a failed compile");
                 const auto& range = scene.axes[0].snap3d()->volumes.front().field->linear;
-                check(range.lo == 0 && range.hi == 1, "volume: a refused shader leaves the field range unscanned");
+                const auto [lo, hi] = std::ranges::minmax(one.field.values);
+                check(range.lo == lo && range.hi == hi,
+                      "volume: the automatic range is ready even when the shader is refused");
                 GLint target = 0, bound = 0;
                 glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &target);
                 glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
@@ -702,7 +706,7 @@ namespace lt {
             const auto& range = snap.axes[0].snap3d()->volumes.front().field->linear;
             bench.draw(*fig);
             bench.draw(*fig);
-            check(range.lo == 0 && range.hi == 1, "volume: zero drawn extent leaves the field range unscanned");
+            check(range.lo == 7 && range.hi == 7, "volume: automatic range is ready even with zero drawn extent");
         }
 
         PFNGLTEXIMAGE3DPROC original_image = nullptr;
@@ -765,7 +769,8 @@ namespace lt {
                 bench.live(*fig, *events);
                 const auto snapshot = detail::FigureAccess::impl(*fig).build_figure_snapshot();
                 const auto& range = snapshot.axes[0].snap3d()->volumes.front().field->linear;
-                check(range.lo == 0 && range.hi == 1, "volume: a refused field skips even a newly automatic range");
+                check(range.lo == 0.5 - 0.4 && range.hi == 0.5 + 0.4,
+                      "volume: switching to automatic seeds the range even for a refused field");
                 ax->set_volume_visible(0, false);
                 bench.live(*fig, *events);
                 ax->set_volume_visible(0, true).set_volume_options(0, {.vmin = 0.1f, .vmax = 1, .norm = ColorNorm::log()});
@@ -1084,6 +1089,170 @@ namespace lt {
             check(same_render(bench.draw(*fig), bench.draw(*build(base, false))), "volume: hidden draws nothing");
         }
 
+        void picking() {
+            // Look down x from the positive end. The short hot interval beats
+            // the much longer stretch of smoke, not the other way around.
+            const std::vector<double> ends{-1, 1};
+            const Camera3D camera{.azimuth = 0, .elevation = 0};
+            const auto pick = [](const Scene& s, double y = 0.3, double z = -0.4) {
+                const auto fig = build(s);
+                const auto shot = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+                const auto layout = compute_figure_layout(shot, W, H);
+                const auto& proj = layout.cells[0].box3d->proj;
+                const auto q = proj.project(s.axes[0].lo, y, z);
+                return find_pick3d(*shot.axes[0].snap3d(), proj, q.x, q.y);
+            };
+            const auto volume = [](const auto& hit, std::size_t object, std::size_t sample) {
+                return hit && hit->kind == PickKind::Volume && hit->object == object && hit->element == sample;
+            };
+            const Scene core{.field = grid({1, 0.26, 0.24, 0.22, -1}, ends, ends,
+                                           [](double x, double, double) { return x == 0.24 ? 1.0 : 0.0; }),
+                             .opts = {.opacity = {{0, 0.012f}, {1, 0.85f}}}, .camera = camera};
+            check(volume(pick(core), 0, 10) && !pick(core, 1.1), "volume pick: hot core in uneven smoke and a miss");
+            auto s = core;
+            s.wall = 0.8f;
+            const auto above = pick(s);
+            s.field.x = {-0.1, -0.26, -0.3, -0.4, -1};
+            const auto behind = pick(s);
+            check(volume(above, 0, 10) && behind && behind->kind == PickKind::Surface,
+                  "volume pick: a surface behind the core loses, one in front wins");
+            s.opts.zorder = 1;
+            check(volume(pick(s), 0, 10), "volume pick: a higher group beats a nearer surface");
+
+            // Half a box before the sheet, D = half a box: hide exactly
+            // curve * alpha there. The back half alone must not tip the vote.
+            s = core;
+            s.wall = 0.8f;
+            s.opts = {.opacity = {{0, 0.1f}}, .opacity_depth = 0.5f, .alpha = 0.49f};
+            const auto faint = pick(s);
+            s.opts.alpha = 0.51f;
+            check(faint && faint->kind == PickKind::Surface && volume(pick(s), 0, 2),
+                  "volume pick: the five percent cutoff is at the answering surface");
+            s.opts.alpha = 0.25f;
+            s.opts.zorder = 1;
+            const auto lower = pick(s);
+            s.opts.alpha = 0.26f;
+            check(lower && lower->kind == PickKind::Surface && volume(pick(s), 0, 2),
+                  "volume pick: under five percent through the whole group falls through to the next");
+
+            s = core;
+            s.opts.opacity = {{0, 0.03f}};
+            s.opts.opacity_depth = 1;
+            s.extra = {{s.field, {.opacity = {{0, 0.04f}}, .opacity_depth = 1}}};
+            const auto together = pick(s);
+            s.extra[0].opts.visible = false;
+            check(volume(together, 1, 2) && !pick(s), "volume pick: two faint fields together answer, hidden one does not");
+            s.extra[0].opts = {.opacity = {{0, 1}}};
+            s.opts.opacity = {{0, 0.99f}};
+            check(volume(pick(s), 1, 2), "volume pick: a solid beats even dense material at the same point");
+            s = core;
+            s.extra = {{s.field, {.opacity = {{0, 0.6f}}}}};
+            check(volume(pick(s), 1, 2), "volume pick: the foreground attenuates a hotter point in another field");
+
+            s = core;
+            s.opts.opacity = {{0, 1}};
+            s.axes[0] = {-0.5, 0.99}; // 1 nearer, but clipped
+            const auto clipped = pick(s);
+            s.axes[0] = {0.99, -0.5};
+            check(volume(clipped, 0, 6) && volume(pick(s), 0, 14),
+                  "volume pick: nearest visible sample at either end of inverted, clipped limits");
+            s.axes[0] = {0.5, 0.9};
+            const auto between = pick(s);
+            s.axes[0] = {2, 3};
+            check(volume(between, 0, 2) && !pick(s), "volume pick: no sample in view versus no field in view");
+            s = core;
+            s.field = grid(ends, {-1, 0, 1}, ends, [](double, double, double) { return 1.; });
+            s.field.values[0] = kNaN;
+            check(volume(pick(s, 0.8), 0, 10) && !pick(s, -0.8), "volume pick: a single NaN empties its entire cell");
+
+            // Pick before drawing, then replace values without changing the grid.
+            // A stale automatic range makes the second field transparent.
+            {
+                s = core;
+                s.opts = {.opacity_depth = 0.02f};
+                auto fig = build(s);
+                auto ax = fig->add_subplot3d(1, 1, 1);
+                const auto hit = [&] {
+                    const auto shot = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+                    const auto layout = compute_figure_layout(shot, W, H);
+                    const auto& proj = layout.cells[0].box3d->proj;
+                    const auto q = proj.project(0, 0.3, -0.4);
+                    return find_pick3d(*shot.axes[0].snap3d(), proj, q.x, q.y);
+                };
+                const auto first = hit();
+                for (auto& value : s.field.values) value -= 20;
+                ax->set_volume_data(0, s.field.values);
+                check(volume(first, 0, 10) && volume(hit(), 0, 10), "volume pick: automatic range follows a fresh field");
+            }
+
+            // An edit on a snapshot bypasses the public setters. Each range
+            // belongs to the data, not to whichever options were last checked.
+            for (bool explicit_range : {true, false}) {
+                s = core;
+                s.field = grid({-2, 3, 8}, ends, ends, [](double x, double, double) { return x; });
+                s.opts = explicit_range ? VolumeOptions{.vmin = 1, .vmax = 4} : VolumeOptions{};
+                const auto shot = detail::FigureAccess::impl(*build(s)).build_figure_snapshot();
+                auto v = shot.axes[0].snap3d()->volumes.front();
+                const auto before = volume_coloring(v);
+                v.opts = {};
+                if (!explicit_range) v.opts.norm = ColorNorm::log();
+                const auto after = volume_coloring(v);
+                if (explicit_range)
+                    check(before.vmin == 1 && before.vmax == 4 && after.vmin == -2 && after.vmax == 8,
+                          "volume: snapshot switches from explicit to the field's automatic range");
+                else
+                    check(before.vmin == -2 && before.vmax == 8 && after.vmin == 3 && after.vmax == 8 &&
+                          after.kind == ColorNorm::Kind::Log, "volume: snapshot switches to the positive range");
+            }
+
+            // The second band's width overflows double. Zero is halfway
+            // across it, at 3/4 of the ramp. At depth 4 this hides 6.2%;
+            // incorrectly putting zero at the band's start hides only 4%.
+            s = core;
+            s.field = grid(ends, ends, ends, [](double, double, double) { return 0.; });
+            s.opts = {.norm = ColorNorm::boundaries({-1.2e308, -1e308, 1e308}), .opacity_depth = 4};
+            const auto transfer = volume_transfer(s.opts, {0, 0, s.opts.norm}, {.scale = 1e308});
+            check(transfer.curve.back()[0] == 2 && volume(pick(s), 0, 6),
+                  "volume pick: a band wider than double has a finite ramp and a visible midpoint");
+
+            // At 45 degrees the eye is 1.707 box units from the sheet,
+            // near = 0.001 times that. Eight depth steps span about 0.00081
+            // box units here, or 0.00163 in x, well above the distance guard.
+            s.camera = {.azimuth = 0, .elevation = 0, .projection = Projection::Perspective, .fov = 45};
+            s.wall = 1;
+            s.opts = {.opacity = {{0, 1}}};
+            s.field.x = {-1, 0.0014};
+            const auto inside = pick(s, 0, 0);
+            s.field.x.back() = 0.0019;
+            const auto outside = pick(s, 0, 0);
+            check(inside && inside->kind == PickKind::SurfaceTri && outside && outside->kind == PickKind::Volume,
+                  "volume pick: only a solid beyond the perspective depth allowance beats the sheet");
+
+            // A narrow peak in a single cell at x=20. Interpolation in
+            // decades instead of data puts it near x=2.4. The nearest
+            // sample in drawn space is 100, not 1 (and likewise for y).
+            s = core;
+            s.field = grid({1, 100}, {1, 100}, ends, [](double x, double, double) { return x; });
+            s.axes[0] = s.axes[1] = {1, 100, Scale::Log};
+            s.opts = {.opacity = {{16, 0}, {20, 0.9f}, {24, 0}}};
+            const auto log = pick(s, 20);
+            s.opts.norm = ColorNorm::boundaries({30, 80});
+            check(volume(log, 0, 6) && !pick(s, 20), "volume pick: thin peak on log axes, masked outside the bands");
+            s.axes[0] = {-100, 100, Scale::Symlog};
+            s.field.x = {-100, 100};
+            s.field.values = {-100, -100, -100, -100, 100, 100, 100, 100};
+            s.opts = {.norm = ColorNorm::log(), .opacity = {{5, 0}, {20, 1}, {60, 0}}};
+            check(volume(pick(s, 20), 0, 6), "volume pick: positive log-norm peak across a symlog threshold");
+
+            s = core;
+            s.field = grid({-1, 0, 0.3, 0.5, 0.7, 1}, ends, ends, [](double, double, double) { return 1.; });
+            s.opts.opacity = {{0, 1}};
+            s.camera = {.azimuth = 0, .elevation = 0, .target = {-0.45, 0, 0},
+                        .projection = Projection::Perspective, .fov = 120};
+            // Eye x = 2 * (0.5 + 0.5 / tan(60 degrees) - 0.45) in data units, about 0.68.
+            check(volume(pick(s, 0.1, -0.1), 0, 18), "volume pick: the first solid sample in front of an inside eye");
+        }
+
         void model() {
             const std::vector<double> x{0, 1}, y{5, 3, 2}, z{-1, 4}, v{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kNaN};
             auto fig = Figure::create({.width = W, .height = H});
@@ -1134,11 +1303,20 @@ namespace lt {
                   first.axes[0].snap3d()->volumes[0].id == second.axes[0].snap3d()->volumes[0].id &&
                   first.axes[0].snap3d()->volumes[0].values[1] == 1.0,
                   "volume: new values take a new stamp, keep the id and leave old snapshots alone");
+
+            VolumeOptions long_curve;
+            for (int i = 0; i < 16384; ++i) long_curve.opacity.push_back({static_cast<double>(i), 0.2f});
+            ax->set_volume_options(0, long_curve);
+            long_curve.opacity.push_back({16384, 0.3f});
+            check(rejects(long_curve) && ax->volume_count() == 1, "volume: curve past the texture width adds nothing");
+            check(throws([&] { ax->set_volume_options(0, long_curve); }) && ax->volume_options(0).opacity.size() == 16384,
+                  "volume: a refused curve leaves a maximum-size curve intact");
         }
     } // namespace
 
     void test_volume() {
         model();
+        picking();
         rendered();
         volume_programs();
         batch_warning();

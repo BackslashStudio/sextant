@@ -212,7 +212,7 @@ namespace sextant {
         Colormap cmap = Colormap::Viridis;
         float vmin = 0.0f, vmax = 0.0f; // equal: the field's finite range
         ColorNorm norm;
-        // Opacity by value, strictly increasing in value: straight between points
+        // Up to 16384 points, strictly increasing in value: straight between points
         // along the colorbar (so through `norm`), flat past the ends. Empty: a ramp
         // from 0 at vmin to 0.3 at vmax. A value the norm gives no color is transparent.
         std::vector<VolumeOpacity> opacity;
@@ -1029,9 +1029,10 @@ namespace sextant {
 
         // The same field drawn as a translucent medium: each value has a color and
         // an opacity, accumulated along the line of sight. Same layout and throw
-        // conditions as isosurface(); also throws unless `opts.opacity` is finite,
-        // strictly increasing in value and in 0..1 in alpha, and `opts.opacity_depth`
-        // is finite and > 0. A NaN empties the cells it touches.
+        // conditions as isosurface(); also throws unless `opts.opacity` has at
+        // most 16384 finite points, strictly increasing in value and in 0..1 in
+        // alpha, and `opts.opacity_depth` is finite and > 0. A NaN empties the
+        // cells it touches.
         // SVG requires a raster group for a visible volume. Export throws
         // std::invalid_argument if its group is vector (use raster_res() to
         // override vectorize()), std::runtime_error if rasterization is unavailable.

@@ -12,6 +12,7 @@
 #include "widgets/figure_window_shell.h"
 #include <GLFW/glfw3.h>
 #include <future>
+#include <limits>
 #include <mutex>
 
 namespace lt {
@@ -603,6 +604,9 @@ namespace lt {
     // -------------------------------------------------------------------------
     void test_pick_events() {
         std::printf("\n[events: pick]\n");
+        constexpr auto last = std::numeric_limits<int>::max();
+        check(event_pick_index(last) == last && event_pick_index(static_cast<std::size_t>(last) + 1) == -1,
+              "pick: an element beyond the event's index range reports -1");
 
         auto layout_of = [](const FigureSnapshot& fs, int w, int h) {
             const FigureLayout fl = compute_figure_layout(fs, w, h);
@@ -900,6 +904,31 @@ namespace lt {
                 check(!pick_of(press(fs, layout3, frame.x + 1.0f, frame.y + 1.0f)).has_value(),
                       "pick 3D: a pixel over nothing picks nothing");
             }
+        }
+
+        // A sheet between the eye and the volume answers only at its point.
+        {
+            auto fig = Figure::create();
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_camera({.azimuth = 0, .elevation = 0});
+            const std::vector<double> x{-1, 2}, y{0, 3, 7}, z{0, 5};
+            ax->volume(x, y, z, std::vector<double>(12, 0), {.visible = false});
+            ax->volume(x, y, z, std::vector<double>{0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6}, {.opacity = {{0, 1}}});
+            const auto id = ax->last_object();
+            ax->plane(PlaneOrientation::YZ, 3)->scatter(std::vector<double>{6}, std::vector<double>{1});
+            const auto fs = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+            const auto layout = layout_of(fs, 600, 400);
+            const auto& proj = *layout[0].proj3d;
+            const auto q = proj.project(2, 3.1, 4);
+            const auto p = pick_of(press(fs, layout, q.x, q.y));
+            check(p && p->pick_kind == PickKind::Volume && p->pick_object == id && p->pick_index == 9 &&
+                  p->pick_row == -1 && p->pick_col == -1 && p->pick_rows == 0 && p->pick_cols == 0 && !p->pick_plane,
+                  "pick 3D: through the empty part of a plane to the volume's flat sample and id");
+            const auto hint = find_hint3d(*fs.axes[0].snap3d(), proj, q.x, q.y);
+            const auto r = proj.project(3, 6, 1);
+            const auto point = pick_of(press(fs, layout, r.x, r.y));
+            check(hint && hint->text == "x=2, y=3, z=5, value=4" && point && point->pick_kind == PickKind::Scatter,
+                  "pick 3D: volume hint uses the sample's own value; a point on the sheet takes precedence");
         }
 
         // ---- Axes3D::plane_count() / plane_at().

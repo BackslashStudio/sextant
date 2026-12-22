@@ -3,6 +3,7 @@
 #include "plot_objects.h"
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -30,6 +31,14 @@ namespace sextant {
     // SVG needs the same visibility test as the ray marcher, without GL.
     struct Transform3D;
     double visible_volume_extent(const VolumePlot& v, const Transform3D& tf);
+
+    // March one zorder group up to the first answering object, in ray depth.
+    // Pick from the full samples even when the GPU draws block averages, and
+    // march all volumes together even when drawing needs batches of eight.
+    class Projector3D;
+    struct VolumeHit { std::size_t object, sample; };
+    std::optional<VolumeHit> volume_ray_hit(std::span<const VolumePlot> volumes, std::span<const std::size_t> group,
+                                            const Projector3D& proj, float x, float y, double end);
 
     // Only changed axes need storage. Stream the samples twice on upload
     // (range, then encoding) rather than keeping a second field of doubles.

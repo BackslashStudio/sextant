@@ -131,6 +131,11 @@ namespace sextant {
         // (tri[3t] .. tri[3t + 2]); a contour's level index (the line near the press)
         // or a filled contour's band index (level i to i + 1); a pie's slice; a stack's layer;
         // a bar_stack's flat index (layer * bars + bar); the level index of an isosurface or isosurface_tet;
+        // a volume's flat sample index (i * ny + j) * nz + k. If the index
+        // does not fit in an int, `pick_index` is -1. Volumes in a 3D
+        // zorder group answer if they hide at least 5% before the next hit.
+        // The strongest contribution along the ray wins, reported at the nearest
+        // sample in the drawn box (within each axis's limits when possible).
         // `pick_row`/`pick_col` are the grid's first and second indices, and
         // `pick_rows`/`pick_cols` the corresponding sizes: x and y (nx, ny) for a
         // heatmap, layer and bar (layers, bars) for a bar_stack, u and v (nu, nv)

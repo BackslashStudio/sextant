@@ -4,6 +4,7 @@
 #include "renderer/surface_tri.h"
 #include "renderer/bar3d.h"
 #include "renderer/surface.h"
+#include "renderer/volume.h"
 #include "fill_geometry.h"
 #include "shape_geometry.h"
 #include "pie_geometry.h"
@@ -976,7 +977,7 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
     // Highest group first, then nearest by the cursor ray's own hit; misses
     // drop out here. `what` says which vector `object` indexes; `element` is
     // the bar index or nearest surface sample (unused for planes).
-    enum class What { Plane, Bar, Surface, Mesh, Isosurface, IsosurfaceTet, Marker, Vertex, Arrow };
+    enum class What { Plane, Bar, Surface, Mesh, Isosurface, IsosurfaceTet, Marker, Vertex, Arrow, Volume };
     struct Candidate { What what; std::size_t object, element; float depth; int zorder; Vec3 iso_vertex{}; };
     std::vector<Candidate> hits;
 
@@ -1109,14 +1110,19 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
         });
     }
 
+    // Collect the media at the head of each group. Their actual contribution
+    // depends on how far the ray goes before another object answers.
+    for (std::size_t i = 0; i < snap.volumes.size(); ++i) {
+        const auto& v = snap.volumes[i];
+        if (object_shown(v)) hits.push_back({What::Volume, i, 0, -std::numeric_limits<float>::infinity(), v.opts.zorder});
+    }
     std::stable_sort(hits.begin(), hits.end(),
                      [](const Candidate& a, const Candidate& b) {
                          return a.zorder != b.zorder ? a.zorder > b.zorder : a.depth < b.depth;
                      });
 
-    // First answer wins (topmost group, then nearest). Bars and surfaces answer by
-    // being hit; a plane may decline if nothing is near the cursor.
-    for (const Candidate& c : hits) {
+    // A plane may decline if nothing on its sheet is near the cursor.
+    const auto answer = [&](const Candidate& c) -> std::optional<PickHit> {
         if (c.what != What::Plane) {
             PickHit hit;
             switch (c.what) {
@@ -1155,6 +1161,32 @@ std::optional<PickHit> find_pick3d(const RenderSnapshot3D& snap, const Projector
             r->plane = static_cast<int>(c.object);
             return r;
         }
+        return std::nullopt;
+    };
+
+    std::vector<std::size_t> media;
+    for (auto it = hits.begin(); it != hits.end();) {
+        const int zorder = it->zorder;
+        media.clear();
+        std::optional<PickHit> other;
+        double end = std::numeric_limits<double>::infinity();
+        for (; it != hits.end() && it->zorder == zorder; ++it) {
+            if (it->what == What::Volume) {
+                media.push_back(it->object);
+                continue;
+            }
+            other = answer(*it);
+            if (other) {
+                end = it->depth;
+                break;
+            }
+        }
+        if (!media.empty()) {
+            if (auto v = volume_ray_hit(snap.volumes, media, proj, cursor_x, cursor_y, end))
+                return PickHit{.kind = PickKind::Volume, .object = v->object, .element = v->sample,
+                               .anchor_x = cursor_x, .anchor_y = cursor_y};
+        }
+        if (other) return other;
     }
     return std::nullopt;
 }
@@ -1170,6 +1202,14 @@ std::string format_pick3d(const RenderSnapshot3D& snap, const PickHit& hit) {
         case PickKind::Surface: {
             const SurfacePlot& s = snap.surfaces[hit.object];
             return append_label(fmt_surface(s, i), s.opts.hint_labels, i);
+        }
+        case PickKind::Volume: {
+            const auto& v = snap.volumes[hit.object];
+            const std::size_t ij = i / v.z.size();
+            char buf[200];
+            std::snprintf(buf, sizeof(buf), "x=%.4g, y=%.4g, z=%.4g, value=%.4g",
+                          v.x[ij / v.y.size()], v.y[ij % v.y.size()], v.z[i % v.z.size()], v.values[i]);
+            return buf;
         }
         case PickKind::SurfaceTri: {
             const SurfaceTriPlot& s = snap.surface_tri[hit.object];

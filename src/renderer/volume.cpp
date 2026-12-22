@@ -187,6 +187,61 @@ namespace sextant {
         return st;
     }
 
+    namespace {
+        // The GPU reads stored units. Picking uses the identity store and keeps
+        // doubles, including for curves on a narrow range far from zero.
+        double curve_coordinate(double v, const ValueColoring& vc, const VolumeStore& store) {
+            switch (vc.kind) {
+                case ColorNorm::Kind::Linear: return (v - store.offset) / store.scale;
+                case ColorNorm::Kind::Log:
+                    return v > 0.0 ? std::log(v / store.scale) : std::numeric_limits<double>::quiet_NaN();
+                case ColorNorm::Kind::TwoSlope: return vc.t(v);
+                case ColorNorm::Kind::Boundaries: {
+                    // Past the ends, on at the end bands' slope.
+                    const auto& b = vc.norm->bounds;
+                    const auto up = std::upper_bound(b.begin(), b.end(), v) - b.begin() - 1;
+                    const auto i = static_cast<std::size_t>(
+                        std::clamp<std::ptrdiff_t>(up, 0, static_cast<std::ptrdiff_t>(b.size()) - 2));
+                    // A band can straddle zero and be wider than DBL_MAX.
+                    constexpr double half_max = std::numeric_limits<double>::max() * 0.5;
+                    const bool large = b[i] < -half_max || b[i + 1] > half_max || std::abs(v) > half_max;
+                    const double fraction = large ? (v * 0.5 - b[i] * 0.5) / (b[i + 1] * 0.5 - b[i] * 0.5)
+                                                  : (v - b[i]) / (b[i + 1] - b[i]);
+                    return static_cast<double>(i) + fraction;
+                }
+            }
+            return 0.0;
+        }
+
+        template<class T>
+        T opacity_curve(const VolumeOptions& o, const ValueColoring& vc, const VolumeStore& store,
+                        std::vector<std::array<T, 2>>& curve) {
+            const auto q = [&](double v) { return curve_coordinate(v, vc, store); };
+            const bool bands = vc.kind == ColorNorm::Kind::Boundaries;
+            const double q0 = q(bands ? vc.norm->bounds.front() : vc.vmin);
+            const double q1 = q(bands ? vc.norm->bounds.back() : vc.vmax);
+            if (o.opacity.empty()) {
+                curve = {{static_cast<T>(q0), 0.0f}, {static_cast<T>(q1), kVolumeRampPeak}};
+                // One value everywhere sits at the ramp's start.
+                if (q0 == q1) curve.resize(1);
+            } else {
+                curve.reserve(o.opacity.size());
+                for (const auto& p : o.opacity)
+                    if (const double at = q(p.value); !std::isnan(at))
+                        curve.push_back({static_cast<T>(at), p.alpha});
+                if (curve.empty()) curve.push_back({0.0f, o.opacity.back().alpha});
+            }
+            const auto coord = [](const auto& p) { return p[0]; };
+            if (!std::ranges::is_sorted(curve, {}, coord)) // vmin > vmax can descend
+                std::ranges::stable_sort(curve, {}, coord);
+
+            double step = bands ? 0.5 : std::abs(q1 - q0) / 16.0;
+            for (std::size_t i = 1; i < curve.size(); ++i)
+                if (const double gap = curve[i][0] - curve[i - 1][0]; gap > 0.0) step = std::min(step, gap / 2.0);
+            return static_cast<T>(step > 0.0 ? step : 1.0);
+        }
+    }
+
     VolumeTransfer volume_transfer(const VolumeOptions& o, const ValueColoring& vc, const VolumeStore& store) {
         VolumeTransfer t;
         const auto stored = [&](double v) { return (v - store.offset) / store.scale; };
@@ -222,42 +277,268 @@ namespace sextant {
             }
         }
 
-        // NaN for a value with no place on the colorbar (<= 0 under log).
-        const auto q = [&](double v) -> double {
-            switch (vc.kind) {
-                case ColorNorm::Kind::Linear: return stored(v);
-                case ColorNorm::Kind::Log:
-                    return v > 0.0 ? std::log(v / store.scale) : std::numeric_limits<double>::quiet_NaN();
-                case ColorNorm::Kind::TwoSlope: return vc.t(v);
-                case ColorNorm::Kind::Boundaries: {
-                    // Past the ends, on at the end bands' slope.
-                    const auto& b = *bounds;
-                    const auto up = std::upper_bound(b.begin(), b.end(), v) - b.begin() - 1;
-                    const auto i = static_cast<std::size_t>(
-                        std::clamp<std::ptrdiff_t>(up, 0, static_cast<std::ptrdiff_t>(b.size()) - 2));
-                    return static_cast<double>(i) + (v - b[i]) / (b[i + 1] - b[i]);
-                }
-            }
-            return 0.0;
-        };
-        const double q0 = q(bounds ? bounds->front() : vc.vmin), q1 = q(bounds ? bounds->back() : vc.vmax);
-        if (o.opacity.empty()) {
-            t.curve = {{static_cast<float>(q0), 0.0f}, {static_cast<float>(q1), kVolumeRampPeak}};
-            // One value everywhere sits at the ramp's start.
-            if (q0 == q1) t.curve.resize(1);
-        } else {
-            for (const auto& p : o.opacity)
-                if (const double at = q(p.value); !std::isnan(at))
-                    t.curve.push_back({static_cast<float>(at), p.alpha});
-            if (t.curve.empty()) t.curve.push_back({0.0f, o.opacity.back().alpha});
-        }
-        std::ranges::stable_sort(t.curve, {}, [](const auto& p) { return p[0]; }); // vmin > vmax descends
-
-        double step = std::abs(q1 - q0) / 16.0;
-        if (bounds) step = 0.5;
-        for (std::size_t i = 1; i < t.curve.size(); ++i)
-            if (const double gap = t.curve[i][0] - t.curve[i - 1][0]; gap > 0.0) step = std::min(step, gap / 2.0);
-        t.step = static_cast<float>(step > 0.0 ? step : 1.0);
+        t.step = opacity_curve(o, vc, store, t.curve);
         return t;
+    }
+
+    namespace {
+        using Ray = Projector3D::Ray3;
+
+        double component(Vec3 v, int a) { return a == 0 ? v.x : a == 1 ? v.y : v.z; }
+
+        // As in the volume shader, ignore a final sliver starting within
+        // eight depth steps or 1e-4 box units of the answering surface.
+        double last_start(const Projector3D& proj, const Ray& ray, double end, double unit) {
+            if (!std::isfinite(end)) return end;
+            const auto clip = proj.clip_matrix(1, 1); // z and w do not depend on viewport size
+            const auto row = [&](int i, Vec3 v) { return clip[i] * v.x + clip[i + 4] * v.y + clip[i + 8] * v.z; };
+            const double oz = row(2, ray.origin) + clip[14], ow = row(3, ray.origin) + clip[15];
+            const double dz = row(2, ray.dir), dw = row(3, ray.dir);
+            // Project the hit, move towards the eye in NDC (twice window z),
+            // then solve (oz + t dz) / (ow + t dw) = z for the ray depth.
+            const double z = (oz + end * dz) / (ow + end * dw) - 2 * 8.0 / 16777216.0;
+            return std::min(end - 1e-4 / unit, (z * ow - oz) / (dz - z * dw));
+        }
+
+        struct RayField {
+            const VolumePlot& plot;
+            std::size_t object;
+            double extent, depth, start, stop;
+            std::array<std::vector<VolumePiece>, 3> pieces;
+            ValueColoring coloring;
+            std::vector<std::array<double, 2>> curve;
+            double step = 0;
+
+            // Partition the shared ray at every cell face and scale change.
+            // Unlike a texture, this always addresses the original sample grid.
+            bool enter(const Transform3D& tf, const Ray& ray, std::vector<double>& cuts) {
+                const double lo[]{tf.xmin, tf.ymin, tf.zmin}, hi[]{tf.xmax, tf.ymax, tf.zmax};
+                const double side[]{tf.aspect.x, tf.aspect.y, tf.aspect.z};
+                const CowVec<double>* axes[]{&plot.x, &plot.y, &plot.z};
+                for (int a = 0; a < 3; ++a) {
+                    auto& axis = pieces[a];
+                    axis = volume_pieces(axes[a]->get(), lo[a], hi[a], side[a], tf.scale(a));
+                    if (axis.empty()) return false;
+                    const double left = axis.front().p0, right = axis.back().p1;
+                    const double o = component(ray.origin, a), d = component(ray.dir, a);
+                    if (d == 0) {
+                        if (o < left || o > right) return false;
+                    } else {
+                        const double t0 = (left - o) / d, t1 = (right - o) / d;
+                        start = std::max(start, std::min(t0, t1));
+                        stop = std::min(stop, std::max(t0, t1));
+                    }
+                    if (!(start < stop)) return false;
+                }
+                cuts.push_back(start);
+                cuts.push_back(stop);
+                for (int a = 0; a < 3; ++a) {
+                    const double o = component(ray.origin, a), d = component(ray.dir, a);
+                    if (d == 0) continue;
+                    for (const auto& p : pieces[a]) {
+                        const double t = (p.p0 - o) / d;
+                        if (t > start && t < stop) cuts.push_back(t);
+                    }
+                }
+                coloring = volume_coloring(plot);
+                step = opacity_curve(plot.opts, coloring, {}, curve);
+                return true;
+            }
+
+            double opacity(double value) const {
+                if (curve.empty() || !std::isfinite(value) || coloring.masks(value)) return 0;
+                const double q = curve_coordinate(value, coloring, {});
+                if (std::isnan(q)) return 0;
+                if (curve.size() == 1 || q <= curve.front()[0]) return curve.front()[1];
+                if (q >= curve.back()[0]) return curve.back()[1];
+                // Try a uniform table index first. Check the bracket: a curve
+                // need not be uniform, even if its data values are evenly spaced.
+                const double u = (q - curve.front()[0]) / (curve.back()[0] - curve.front()[0]);
+                std::size_t i = u >= 0 && u < 1 ? static_cast<std::size_t>(u * (curve.size() - 1)) : 0;
+                if (i + 1 >= curve.size() || !(curve[i][0] <= q && q < curve[i + 1][0])) {
+                    // Keep both ends in range even for a non-finite coordinate.
+                    i = 0;
+                    std::size_t hi = curve.size() - 1;
+                    while (hi - i > 1) {
+                        const auto mid = std::midpoint(i, hi);
+                        if (curve[mid][0] <= q) i = mid;
+                        else hi = mid;
+                    }
+                }
+                const auto& a = curve[i];
+                const auto& b = curve[i + 1];
+                return std::lerp(a[1], b[1], (q - a[0]) / (b[0] - a[0]));
+            }
+        };
+
+        // Between consecutive cuts, each active field uses just eight samples.
+        struct RayCell {
+            const RayField* field;
+            VolumePiece axis[3];
+            double from[3], to[3], corners[8];
+            bool linear;
+
+            bool load(const RayField& f, Vec3 start, Vec3 stop) {
+                field = &f;
+                linear = true;
+                for (int a = 0; a < 3; ++a) {
+                    const auto& pieces = f.pieces[a];
+                    const double mid = std::midpoint(component(start, a), component(stop, a));
+                    const auto it = std::ranges::upper_bound(pieces, mid, {}, &VolumePiece::p0);
+                    const auto& p = axis[a] = it == pieces.begin() ? pieces.front() : it[-1];
+                    if (p.p0 == p.p1) return false;
+                    const auto fraction = [&](Vec3 pos) {
+                        const double w = std::clamp((component(pos, a) - p.p0) / (p.p1 - p.p0), 0.0, 1.0);
+                        return p.k == 0 ? std::lerp(static_cast<double>(p.f0), static_cast<double>(p.f1), w) : w;
+                    };
+                    from[a] = fraction(start);
+                    to[a] = fraction(stop);
+                    if (p.k != 0) linear = false;
+                }
+                const auto& v = f.plot;
+                for (std::size_t m = 0; m < 8; ++m) {
+                    const std::size_t i = axis[0].cell + (m >> 2), j = axis[1].cell + ((m >> 1) & 1);
+                    const std::size_t k = axis[2].cell + (m & 1);
+                    corners[m] = v.values[(i * v.y.size() + j) * v.z.size() + k];
+                    if (!std::isfinite(corners[m])) return false;
+                }
+                return true;
+            }
+
+            double value(double u) const {
+                double f[3];
+                for (int a = 0; a < 3; ++a) f[a] = from[a] + u * (to[a] - from[a]);
+                if (!linear) {
+                    for (int a = 0; a < 3; ++a) {
+                        const auto& p = axis[a];
+                        const double k = p.k;
+                        if (k == 0) continue;
+                        const double w = k > 1 ? (std::exp(k * (f[a] - 1)) - std::exp(-k)) / -std::expm1(-k)
+                                               : std::expm1(k * f[a]) / std::expm1(k);
+                        f[a] = std::lerp(static_cast<double>(p.f0), static_cast<double>(p.f1), w);
+                    }
+                }
+                // Convex weights avoid overflowing the difference of two samples.
+                double z[4];
+                for (int i = 0; i < 4; ++i) z[i] = (1 - f[2]) * corners[2 * i] + f[2] * corners[2 * i + 1];
+                return (1 - f[0]) * ((1 - f[1]) * z[0] + f[1] * z[1]) + f[0] * ((1 - f[1]) * z[2] + f[1] * z[3]);
+            }
+
+            int subdivisions(double len) const {
+                const auto q = [&](double u) {
+                    const double at = curve_coordinate(value(u), field->coloring, {});
+                    return std::isnan(at) ? -1e30 : at;
+                };
+                const double rate = std::max(len * 64 / field->extent, std::abs(q(1) - q(0)) / field->step);
+                return static_cast<int>(std::clamp(std::ceil(rate), 1.0, 64.0));
+            }
+        };
+
+        // Nearest in box space is separable. Prefer a visible sample on each
+        // axis, even if the adjacent cell corner is closer but clipped away.
+        std::size_t nearest_sample(const VolumePlot& v, const Transform3D& tf, Vec3 point) {
+            const auto nearest = [&](int a, const CowVec<double>& axis, auto box) {
+                std::size_t best = 0;
+                double distance = std::numeric_limits<double>::infinity();
+                bool visible = false;
+                for (std::size_t i = 0; i < axis.size(); ++i) {
+                    const double x = axis[i];
+                    if (!tf.scale(a).valid(x)) continue;
+                    const bool inside = x >= tf.low(a) && x <= tf.high(a);
+                    const double d = std::abs((tf.*box)(x) - component(point, a));
+                    if (inside != visible ? inside : d < distance) {
+                        best = i;
+                        visible = inside;
+                        distance = d;
+                    }
+                }
+                return best;
+            };
+            const auto i = nearest(0, v.x, &Transform3D::box_x), j = nearest(1, v.y, &Transform3D::box_y);
+            return (i * v.y.size() + j) * v.z.size() + nearest(2, v.z, &Transform3D::box_z);
+        }
+    }
+
+    std::optional<VolumeHit> volume_ray_hit(std::span<const VolumePlot> volumes, std::span<const std::size_t> group,
+                                            const Projector3D& proj, float x, float y, double end) {
+        const auto& tf = proj.transform();
+        const Ray ray = proj.ray_from_pixel(x, y);
+        const double unit = length(ray.dir);
+        const auto at = [&](double t) { return ray.origin + ray.dir * t; };
+        std::vector<RayField> fields;
+        std::vector<double> cuts;
+        fields.reserve(group.size());
+        for (auto i : group) {
+            const auto& v = volumes[i];
+            if (!(v.opts.alpha > 0)) continue;
+            const double extent = visible_volume_extent(v, tf);
+            if (!(extent > 0)) continue;
+            const double depth = std::clamp<double>(extent * v.opts.opacity_depth,
+                std::numeric_limits<float>::min(), std::numeric_limits<float>::max());
+            RayField field{v, i, extent, depth, proj.ray_near(), end};
+            if (field.enter(tf, ray, cuts)) fields.push_back(std::move(field));
+        }
+        if (fields.empty()) return std::nullopt;
+        std::ranges::sort(cuts);
+        std::vector<RayCell> cells(fields.size());
+        // Rank equal lengths, not whole cells or adaptive steps. Integrate
+        // attenuation over the actual distance. The reference is one fine
+        // step (64 intervals with up to 64 subdivisions) across the box.
+        const double reference = std::max({tf.aspect.x, tf.aspect.y, tf.aspect.z}) / 4096;
+        const double limit = last_start(proj, ray, end, unit);
+        double trans = 1, best = 0;
+        const RayField* winner = nullptr;
+        Vec3 point{};
+        for (std::size_t k = 1; k < cuts.size() && trans >= 1e-3; ++k) {
+            const double t = cuts[k - 1], next = cuts[k];
+            if (!(next > t)) continue;
+            if (t >= limit) break;
+            const double len = (next - t) * unit;
+            std::size_t active = 0;
+            int n = 0;
+            for (const auto& f : fields) {
+                if (t < f.start || t >= f.stop) continue;
+                auto& cell = cells[active];
+                if (!cell.load(f, at(t), at(next))) continue;
+                n = std::max(n, cell.subdivisions(len));
+                ++active;
+            }
+            if (!n) continue;
+            const double ds = len / n;
+            for (int j = 0; j < n; ++j) {
+                const double u = (j + 0.5) / n;
+                double total = 0, peak = 0;
+                int solids = 0;
+                const RayField* strongest = nullptr;
+                for (std::size_t m = 0; m < active; ++m) {
+                    const auto& cell = cells[m];
+                    const auto& f = *cell.field;
+                    const double alpha = f.opacity(cell.value(u)) * f.plot.opts.alpha;
+                    if (!(alpha > 0)) continue;
+                    if (alpha >= 1) {
+                        if (solids == 0) strongest = &f;
+                        ++solids;
+                    } else if (!solids) {
+                        const double weight = (alpha < 1e-3 ? alpha * (1 + 0.5 * alpha) : -std::log(1 - alpha)) / f.depth;
+                        total += weight;
+                        if (weight > peak) { peak = weight; strongest = &f; }
+                    }
+                }
+                if (!strongest) continue;
+                // 1 - exp(-x) <= x: often the foreground has already won.
+                if (solids || trans * peak * reference > best) {
+                    const double share = solids ? 1.0 / solids : -std::expm1(-total * reference) * (peak / total);
+                    if (trans * share > best) {
+                        best = trans * share;
+                        winner = strongest;
+                        point = at(t + u * (next - t));
+                    }
+                }
+                if (solids) { trans = 0; break; }
+                trans *= std::exp(-total * ds);
+            }
+        }
+        if (!winner || trans > 0.95) return std::nullopt;
+        return VolumeHit{winner->object, nearest_sample(winner->plot, tf, point)};
     }
 }

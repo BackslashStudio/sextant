@@ -4,6 +4,7 @@
 #include "key_names.h"
 #include "polar_geometry.h"
 #include <optional>
+#include <utility>
 
 namespace sextant {
 namespace {
@@ -25,6 +26,10 @@ namespace {
         e.y2data = p.y2;
     }
 } // namespace
+
+int event_pick_index(std::size_t element) {
+    return std::in_range<int>(element) ? static_cast<int>(element) : -1;
+}
 
 PointLocation locate_point(const FigureSnapshot& fsnap,
                            const std::vector<AxesLayout>& layout, float x, float y) {
@@ -119,7 +124,7 @@ static bool fill_pick(Event& e, const FigureSnapshot& fsnap, const std::vector<A
     e.kind = EventKind::Pick;
     e.pick_kind = hit->kind;
     e.pick_object = object;
-    e.pick_index = static_cast<int>(hit->element);
+    e.pick_index = event_pick_index(hit->element);
     e.pick_row = hit->row;
     e.pick_col = hit->col;
     e.pick_rows = hit->rows;
