@@ -4,6 +4,7 @@
 // request carried out once the plot has a size.
 // Part of sextant_layout_test; see layout_test.h.
 #include "layout_test.h"
+#include "event_channel.h"
 #include "window_link.h"
 #include "window_broker.h"
 #include "platform/platform.h"
@@ -140,6 +141,46 @@ namespace lt {
         st.save.warning.clear();
         frame();
         check(!active("Save failed###save_warning"), "shell: gone once dismissed");
+
+        // ---- Save pressed on a path that can't be written: the window thread
+        // queues the message and never runs the handler itself.
+        {
+            const std::shared_ptr<EventChannel> ch = EventChannel::create();
+            st.plot.events = ch.get();
+            std::vector<std::string> msgs;
+            std::thread::id handler_thread{};
+            const MessageHandler old = Figure::set_message_handler([&](std::string_view m) {
+                msgs.emplace_back(m);
+                handler_thread = std::this_thread::get_id();
+            });
+            const std::string bad = "no_such_dir/plot.png";
+            st.save.path_buf[bad.copy(st.save.path_buf, sizeof(st.save.path_buf) - 1)] = '\0';
+            st.save.width = 120;
+            st.save.height = 90;
+            st.save.failed = false;   // set by the check above
+            st.save.open = true;
+            frame();
+            if (ImGuiWindow* dialog = ImGui::FindWindowByName("Save Figure"))
+                ImGui::ActivateItemByID(panel_item_id(dialog, st.figure_id, "Save"));
+            frame();
+            frame();
+            check(!st.save.open && !st.save.warning.empty() && active("Save failed###save_warning") &&
+                  ImGui::FindWindowByName("Save failed###save_warning")->Name ==
+                      std::string_view("Save failed###save_warning"),
+                  "shell: Save on an unwritable path fails, and the window says so");
+            check(st.save.failed, "shell: as a failure, not a warning");
+            check(msgs.empty(), "shell: the frame that failed does not run the message handler");
+            std::thread drain([&] { ch->dispatch(); });
+            const std::thread::id drain_id = drain.get_id();
+            drain.join();
+            check(msgs.size() == 1 && msgs[0] == "Save failed: " + st.save.warning,
+                  "shell: a drain hands it \"Save failed: \" and the window's sentence, once");
+            check(handler_thread == drain_id, "shell: on the draining thread");
+            Figure::set_message_handler(old);
+            st.plot.events = nullptr;
+            st.save.warning.clear();
+            frame();
+        }
 
         // ---- A resize request (Figure::resize(), the Resize dialog): applied
         // once the plot has a size, so the plot area becomes what was asked.

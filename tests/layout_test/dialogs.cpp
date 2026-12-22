@@ -305,9 +305,7 @@ namespace lt {
             check(!r.written && r.warning.find("must end in .png or .svg") != std::string::npos,
                   "perform_save: a bad extension is not written, and says why");
             check(!exists("r4_save.txt"), "perform_save: and no file appears");
-            const auto msgs = inbox.take();
-            check(msgs.size() == 1 && msgs[0] == "Save failed: " + r.warning,
-                  "perform_save: the message handler gets \"Save failed: \" and the sentence");
+            check(inbox.take().empty(), "perform_save: and sends no message; the window queues one");
         }
         {
             const std::string bad = "r4_no_such_dir/plot.svg";
@@ -328,19 +326,17 @@ namespace lt {
             check(!threw, "perform_save: an unwritable path does not throw");
             check(!direct.empty() && !r.written && r.warning == direct,
                   "perform_save: it comes back unwritten, with the exporter's own sentence");
-            const auto msgs = inbox.take();
-            check(msgs.size() == 1 && msgs[0] == "Save failed: " + direct,
-                  "perform_save: and the handler is told");
+            check(inbox.take().empty(), "perform_save: nor does it send a message");
 
             const SaveRequest png{ .path = "r4_no_such_dir/plot.png", .width = 420, .height = 300 };
             const SaveResult rp = perform_save(dev, data, fs, png, &on_screen, 1, 1.0f);
-            check(!rp.written && !rp.warning.empty() && inbox.take().size() == 1,
+            check(!rp.written && !rp.warning.empty() && inbox.take().empty(),
                   "perform_save: the same for a PNG");
         }
         {
             const SaveRequest req{ .path = "r4_empty.svg", .width = 0, .height = 300 };
             const SaveResult r = perform_save(dev, data, fs, req, &on_screen, 1, 1.0f);
-            check(!r.written && !exists("r4_empty.svg") && inbox.take().size() == 1,
+            check(!r.written && !r.warning.empty() && !exists("r4_empty.svg") && inbox.take().empty(),
                   "perform_save: a size <= 0 is a failure, not a 0-pixel file");
         }
 

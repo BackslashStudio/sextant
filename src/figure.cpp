@@ -653,9 +653,11 @@ void Figure::show(bool pause) {
     } catch (...) {
         // No window was made: undo the registration without the Close event a
         // window that never opened has no business sending.
+        // `open` first, as in mark_closed(): unregistering wakes wait_closed(),
+        // which sleeps again if the figure still reads open.
         d->window_thread.reset();
-        if (d->registered.exchange(false)) unregister_open_window();
         d->open.store(false);
+        if (d->registered.exchange(false)) unregister_open_window();
         throw;
     }
 
@@ -691,6 +693,9 @@ void Figure::close() {
     // screen until whatever poll comes next.
     serve_broker_requests();
     d->mark_closed();
+    // What the window had to say, for a caller that never drains. Its events
+    // wait for a drain.
+    d->events->deliver_messages();
 }
 
 bool Figure::is_open() const {

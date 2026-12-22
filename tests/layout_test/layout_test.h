@@ -591,6 +591,7 @@ namespace lt {
 
     // Before anything else raises the once-per-process broker warning.
     void test_message_handler_broker();
+    void test_message_handler_show();
 
     // memory_export.cpp
     void test_memory_export();
@@ -790,6 +791,7 @@ namespace lt {
 
     // window_wait.cpp -- last: it opens real windows
     void test_wait_closed();
+    void test_wait_failed_show();
 
     void test_run_until_closed();
 

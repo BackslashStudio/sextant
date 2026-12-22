@@ -70,7 +70,8 @@ namespace sextant {
                     .width = opts.width, .height = opts.height, .title = opts.title,
                     .visible = opts.visible, .resizable = opts.resizable,
                     .scale_to_monitor = opts.scale_to_monitor
-                }, brokered_export_ ? &opts.export_diagnostics->no_pump : nullptr);
+                }, brokered_export_ ? &opts.export_diagnostics->no_pump : opts.no_pump,
+                   brokered_export_);
             } catch (const std::exception& e) {
                 if (offscreen_failure.empty()) throw;
                 // Both ways failed: say both, and what would fix the first.

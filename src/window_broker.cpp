@@ -240,22 +240,24 @@ namespace sextant {
 
     // Claim the once-only warning on the delivering thread, never while
     // holding the broker lock: a handler may need the pumping thread's GIL.
+    static std::atomic<bool> no_pump_said{false};
+    void rearm_no_pump_warning() { no_pump_said.store(false); }
     void warn_no_pump() {
-        static std::atomic<bool> said{false};
-        if (said.exchange(true)) return;
+        if (no_pump_said.exchange(true)) return;
         emit_message("still waiting for a window. On this platform windows are "
                      "made and pumped on the main thread -- one shown from another thread "
                      "appears once the main thread calls Figure::run(), "
                      "Figure::poll_events() or Figure::wait_closed().");
     }
 
-    BrokeredWindow create_window(const WindowSpec& spec, std::atomic<bool>* notify_caller) {
+    BrokeredWindow create_window(const WindowSpec& spec, std::atomic<bool>* no_pump,
+                                 bool export_job) {
         if (platform::this_thread_owns_windows())
             return make_window_here(spec);
 
         auto c = std::make_shared<Command>();
         c->kind = Command::Kind::Create;
-        c->export_job = notify_caller != nullptr;
+        c->export_job = export_job;
         c->spec = &spec; // borrowed: this thread waits for the answer
         post(c);
 
@@ -263,19 +265,12 @@ namespace sextant {
             std::unique_lock<std::mutex> lock(brk().m);
             const auto ready = [&c] { return c->done; };
             // Not an error, just slow: the main thread may not have reached its
-            // pump yet. Say so once, then keep waiting.
+            // pump yet. Signal whoever waits for this thread, then keep waiting.
             if (!brk().cv.wait_for(lock, std::chrono::seconds(2), ready)) {
-                if (notify_caller) {
-                    // Limit the signal to this wait, not the following draw.
-                    notify_caller->store(true);
-                    brk().cv.wait(lock, ready);
-                    notify_caller->store(false);
-                } else {
-                    lock.unlock();
-                    warn_no_pump();
-                    lock.lock();
-                    brk().cv.wait(lock, ready);
-                }
+                // Limit the signal to this wait, not the following draw.
+                if (no_pump) no_pump->store(true);
+                brk().cv.wait(lock, ready);
+                if (no_pump) no_pump->store(false);
             }
         }
 

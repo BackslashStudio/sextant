@@ -12,7 +12,6 @@
 #include "output/file_write.h"
 #include "output/png_writer.h"
 #include "output/svg_writer.h"
-#include "messages.h"
 #include "rich_text.h"
 #include <glad/glad.h>
 #include <algorithm>
@@ -274,10 +273,8 @@ SaveResult perform_save(RenderDevice& dev, DataRenderer& data,
         res.written = true;
     } catch (const std::exception& ex) {
         res = SaveResult{ .written = false, .exact = true, .warning = ex.what() };
-        emit_message(std::string("Save failed: ") + ex.what());
     } catch (...) {
         res = SaveResult{ .written = false, .exact = true, .warning = "unknown error" };
-        emit_message("Save failed: unknown error");
     }
     return res;
 }

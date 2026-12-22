@@ -11,6 +11,8 @@
 #include "platform/platform.h"
 #include "widgets/figure_window_shell.h"
 #include <GLFW/glfw3.h>
+#include <future>
+#include <mutex>
 
 namespace lt {
     using namespace sextant;
@@ -212,6 +214,116 @@ namespace lt {
             check(ch2->dropped() == 1, "events: a move is dropped when the queue is full of keys");
             ch2->push(ev(EventKind::KeyDown));
             check(ch2->dropped() == 1, "events: a key is still kept past the soft bound");
+        }
+
+        // ---- One delivery at a time, in order, whoever asks for it.
+        {
+            auto ch = EventChannel::create();
+            std::vector<std::string> log;
+            int depth = 0, deepest = 0, nested = -1;
+            ch->connect(EventKind::Close, [&](const Event&) { log.emplace_back("close"); });
+            const MessageHandler old = Figure::set_message_handler([&](std::string_view m) {
+                deepest = std::max(deepest, ++depth);
+                log.emplace_back(m);
+                if (m == "a" || m == "order") {
+                    // What a window may do meanwhile.
+                    ch->push_message("b");
+                    ch->push(ev(EventKind::Close));
+                }
+                if (m == "a") {
+                    // What close() and a drain do.
+                    ch->deliver_messages();
+                    nested = ch->dispatch();
+                }
+                --depth;
+            });
+            ch->push_message("order");
+            check(ch->dispatch() == 1 && log == std::vector<std::string>{"order", "b", "close"},
+                  "events: an event never overtakes a message queued before it");
+
+            const std::vector<std::string> in_order{"a", "b", "close"};
+            log.clear();
+            ch->push_message("a");
+            check(ch->dispatch() == 1 && log == in_order && deepest == 1 && nested == 0, "events: the message handler is not re-entered by a drain");
+
+            log.clear();
+            nested = -1;
+            ch->push_message("a");
+            ch->deliver_messages();
+            check(log == std::vector<std::string>{"a", "b"} && nested == 0 && deepest == 1,
+                  "events: nor while close() delivers, which leaves the events queued");
+            check(ch->dispatch() == 1 && log == in_order, "events: for the next drain");
+            Figure::set_message_handler(old);
+        }
+
+        // ---- A handler that blocks, under a caller's lock: the window's side
+        // and a second delivery do not wait for it, and nothing is lost.
+        {
+            auto ch = EventChannel::create();
+            std::mutex graph;
+            std::vector<std::string> log;
+            std::promise<void> entered, release;
+            const MessageHandler old = Figure::set_message_handler([&](std::string_view m) {
+                log.emplace_back(m);
+                if (m != "first") return;
+                entered.set_value();
+                release.get_future().wait_for(std::chrono::seconds(20));
+            });
+            ch->push_message("first");
+            std::thread drain([&] {
+                std::lock_guard<std::mutex> lock(graph);
+                ch->dispatch();
+            });
+            entered.get_future().wait();
+            auto window_side = std::async(std::launch::async, [&] {
+                ch->push_message("second");
+                ch->deliver_messages();
+            });
+            const bool free = window_side.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+            const bool held = !graph.try_lock();
+            if (!held) graph.unlock();
+            release.set_value();
+            drain.join();
+            window_side.wait();
+            check(free && held, "events: reporting does not wait for a blocked handler");
+            check(log == std::vector<std::string>{"first", "second"},
+                  "events: and the delivery under way hands it over, once");
+            Figure::set_message_handler(old);
+        }
+
+        // ---- A channel destroyed with work queued takes it off the total.
+        {
+            const bool before = any_events_pending();
+            {
+                auto ch = EventChannel::create();
+                ch->connect(EventKind::Close, [](const Event&) {});
+                ch->push(ev(EventKind::Close));
+                ch->push_message("never delivered");
+            }
+            check(!before && !any_events_pending(), "events: a destroyed channel leaves nothing pending");
+        }
+
+        // ---- Messages: queued whatever is connected, delivered before the events.
+        {
+            std::vector<std::string> log;
+            const MessageHandler old = Figure::set_message_handler(
+                [&](std::string_view m) { log.emplace_back(m); });
+            auto ch = EventChannel::create();
+            ch->push_message("one");
+            check(log.empty() && ch->has_pending(), "events: a message waits for a drain, nothing connected");
+            ch->connect(EventKind::KeyDown, [&](const Event&) {
+                log.emplace_back("key");
+                ch->push_message("from callback");
+                check(ch->dispatch() == 0 && log.back() == "key", "events: a nested drain delivers no message");
+            });
+            ch->push(ev(EventKind::KeyDown));
+            ch->push_message("two");
+            check(ch->dispatch() == 1, "events: dispatch() counts events, not messages");
+            check(log == std::vector<std::string>{"one", "two", "key", "from callback"},
+                  "events: messages in order, before the events; one queued meanwhile follows");
+            check(!ch->has_pending() && ch->dispatch() == 0 && log.size() == 4,
+                  "events: each message is delivered once");
+            Figure::set_message_handler(old);
         }
 
         // ---- Pushing from another thread while this one drains.
@@ -1104,6 +1216,67 @@ namespace lt {
             check(!b->is_open(), "delivery: a callback may close() a figure; no deadlock");
             Figure::poll_events();
             check(b_closes.load() == 1, "delivery: and that figure's own Close is delivered once");
+        }
+
+        // ---- A message from the window's side.
+        {
+            auto fig = event_figure("events: messages");
+            EventChannel& ch = *detail::FigureAccess::impl(*fig).events;
+            std::vector<std::string> got;
+            std::thread::id on{};
+            const MessageHandler old = Figure::set_message_handler([&](std::string_view m) {
+                got.emplace_back(m);
+                on = std::this_thread::get_id();
+            });
+
+            // The message has to wake the wait: the window closes only once the
+            // handler has run, or after 5 s, which is the failure.
+            for (const bool all : {false, true}) {
+                got.clear();
+                std::promise<void> ran;
+                Figure::set_message_handler([&](std::string_view m) {
+                    got.emplace_back(m);
+                    on = std::this_thread::get_id();
+                    ran.set_value();
+                });
+                fig->show(false);
+                bool woken = false;
+                std::thread window_side([&] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    ch.push_message("while waiting");
+                    woken = ran.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+                    fig->close();
+                });
+                if (all) Figure::run();
+                else fig->wait_closed(30.0);
+                window_side.join();
+                check(woken, all ? "delivery: a message wakes run()" : "delivery: a message wakes wait_closed()");
+                check(got == std::vector<std::string>{"while waiting"} && on == std::this_thread::get_id(),
+                      "delivery: which hands it over, once, on its own thread");
+            }
+            Figure::set_message_handler([&](std::string_view m) {
+                got.emplace_back(m);
+                on = std::this_thread::get_id();
+            });
+            fig->show(false);
+
+            // No drain: close() delivers, on the closing thread, after the join.
+            got.clear();
+            std::thread([&] { ch.push_message("not drained"); }).join();
+            check(got.empty(), "delivery: the reporting thread never runs the handler");
+            fig->close();
+            check(got == std::vector<std::string>{"not drained"} && on == std::this_thread::get_id(),
+                  "delivery: close() hands over what no one drained");
+            fig->dispatch_events();
+            check(got.size() == 1, "delivery: once");
+
+            // The handler may close the figure.
+            fig->show(false);
+            Figure::set_message_handler([&](std::string_view) { fig->close(); });
+            ch.push_message("close me");
+            fig->dispatch_events();
+            check(!fig->is_open(), "delivery: the handler may close() the figure");
+            Figure::set_message_handler(old);
         }
 
         // ---- run() drains figures as they close and returns after the last.

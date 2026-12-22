@@ -235,7 +235,7 @@ namespace sextant {
     // may block, call close(), or use any figure's graph as that thread would
     // (the rule above still applies: not while another thread is in a call on
     // the same graph). A program that never calls one of those never sees an
-    // event.
+    // event. A window's messages (set_message_handler()) wait in the same queue.
     //
     // Calls that block: show() until the window is up; close() and the
     // destructor until its thread has joined; savefig*()/render_*() for the
@@ -291,6 +291,11 @@ namespace sextant {
         // every other platform.
         void show(bool pause = true);
 
+        // Closes the window if it is open and joins its thread. Then hands the
+        // message handler any window message not delivered yet
+        // (set_message_handler()), also when the window had closed by itself; a
+        // delivery already under way does that instead. Queued events wait for
+        // dispatch_events().
         void close();
 
         bool is_open() const;
@@ -299,22 +304,23 @@ namespace sextant {
         // have passed; a negative timeout waits forever. Returns true once closed
         // (at once if the figure was never shown), false if the timeout ran out
         // first. Callable from any thread, and from several at once. Delivers this
-        // figure's events (see connect()) on the calling thread while it waits,
-        // and the Close event before it returns true.
+        // figure's events (see connect()) and its window's messages
+        // (set_message_handler()) on the calling thread while it waits, and the
+        // Close event before it returns true.
         bool wait_closed(double timeout_s = -1);
 
         // Pump this process's window events once, deliver every figure's queued
-        // events (see connect()) on this thread, and return. On Windows and Linux
-        // every window pumps its own events on its own thread, so there the pump
-        // is a no-op and the delivery works from any thread; call it in a loop
-        // that keeps a window up, so the loop stays portable. On macOS it is the
-        // pump, and has to be called on the main thread -- anywhere else it
-        // throws std::logic_error.
+        // events (see connect()) and window messages (set_message_handler()) on
+        // this thread, and return. On Windows and Linux every window pumps its
+        // own events on its own thread, so there the pump is a no-op and the
+        // delivery works from any thread; call it in a loop that keeps a window
+        // up, so the loop stays portable. On macOS it is the pump, and has to be
+        // called on the main thread -- anywhere else it throws std::logic_error.
         static void poll_events();
 
         // Block until every open figure in this process has closed, delivering
-        // events meanwhile. Returns at once when none is open (after delivering
-        // what is queued).
+        // events and window messages meanwhile. Returns at once when none is open
+        // (after delivering what is queued).
         static void run();
 
         // Register `callback` for events of `kind` on this figure; returns an id
@@ -337,7 +343,8 @@ namespace sextant {
         // called from inside one of this figure's callbacks or while another
         // thread is delivering. A Close event queued by a window that has
         // closed is delivered here too; events still queued when the figure is
-        // destroyed are dropped.
+        // destroyed are dropped. The window's messages go to the message handler
+        // first and are not counted.
         int dispatch_events();
 
         // Where diagnostics go, process-wide: warnings that do not fail the call
@@ -346,11 +353,16 @@ namespace sextant {
         // Default, and after an empty handler: stderr, as "sextant: <message>".
         // Returns the previous handler (empty = the default).
         //
-        // Thread contract: the handler may be called on any thread -- the one
-        // making the call that raised the message, or a figure's window thread --
-        // and on several at once. sextant holds none of its locks while calling
-        // it, so the handler may block (e.g. take Python's GIL) or call back into
-        // sextant, including this function. An exception it throws is ignored.
+        // Thread contract: the handler runs on the thread making the call that
+        // raised the message, inside that call; it may run on several threads at
+        // once. Never on a window's thread: what a window reports by itself (a
+        // failed File > Save) is queued, and delivered where its events are (see
+        // Events above), whether or not anything is connected, or by close().
+        // sextant holds none of its locks while calling it, so the handler may
+        // block (e.g. take Python's GIL) or call back into sextant, including
+        // this function. Using the figure whose call raised the message is
+        // subject to the one-call-at-a-time rule, as that call has not returned.
+        // An exception it throws is ignored.
         static MessageHandler set_message_handler(MessageHandler handler);
 
         // Publish the current Axes state to the render thread, which keeps drawing

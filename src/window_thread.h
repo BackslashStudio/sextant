@@ -109,6 +109,9 @@ private:
     // rethrows it. Written before the release, read after the acquire.
     std::exception_ptr     startup_error_;
     bool                   window_up_ = false; // thread-local use only
+    // The window waits for a main thread that is not pumping: start() says so,
+    // since the message handler must not run on this thread.
+    std::atomic<bool>      no_pump_{false};
     std::atomic<bool>      running_{false};
     std::atomic<bool>      stop_requested_{false};
     // Set as thread_main() returns, after run_loop()'s GL objects are gone: what

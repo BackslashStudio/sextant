@@ -6,6 +6,8 @@
 #include "window_registry.h"
 #include "window_broker.h"
 #include "platform/platform.h"
+#include <GLFW/glfw3.h>
+#include <string>
 
 namespace lt {
     using namespace sextant;
@@ -99,6 +101,60 @@ namespace lt {
         check(open_window_count() == 1, "wait_closed: a second figure registers in its turn");
         doomed.reset();
         check(open_window_count() == 0, "wait_closed: ~Figure() unregisters what show() registered");
+    }
+
+    // -------------------------------------------------------------------------
+    // A show() that cannot make its window, while another thread waits for it.
+    // Leaving the registry is what wakes the wait, so by then the figure has to
+    // read closed: a waiter that still saw it open would sleep for good.
+    // -------------------------------------------------------------------------
+    void test_wait_failed_show() {
+        std::printf("\n[window wait: a show() that fails]\n");
+
+        // -1 is no client API, so glfwCreateWindow() refuses it on every platform
+        // (0 is GLFW_NO_API, a window without a context). The hint is sticky. No
+        // window is open here, so no other thread is in GLFW.
+        const auto client_api = [](int api) { glfwWindowHint(GLFW_CLIENT_API, api); };
+        ensure_glfw_init();
+        auto fig = window_figure("failed show");
+        fig->show(false);   // the first one also starts what later ones reuse
+        fig->close();
+
+        constexpr int kTries = 20;
+        int threw = 0, seen = 0, open_after = 0, returned = 0;
+        client_api(-1);
+        for (int i = 0; i < kTries; ++i) {
+            std::atomic<bool> done{false};
+            bool woke = false;
+            std::thread waiter([&] {
+                while (!fig->is_open() && !done.load()) std::this_thread::yield();
+                woke = fig->wait_closed(10.0);
+            });
+            // Looks at the figure the moment it has left the registry.
+            std::thread observer([&] {
+                while (open_window_count() == 0) if (done.load()) return;
+                while (open_window_count() != 0) {}
+                ++seen;
+                if (fig->is_open()) ++open_after;
+            });
+            try { fig->show(false); } catch (const std::runtime_error& e) {
+                if (std::string(e.what()).find("glfwCreateWindow failed") != std::string::npos) ++threw;
+            }
+            done.store(true);
+            waiter.join();
+            observer.join();
+            if (woke) ++returned;
+        }
+        client_api(GLFW_OPENGL_API);
+
+        check(threw == kTries && !fig->is_open() && open_window_count() == 0,
+              "failed show: it throws, and leaves the figure closed");
+        check(seen > 0 && open_after == 0, "failed show: the figure reads closed before the waits are woken");
+        check(returned == kTries, "failed show: a wait on another thread returns");
+
+        fig->show(false);
+        check(fig->is_open(), "failed show: and the figure can be shown again");
+        fig->close();
     }
 
     // -------------------------------------------------------------------------

@@ -153,6 +153,7 @@ namespace lt {
             return;
         }
 
+        rearm_no_pump_warning();
         std::timed_mutex gil;
         gil.lock();
         std::atomic<bool> inside{false}, got_gil{false}, done{false}, on_submitter{false};
@@ -194,6 +195,58 @@ namespace lt {
         platform::set_offscreen_gl_enabled(true);
         check(got_gil.load() && done.load(),
               "messages broker: and the worker gets its window once the handler returns");
+        Figure::set_message_handler(nullptr);
+    }
+
+    // The same warning for show(): from the thread inside it, never the window's
+    // own, so the window comes up even while the handler blocks.
+    void test_message_handler_show() {
+        std::printf("\n[message handler: the broker's warning for show()]\n");
+        if (!pump_runs_here()) {
+            std::printf("  skipped: this thread does not own the windows here\n");
+            return;
+        }
+
+        rearm_no_pump_warning();
+        std::timed_mutex busy;   // what the handler waits for
+        busy.lock();
+        std::atomic<int> calls{0};
+        std::atomic<bool> on_caller{false}, got_busy{false}, shown{false};
+        std::atomic<std::thread::id> caller{};
+        Figure::set_message_handler([&](std::string_view m) {
+            if (m.find("still waiting for a window") == std::string_view::npos) return;
+            on_caller.store(std::this_thread::get_id() == caller.load());
+            calls.fetch_add(1);
+            if (busy.try_lock_for(std::chrono::seconds(10))) {
+                got_busy.store(true);
+                busy.unlock();
+            }
+        });
+
+        const int base = live_window_count();
+        auto fig = Figure::create({.width = 200, .height = 150, .title = "no pump"});
+        std::thread worker([&] {
+            caller.store(std::this_thread::get_id());
+            fig->show(false);
+            shown.store(true);
+        });
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+        while (calls.load() == 0 && std::chrono::steady_clock::now() < end)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        check(calls.load() == 1 && on_caller.load(),
+              "messages show: the thread in show() raises the warning, not the window's");
+
+        // The handler still blocks; the window must come up all the same.
+        const bool up = pump_until([&] {
+            return live_window_count() == base + 1 && fig->frame_stats().frames > 0;
+        }, 5.0);
+        check(up && !shown.load(), "messages show: the window draws while the handler blocks");
+        busy.unlock();
+        pump_until([&] { return shown.load(); }, 15.0);
+        worker.join();
+        check(got_busy.load() && shown.load() && calls.load() == 1,
+              "messages show: and show() returns once the handler has");
+        fig->close();
         Figure::set_message_handler(nullptr);
     }
 } // namespace lt

@@ -296,7 +296,14 @@ namespace sextant {
         if (pump_runs_here()) {
             while (!ready_.try_acquire()) pump_windows(0.01);
         } else {
-            ready_.acquire(); // blocks until window is visible
+            // Blocks until the window is visible. Where another thread has to
+            // make it, that can take until the program pumps: say so once.
+            bool up = false;
+            if constexpr (platform::windows_on_main_thread) {
+                while (!no_pump_.load() && !up) up = ready_.try_acquire_for(std::chrono::milliseconds(20));
+                if (!up) warn_no_pump();
+            }
+            if (!up) ready_.acquire();
         }
 
         if (startup_error_) {
@@ -402,7 +409,8 @@ namespace sextant {
             .resizable = opts_.resizable, .vsync = opts_.vsync,
             // Live window only: width/height become physical size
             // (DPI-scaled). savefig() contexts keep exact pixels.
-            .scale_to_monitor = true
+            .scale_to_monitor = true,
+            .no_pump = &no_pump_
         });
         // Drawing, on this thread's context (current since its construction);
         // destroyed before it, in reverse order.

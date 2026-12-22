@@ -49,13 +49,19 @@ namespace sextant {
 
     // Makes a window with its link attached. Inline when this thread may own one
     // -- always, outside macOS. Otherwise the request is queued for the pump and
-    // this blocks until the window arrives, warning once (the message handler,
-    // called with no lock held) after about
-    // two seconds: a caller that has simply not started pumping yet is a correct
-    // program, so refusing it outright would reject more than it saved.
-    // An export worker signals its caller instead of running the handler.
-    BrokeredWindow create_window(const WindowSpec& spec, std::atomic<bool>* notify_caller = nullptr);
+    // this blocks until the window arrives. A caller that has simply not started
+    // pumping yet is a correct program, so a long wait is not refused, only
+    // reported: after about two seconds `no_pump` (may be null) reads true until
+    // the window comes. The asker is a window or export thread, where the message
+    // handler must not run; whoever waits for that thread sees the flag and calls
+    // warn_no_pump(). `export_job`: serve_export_requests() may serve it.
+    BrokeredWindow create_window(const WindowSpec& spec, std::atomic<bool>* no_pump = nullptr,
+                                 bool export_job = false);
+    // Tells the message handler, once per process, that nobody pumps. Not from a
+    // window or export thread, and with no lock held.
     void warn_no_pump();
+    // Test seam: the warning above goes out once per process; this lets it again.
+    void rearm_no_pump_warning();
 
     // Hands a window back. Inline where this thread may destroy it, otherwise
     // queued without waiting -- so a render thread on its way out never blocks

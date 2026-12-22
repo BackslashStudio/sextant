@@ -7,7 +7,7 @@
 
 namespace sextant {
 namespace {
-    // Every channel's queued events, so any_events_pending() is one read.
+    // Every channel's queued events and messages, so any_events_pending() is one read.
     std::atomic<std::size_t> g_total_pending{0};
 
     struct Hub {
@@ -51,6 +51,11 @@ std::shared_ptr<EventChannel> EventChannel::create() {
                      h.channels.end());
     h.channels.push_back(ch);
     return ch;
+}
+
+EventChannel::~EventChannel() {
+    // What nobody took is dropped, and must not count as pending for ever.
+    g_total_pending.fetch_sub(pending_.load(std::memory_order_relaxed), std::memory_order_relaxed);
 }
 
 void EventChannel::recompute_mask_locked() {
@@ -116,20 +121,69 @@ void EventChannel::push(Event e) {
     wake_waiters();
 }
 
-int EventChannel::dispatch() {
-    DispatchGuard guard(dispatching_);
-    if (!guard.owned) return 0;
+void EventChannel::push_message(std::string message) {
+    {
+        std::lock_guard<std::mutex> lock(m_);
+        messages_.push_back(std::move(message));
+        pending_.fetch_add(1, std::memory_order_relaxed);
+        g_total_pending.fetch_add(1, std::memory_order_relaxed);
+    }
+    wake_waiters();
+}
 
+std::vector<std::string> EventChannel::take_messages_locked() {
+    std::vector<std::string> batch;
+    batch.swap(messages_);
+    pending_.fetch_sub(batch.size(), std::memory_order_relaxed);
+    g_total_pending.fetch_sub(batch.size(), std::memory_order_relaxed);
+    return batch;
+}
+
+void EventChannel::deliver_messages() {
+    // Looks again after giving up the delivery: a call that was turned away
+    // meanwhile left its messages to this one.
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            if (messages_.empty()) return;
+        }
+        DispatchGuard guard(dispatching_);
+        if (!guard.owned) return;
+        std::vector<std::string> batch;
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            batch = take_messages_locked();
+        }
+        for (const std::string& message : batch) emit_message(message);
+    }
+}
+
+int EventChannel::dispatch() {
+    int taken = 0;
+    {
+        DispatchGuard guard(dispatching_);
+        if (!guard.owned) return 0;
+        taken = dispatch_rounds();
+    }
+    deliver_messages();   // for a close() turned away since the last round
+    return taken;
+}
+
+int EventChannel::dispatch_rounds() {
     int taken = 0;
     for (int round = 0; round < kMaxRounds; ++round) {
+        // Taken together, or an event queued after a message could go first.
+        std::vector<std::string> messages;
         std::deque<Event> batch;
         {
             std::lock_guard<std::mutex> lock(m_);
+            messages = take_messages_locked();
             batch.swap(queue_);
             pending_.fetch_sub(batch.size(), std::memory_order_relaxed);
             g_total_pending.fetch_sub(batch.size(), std::memory_order_relaxed);
         }
-        if (batch.empty()) break;
+        if (messages.empty() && batch.empty()) break;
+        for (const std::string& message : messages) emit_message(message);
         taken += static_cast<int>(batch.size());
 
         for (const Event& e : batch) {

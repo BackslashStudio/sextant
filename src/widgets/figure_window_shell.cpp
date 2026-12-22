@@ -5,6 +5,7 @@
 #include "figure_context.h"
 #include "panel_widgets.h"
 #include "imgui_impl_sextant.h"
+#include "../event_channel.h"
 #include "../figure_export.h"
 #include "../window_link.h"
 #include "../renderer/gl_context.h"
@@ -318,6 +319,9 @@ void FigureWindowShell::frame(GLContext& ctx, RenderDevice& dev, const FigureSna
             st.save.warning = r.warning;
             st.save.failed  = !r.written;
         }
+        // Queued, not sent: the message handler must not run on this thread.
+        if (!r.written && st.plot.events)
+            st.plot.events->push_message("Save failed: " + r.warning);
     }
 
     ImGui::Render();

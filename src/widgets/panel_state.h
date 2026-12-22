@@ -152,7 +152,8 @@ namespace sextant {
 
         GridDrag grid_drag;
 
-        // Where the plot's mouse/scroll/key/resize events go (Figure::connect()).
+        // Where the plot's mouse/scroll/key/resize events go (Figure::connect()),
+        // and the window's messages (EventChannel::push_message()).
         // Borrowed from the Figure, which outlives the window thread; null in a
         // test's bare panel. The tracker is what turns frames of input into events.
         EventChannel* events = nullptr;

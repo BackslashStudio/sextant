@@ -47,6 +47,10 @@ namespace sextant {
         // export queue release calls that have a CPU fallback.
         std::function<void()> before_window_wait{};
         ExportDiagnostics* export_diagnostics = nullptr;
+
+        // Reads true while the window waits for a main thread that is not
+        // pumping (create_window()). An export's is in its diagnostics.
+        std::atomic<bool>* no_pump = nullptr;
     };
 
     // One GL context to draw on, made current on the thread that will draw:

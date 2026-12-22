@@ -88,9 +88,10 @@ struct SaveResult {
 };
 
 // Writes `req` as SVG or PNG by its extension. Never throws (nothing above a
-// window frame may): a failure comes back as written = false and also goes to
-// the message handler as "Save failed: ...". A PNG is `png_scale` (dpi / 96)
-// times the figure size, at `supersample`.
+// window frame may): a failure comes back as written = false, with the reason in
+// `warning`. Sends no message: a window calls this on its own thread, where the
+// message handler must not run. A PNG is `png_scale` (dpi / 96) times the figure
+// size, at `supersample`.
 SaveResult perform_save(RenderDevice& dev, DataRenderer& data,
                         const FigureSnapshot& fsnap, const SaveRequest& req,
                         const FigureMeasure* on_screen, int supersample, float png_scale);
