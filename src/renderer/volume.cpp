@@ -1,7 +1,9 @@
 #include "renderer/volume.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 namespace sextant {
     std::vector<VolumePiece> volume_pieces(std::span<const double> axis, double lo, double hi,
@@ -68,18 +70,86 @@ namespace sextant {
         return std::abs((scale.fwd(last) - scale.fwd(first)) / span * side);
     }
 
-    VolumeStore volume_store(std::span<const double> values, bool half) {
+    namespace {
+        // floor(i * n / count), without multiplying a potentially long input axis by i.
+        std::size_t block_start(std::size_t i, std::size_t n, std::size_t count) {
+            return i * (n / count) + i * (n % count) / count;
+        }
+    }
+
+    VolumeGrid volume_grid(const VolumePlot& v, std::size_t side_limit, std::uint64_t bytes) {
+        // Cap each axis separately, then shorten the longest remaining side one
+        // sample at a time until the texture fits. Partition by sample count,
+        // placing each knot midway between its block's outer coordinates except
+        // for the two endpoints, which stay exactly at the original extremes.
+        VolumeGrid grid;
+        const CowVec<double>* axes[]{&v.x, &v.y, &v.z};
+        auto& size = grid.size;
+        for (std::size_t a = 0; a < 3; ++a) size[a] = std::min(axes[a]->size(), side_limit);
+        const auto count = [&] { return static_cast<std::uint64_t>(size[0]) * size[1] * size[2]; };
+        if (count() > bytes / 4) {
+            const bool gaps = std::ranges::any_of(v.values, [](double value) { return !std::isfinite(value); });
+            const auto samples = bytes / (gaps ? 4 : 2);
+            while (count() > samples) --*std::ranges::max_element(size);
+        }
+        for (std::size_t a = 0; a < 3; ++a) {
+            const auto& axis = axes[a]->get();
+            if (size[a] == axis.size()) continue;
+            auto& out = grid.axes[a];
+            out.resize(size[a]);
+            out.front() = axis.front();
+            out.back() = axis.back();
+            for (std::size_t i = 1; i + 1 < size[a]; ++i) {
+                const auto first = block_start(i, axis.size(), size[a]);
+                const auto last = block_start(i + 1, axis.size(), size[a]) - 1;
+                out[i] = std::midpoint(axis[first], axis[last]);
+            }
+        }
+        return grid;
+    }
+
+    double VolumeGrid::mean(const VolumePlot& v, std::size_t i, std::size_t j, std::size_t k) const {
+        const auto [nx, ny, nz] = size;
+        const auto x0 = block_start(i, v.x.size(), nx), x1 = block_start(i + 1, v.x.size(), nx);
+        const auto y0 = block_start(j, v.y.size(), ny), y1 = block_start(j + 1, v.y.size(), ny);
+        const auto z0 = block_start(k, v.z.size(), nz), z1 = block_start(k + 1, v.z.size(), nz);
+        const auto count = (x1 - x0) * (y1 - y0) * (z1 - z0);
+        // Compensate cancellation before dividing: even a tiny positive
+        // residual would make a zero block visible under a log norm.
+        const auto sum = [&](int shift) {
+            double total = 0.0, correction = 0.0;
+            for (auto x = x0; x < x1; ++x)
+                for (auto y = y0; y < y1; ++y)
+                    for (auto z = z0; z < z1; ++z) {
+                        double value = v.values[(x * v.y.size() + y) * v.z.size() + z];
+                        if (!std::isfinite(value)) return std::numeric_limits<double>::quiet_NaN();
+                        if (shift) value = std::scalbn(value, -shift);
+                        const double next = total + value;
+                        if (!std::isfinite(next)) return next;
+                        correction += std::abs(total) >= std::abs(value) ? (total - next) + value : (value - next) + total;
+                        total = next;
+                    }
+            return total + correction;
+        };
+        const double total = sum(0);
+        if (!std::isinf(total)) return total / static_cast<double>(count);
+        // Only on overflow, give the sum enough exponent headroom for every term.
+        const int shift = static_cast<int>(std::bit_width(count - 1));
+        return std::scalbn(sum(shift) / static_cast<double>(count), shift);
+    }
+
+    VolumeStore volume_store(const VolumePlot& v, const VolumeGrid& grid, bool half) {
         VolumeStore st;
         st.half = half;
         double lo = std::numeric_limits<double>::max(), hi = -lo;
-        for (const double v : values) {
-            if (!std::isfinite(v)) {
+        grid.for_each_sample(v, [&](double value) {
+            if (!std::isfinite(value)) {
                 st.gaps = true;
-                continue;
+                return;
             }
-            lo = std::min(lo, v);
-            hi = std::max(hi, v);
-        }
+            lo = std::min(lo, value);
+            hi = std::max(hi, value);
+        });
         if (lo > hi) lo = hi = 0.0;
         if (half) {
             // The largest magnitude at 2^15: 2^29 below it keeps full precision.
@@ -87,7 +157,12 @@ namespace sextant {
             st.scale = top > 0.0 ? top / 32768.0 : 1.0;
         } else {
             st.offset = lo;
-            st.scale = hi > lo ? hi - lo : 1.0;
+            if (hi > lo) st.scale = hi - lo;
+            else if (grid.reduced()) {
+                // A constant mean still needs the full ramp in stored units.
+                const auto& range = volume_field_range(v);
+                if (range.hi > range.lo) st.scale = range.hi - range.lo;
+            }
         }
         return st;
     }

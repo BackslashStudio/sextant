@@ -31,6 +31,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <new>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -1508,7 +1509,8 @@ void main() {
     // -------------------------------------------------------------------------
     // Construction / destruction
     // -------------------------------------------------------------------------
-    DataRenderer::DataRenderer() : polar_(std::make_unique<PolarRenderer>()) {
+    DataRenderer::DataRenderer(std::uint64_t volume_bytes)
+        : polar_(std::make_unique<PolarRenderer>()), volume_bytes_(std::clamp<std::uint64_t>(volume_bytes, 32, 1ULL << 30)) {
         // --- flat (line + bar) ---
         line_program_ = build_program(k_flat_vert, k_flat_frag);
         glGenVertexArrays(1, &line_vao_);
@@ -4026,7 +4028,7 @@ void main() {
             for (auto& [_, group] : groups) {
                 const auto& indices = group.translucent.volumes;
                 if (indices.empty()) continue;
-                group.volumes = prepare_volumes(snap.volumes, proj, indices);
+                group.volumes = visible_volumes(snap.volumes, proj, indices);
                 const auto count = group.volumes.size();
                 if (count % max_volumes == 1) single = true; // also the tail after a full batch
                 if (count > 1) multi = true;
@@ -4050,6 +4052,16 @@ void main() {
                     group.volumes.clear();
                     group.translucent.volumes.clear();
                 }
+            }
+            // Resolve textures too before drawing any group. A failed export
+            // must not leave a partially drawn scene or a reduction warning.
+            for (auto& [_, group] : groups) {
+                auto& volumes = group.volumes;
+                for (auto& item : volumes) prepare_volume(item, proj, live_events);
+                std::erase_if(volumes, [](const auto& item) { return !item.cache; });
+                if (volumes.empty()) group.translucent.volumes.clear();
+                // Take the nearest batch first, retaining insertion order if all fit.
+                if (volumes.size() > max_volumes) std::ranges::stable_sort(volumes, {}, &VolumeItem::distance);
             }
         }
         for (auto it = groups.begin(); it != groups.end(); ++it) {
@@ -4075,15 +4087,19 @@ void main() {
                 continue;
             }
             auto& volumes = g.volumes;
-            for (auto& item : volumes) {
+            for (const auto& item : volumes) {
                 const auto& v = *item.plot;
-                const ValueColoring vc = volume_coloring(v);
-                const bool log = vc.kind == ColorNorm::Kind::Log;
-                VolumeCache& c = volume_cache_[{v.field->stamp, log}];
-                if (!c.tex) upload_volume(v, c, log);
-                c.used = true;
-                item.cache = &c;
-                item.transfer = volume_transfer(v.opts, vc, c.store);
+                const auto& c = *item.cache;
+                if (c.grid.reduced() && (window_events_ || export_warnings_) && !v.field->size_warned.test_and_set()) {
+                    const auto shape = [](std::size_t x, std::size_t y, std::size_t z) {
+                        return std::to_string(x) + "x" + std::to_string(y) + "x" + std::to_string(z);
+                    };
+                    const auto [nx, ny, nz] = c.grid.size;
+                    auto message = "Volume " + shape(v.x.size(), v.y.size(), v.z.size()) +
+                                   " exceeds the texture limit; drawing block averages at " + shape(nx, ny, nz) + ".";
+                    if (window_events_) window_events_->push_message(std::move(message));
+                    else export_warnings_->push_back(std::move(message));
+                }
             }
             if (sorted) {
                 if (!volumes.empty()) copy_sorted_depth(ox, oy, px1 - ox, py1 - oy);
@@ -4098,48 +4114,63 @@ void main() {
     // -------------------------------------------------------------------------
     // Volumes
     // -------------------------------------------------------------------------
-    void DataRenderer::upload_volume(const VolumePlot& v, VolumeCache& c, bool half) {
-        const std::span<const double> values(v.values.data(), v.values.size());
-        c.store = volume_store(values, half);
-        const std::size_t nx = v.x.size(), ny = v.y.size(), nz = v.z.size();
+    void DataRenderer::upload_volume(const VolumePlot& v, VolumeCache& c) {
+        const auto [nx, ny, nz] = c.grid.size;
         const std::size_t channels = c.store.gaps ? 2 : 1;
-        const auto stored = [&](double value) {
-            return std::isfinite(value) ? (value - c.store.offset) / c.store.scale : 0.0;
-        };
-        // Whether all eight corners of the cell above a sample are finite.
-        const auto whole = [&](std::size_t i, std::size_t j, std::size_t k) {
-            if (i + 1 >= nx || j + 1 >= ny || k + 1 >= nz) return false;
-            for (int m = 0; m < 8; ++m)
-                if (!std::isfinite(values[((i + (m >> 2)) * ny + j + ((m >> 1) & 1)) * nz + k + (m & 1)])) return false;
-            return true;
-        };
         const auto fill = [&](auto& texels, auto convert, auto one) {
             using T = std::remove_cvref_t<decltype(one)>;
-            texels.resize(values.size() * channels);
+            texels.resize(nx * ny * nz * channels);
             std::size_t at = 0;
+            c.grid.for_each_sample(v, [&](double value) {
+                const bool valid = std::isfinite(value);
+                texels[at++] = convert(valid ? (value - c.store.offset) / c.store.scale : 0.0);
+                if (channels == 2) texels[at++] = valid ? one : T{};
+            });
+            if (channels == 1) return;
+            // Turn sample validity into cell validity in place. Each cell reads
+            // only its own flag and later ones, never an already converted flag.
+            const auto whole = [&](std::size_t i, std::size_t j, std::size_t k) {
+                if (i + 1 >= nx || j + 1 >= ny || k + 1 >= nz) return false;
+                for (int m = 0; m < 8; ++m) {
+                    const auto corner = ((i + (m >> 2)) * ny + j + ((m >> 1) & 1)) * nz + k + (m & 1);
+                    if (texels[2 * corner + 1] == T{}) return false;
+                }
+                return true;
+            };
+            at = 1;
             for (std::size_t i = 0; i < nx; ++i)
                 for (std::size_t j = 0; j < ny; ++j)
-                    for (std::size_t k = 0; k < nz; ++k, ++at) {
-                        texels[at * channels] = convert(stored(values[at]));
-                        if (channels == 2) texels[at * channels + 1] = whole(i, j, k) ? one : T{};
-                    }
+                    for (std::size_t k = 0; k < nz; ++k, at += 2)
+                        texels[at] = whole(i, j, k) ? one : T{};
         };
 
-        glGenTextures(1, &c.tex);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_3D, c.tex);
-        for (const auto wrap : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
-            glTexParameteri(GL_TEXTURE_3D, wrap, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        const GLenum format = channels == 2 ? GL_RG : GL_RED;
-        // z varies fastest, so it is the texture's s.
         const auto upload = [&](GLint internal, GLenum type, const void* texels) {
+            GLuint tex = 0;
+            glGenTextures(1, &tex);
+            if (!tex) return;
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_3D, tex);
+            for (const auto wrap : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
+                glTexParameteri(GL_TEXTURE_3D, wrap, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            const GLenum format = channels == 2 ? GL_RG : GL_RED;
+            // z varies fastest, so it is the texture's s.
             glTexImage3D(GL_TEXTURE_3D, 0, internal, static_cast<GLsizei>(nz), static_cast<GLsizei>(ny),
                          static_cast<GLsizei>(nx), 0, format, type, texels);
+            GLint width = 0;
+            glGetTexLevelParameteriv(GL_TEXTURE_3D, 0, GL_TEXTURE_WIDTH, &width);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glBindTexture(GL_TEXTURE_3D, 0);
+            if (width != static_cast<GLint>(nz)) {
+                glDeleteTextures(1, &tex);
+                return;
+            }
+            c.tex = tex;
+            ++volume_uploads_;
         };
-        if (half) {
+        if (c.store.half) {
             std::vector<float> texels;
             fill(texels, [](double s) { return static_cast<float>(s); }, 1.0f);
             upload(channels == 2 ? GL_RG16F : GL_R16F, GL_FLOAT, texels.data());
@@ -4149,9 +4180,6 @@ void main() {
                  std::uint16_t{65535});
             upload(channels == 2 ? GL_RG16 : GL_R16, GL_UNSIGNED_SHORT, texels.data());
         }
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-        glBindTexture(GL_TEXTURE_3D, 0);
-        ++volume_uploads_;
     }
 
     void DataRenderer::init_volume_program(VolumeProgram& program, int capacity) {
@@ -4178,43 +4206,81 @@ void main() {
         }
     }
 
-    std::vector<DataRenderer::VolumeItem> DataRenderer::prepare_volumes(
+    // Shader preflight needs only the visible count. Use the original axes:
+    // a log axis's first positive sample may be inside an averaged block.
+    std::vector<DataRenderer::VolumeItem> DataRenderer::visible_volumes(
             const std::vector<VolumePlot>& volumes, const Projector3D& proj, std::span<const std::size_t> order) {
         const Transform3D& tf = proj.transform();
-        const AxisScale* scales[3] = {&tf.xs, &tf.ys, &tf.zs};
         const double sides[3] = {tf.aspect.x, tf.aspect.y, tf.aspect.z};
-        const double lows[3] = {tf.xmin, tf.ymin, tf.zmin}, highs[3] = {tf.xmax, tf.ymax, tf.zmax};
-
-        int limit = 0;
-        glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &limit);
         std::vector<VolumeItem> items;
         for (const auto i : order) {
             const VolumePlot& v = volumes[i];
             const CowVec<double>* axes[3] = {&v.x, &v.y, &v.z};
-            VolumeItem it{.plot = &v};
-            std::array<double, 3> centre{};
-            bool visible = true;
-            for (int a = 0; a < 3; ++a) {
-                const std::span<const double> axis(axes[a]->data(), axes[a]->size());
-                visible = visible && axis.size() <= static_cast<std::size_t>(limit);
-                it.pieces[a] = volume_pieces(axis, lows[a], highs[a], sides[a], *scales[a]);
-                it.extent = std::max(it.extent, volume_extent(axis, lows[a], highs[a], sides[a], *scales[a]));
-                if (it.pieces[a].empty()) {
-                    visible = false;
-                    break;
-                }
-                it.lo[a] = it.pieces[a].front().p0;
-                it.hi[a] = it.pieces[a].back().p1;
-                centre[static_cast<std::size_t>(a)] = 0.5 * (it.lo[a] + it.hi[a]);
-            }
-            if (!visible || !(it.extent > 0.0)) continue;
-            it.distance = length(Vec3{centre[0], centre[1], centre[2]} - eye_coord(proj));
-            items.push_back(std::move(it));
+            const auto outside = [&](int a) {
+                const auto& axis = axes[a]->get();
+                const double span = tf.scale(a).fwd(tf.high(a)) - tf.scale(a).fwd(tf.low(a));
+                return !std::isfinite(span) || span == 0.0 ||
+                       std::max(axis.front(), axis.back()) <= tf.low(a) ||
+                       std::min(axis.front(), axis.back()) >= tf.high(a);
+            };
+            if (outside(0) || outside(1) || outside(2)) continue;
+            double extent = 0.0;
+            for (int a = 0; a < 3; ++a)
+                extent = std::max(extent, volume_extent(axes[a]->get(), tf.low(a), tf.high(a), sides[a], tf.scale(a)));
+            if (extent > 0.0) items.push_back({.plot = &v, .extent = extent});
         }
-        // The accumulation takes the nearest batch first. Within a batch
-        // retain insertion order unless partitioning by distance is necessary.
-        if (items.size() > max_volumes) std::ranges::stable_sort(items, {}, &VolumeItem::distance);
         return items;
+    }
+
+    void DataRenderer::prepare_volume(VolumeItem& item, const Projector3D& proj, EventChannel* live_events) {
+        const auto& v = *item.plot;
+        auto key = std::pair{v.field->stamp, v.opts.norm.kind == ColorNorm::Kind::Log};
+        const auto fail = [&](const char* reason) {
+            auto message = "Cannot draw volume " + std::to_string(v.x.size()) + "x" + std::to_string(v.y.size()) +
+                           "x" + std::to_string(v.z.size()) + ": " + reason;
+            if (!live_events) throw std::runtime_error(message);
+            volume_cache_[key].live_failure = v.field;
+            live_events->push_message(std::move(message));
+        };
+        try {
+            // Check before an automatic range can scan the field. A log norm
+            // can fall back to linear after a data change; use the actual store.
+            if (live_events && v.opts.vmin == v.opts.vmax) {
+                const auto prior = volume_cache_.find(key);
+                if (prior != volume_cache_.end() && !prior->second.live_failure.expired()) return;
+            }
+            const auto coloring = volume_coloring(v);
+            key.second = coloring.kind == ColorNorm::Kind::Log;
+            auto& cache = volume_cache_[key];
+            if (live_events && !cache.live_failure.expired()) return;
+            if (!cache.tex) {
+                int limit = 0;
+                glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &limit);
+                cache.grid = volume_grid(v, static_cast<std::size_t>(limit), volume_bytes_);
+                cache.store = volume_store(v, cache.grid, key.second);
+                upload_volume(v, cache);
+                if (!cache.tex) return fail("the graphics driver refused its texture.");
+            }
+            item.transfer = volume_transfer(v.opts, coloring, cache.store);
+            const Transform3D& tf = proj.transform();
+            const double sides[3] = {tf.aspect.x, tf.aspect.y, tf.aspect.z};
+            const double lows[3] = {tf.xmin, tf.ymin, tf.zmin}, highs[3] = {tf.xmax, tf.ymax, tf.zmax};
+            const CowVec<double>* axes[3] = {&v.x, &v.y, &v.z};
+            std::array<double, 3> centre{};
+            for (int a = 0; a < 3; ++a) {
+                const auto& reduced = cache.grid.axes[a];
+                const auto& axis = reduced.empty() ? axes[a]->get() : reduced;
+                item.pieces[a] = volume_pieces(axis, lows[a], highs[a], sides[a], tf.scale(a));
+                item.lo[a] = item.pieces[a].front().p0;
+                item.hi[a] = item.pieces[a].back().p1;
+                centre[static_cast<std::size_t>(a)] = 0.5 * (item.lo[a] + item.hi[a]);
+            }
+            item.distance = length(Vec3{centre[0], centre[1], centre[2]} - eye_coord(proj));
+            cache.used = true;
+            item.cache = &cache;
+        } catch (const std::bad_alloc&) {
+            fail("not enough memory to prepare its texture.");
+        }
     }
 
     void DataRenderer::draw_volumes(std::span<const VolumeItem> items, const Projector3D& proj,
@@ -4265,7 +4331,8 @@ void main() {
             const auto batch = items.first(std::min<std::size_t>(items.size(), max_volumes));
             items = items.subspan(batch.size());
             const int count = static_cast<int>(batch.size());
-            const auto& program = count == 1 ? volume_single_ : volume_multi_;
+            // A failed upload can leave just one field after multi-only preflight.
+            const auto& program = count == 1 && volume_single_.id ? volume_single_ : volume_multi_;
             glUseProgram(program.id);
             glUniformMatrix4fv(program.clip, 1, GL_FALSE, clip.data());
             glUniform1f(program.near, static_cast<float>(std::max(proj.ray_near(), -1e30)));
@@ -4302,10 +4369,10 @@ void main() {
                 glUniform3fv(u.box_hi, 1, it.hi);
                 glUniform3i(u.pieces_n, static_cast<int>(it.pieces[0].size()), static_cast<int>(it.pieces[1].size()),
                             static_cast<int>(it.pieces[2].size()));
-                glUniform3f(u.size, static_cast<float>(v.x.size()), static_cast<float>(v.y.size()),
-                            static_cast<float>(v.z.size()));
+                const auto& size = it.cache->grid.size;
+                glUniform3f(u.size, static_cast<float>(size[0]), static_cast<float>(size[1]), static_cast<float>(size[2]));
                 // Coarse cells show the filter's steps, and a log norm magnifies them.
-                glUniform1i(u.exact, it.cache->store.half || std::max({v.x.size(), v.y.size(), v.z.size()}) <= 32);
+                glUniform1i(u.exact, it.cache->store.half || std::ranges::max(size) <= 32);
                 glUniform1i(u.gaps, it.cache->store.gaps);
                 glUniform1i(u.norm, tr.norm);
                 glUniform3fv(u.n, 1, tr.n.data());
@@ -4350,12 +4417,17 @@ void main() {
     void DataRenderer::end_frame() {
         polar_->end_frame();
         for (auto it = volume_cache_.begin(); it != volume_cache_.end();) {
-            if (std::exchange(it->second.used, false)) {
-                ++it;
-            } else {
-                glDeleteTextures(1, &it->second.tex);
-                it = volume_cache_.erase(it);
+            auto& c = it->second;
+            if (!std::exchange(c.used, false)) {
+                if (c.tex) glDeleteTextures(1, &c.tex);
+                if (c.live_failure.expired()) {
+                    it = volume_cache_.erase(it);
+                    continue;
+                }
+                c.tex = 0;
+                c.grid = {};
             }
+            ++it;
         }
         // A moving level can take arbitrarily many distinct values. Retire
         // old meshes only after all axes, never after an SVG group draw.

@@ -25,7 +25,8 @@ class EventChannel;
 
 class DataRenderer {
 public:
-    DataRenderer();
+    // A smaller per-texture budget lets tests exercise volume reduction on tiny grids.
+    explicit DataRenderer(std::uint64_t volume_bytes = 1ULL << 30);
     ~DataRenderer();
 
     DataRenderer(const DataRenderer&) = delete;
@@ -77,6 +78,7 @@ public:
     // One depth clear and peel run per zorder group, in ascending order.
     // The fallback sorts translucent objects by distance within each group.
     // False if a plane or peel target was unavailable; SVG retries in vector mode.
+    // A refused volume texture queues a live message or throws on export.
     bool draw_scene3d(const RenderSnapshot3D& snap, const Projector3D& proj,
                       const PlotRect& pr, float win_w, float win_h, EventChannel* live_events = nullptr);
 
@@ -139,8 +141,9 @@ private:
 
     // Prepare once per group. A peeled segment starts at prev_z and ends at
     // next_z (0 for the opaque tail); the sorted fallback draws a whole field.
-    std::vector<VolumeItem> prepare_volumes(const std::vector<VolumePlot>& volumes,
-                                            const Projector3D& proj, std::span<const std::size_t> order);
+    static std::vector<VolumeItem> visible_volumes(const std::vector<VolumePlot>& volumes,
+                                                   const Projector3D& proj, std::span<const std::size_t> order);
+    void prepare_volume(VolumeItem& item, const Projector3D& proj, EventChannel* live_events);
     void draw_volumes(std::span<const VolumeItem> items, const Projector3D& proj,
                       const PlotRect& pr, float win_w, float win_h, int ox, int oy,
                       unsigned int prev_z, unsigned int next_z);
@@ -150,7 +153,7 @@ private:
     void copy_opaque_depth(int ox, int oy) const;
     void copy_sorted_depth(int ox, int oy, int w, int h);
     struct VolumeCache;
-    void upload_volume(const VolumePlot& v, VolumeCache& c, bool half);
+    void upload_volume(const VolumePlot& v, VolumeCache& c);
 
     struct IsosurfaceDraw;
     void draw_isosurfaces(std::span<const IsosurfaceDraw> levels, const Projector3D& proj,
@@ -556,8 +559,13 @@ private:
     // A field's 3D texture, keyed by the field stamp and VolumeStore::half.
     // Colors, norm limits and opacities are uniforms and small tables, so
     // editing them uploads no field.
+    const std::uint64_t volume_bytes_;
     struct VolumeCache {
+        VolumeGrid grid;
         VolumeStore store;
+        // Keep a live refusal across hidden frames and norm switches, without
+        // keeping a replaced field alive or preventing an export from retrying.
+        std::weak_ptr<VolumeField> live_failure;
         unsigned int tex = 0;
         bool used = false;
     };

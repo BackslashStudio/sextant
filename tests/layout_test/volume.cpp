@@ -4,6 +4,9 @@
 #include "layout_test.h"
 #include "colormaps.h"
 #include "figure_impl.h"
+#include "event_channel.h"
+#include "render_frame.h"
+#include "renderer/fbo_readback.h"
 #include "window_broker.h"
 
 #include <array>
@@ -259,8 +262,19 @@ namespace lt {
 
         class Bench {
         public:
+            Bench() = default;
+            explicit Bench(std::uint64_t bytes) : data(bytes) {}
+
             RgbaImage draw(Figure& fig) {
                 return render_figure_rgba(dev_, data, detail::FigureAccess::impl(fig).build_figure_snapshot(), W, H);
+            }
+
+            RgbaImage live(Figure& fig, EventChannel& events) {
+                FboReadback target(W, H);
+                target.bind();
+                render_frame(dev_, data, detail::FigureAccess::impl(fig).build_figure_snapshot(),
+                             W, H, 1.0f, nullptr, nullptr, &events);
+                return {W, H, target.read_pixels()};
             }
 
             // Worst channel error over a pixel lattice. A pixel may take any value
@@ -558,6 +572,8 @@ namespace lt {
                 check(compile_error([&] {
                     fresh.data.draw_scene3d(*scene.axes[0].snap3d(), cell.box3d->proj, cell.frame, W, H);
                 }), "volume: joint scene propagates a failed compile");
+                const auto& range = scene.axes[0].snap3d()->volumes.front().field->linear;
+                check(range.lo == 0 && range.hi == 1, "volume: a refused shader leaves the field range unscanned");
                 GLint target = 0, bound = 0;
                 glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &target);
                 glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
@@ -594,6 +610,283 @@ namespace lt {
             fig->close();
             check(!fig->is_open() && messages == 1 && off_thread == 0 && single_builds + multi_builds == 2,
                   "volume: clean close after one live and one export failure");
+            Figure::set_message_handler(std::move(previous));
+        }
+
+        void volume_bytes() {
+            GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
+            // At 96 bytes a one-channel 8x3x2 texture just fits. A hole adds
+            // a channel: only the longest axis needs to shrink, to four pairs.
+            Scene s{.field = {steps(-1, 1, 8), {-1, 0, 1}, {-1, 1}, {}},
+                    .camera = {.azimuth = 76, .elevation = 20}};
+            for (int x : {7, 1, 3, 1, 10, 2, 4, 2}) for (int y : {1, 0, 3}) for (int z : {0, 2})
+                s.field.values.push_back(x + y + z);
+            auto fig = build(s);
+            std::vector<std::string> warnings;
+            Bench limited(96);
+            limited.data.set_export_warnings(&warnings);
+            check(same_render(Bench{}.draw(*fig), limited.draw(*fig)) && warnings.empty(),
+                  "volume: exact byte limit with one channel needs no reduction");
+            s.field.values[6] = kNaN; // second sample of the first pair, not the one at the endpoint
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_volume_data(0, s.field.values);
+            Scene averaged = s;
+            averaged.field = {{-1, -2.0 / 7, 2.0 / 7, 1}, s.field.y, s.field.z, {}};
+            for (int x : {4, 2, 6, 3}) for (int y : {1, 0, 3}) for (int z : {0, 2})
+                averaged.field.values.push_back(x + y + z);
+            averaged.field.values[0] = kNaN;
+            averaged.opts.vmin = 1;
+            averaged.opts.vmax = 15;
+            int ink = 0;
+            const auto img = limited.draw(*fig);
+            const double error = limited.error(img, *fig, averaged, ink);
+            check(ink > 40 && error < 0.015, "volume: two-channel budget and a hole in a block, worst " + std::to_string(error));
+            check(warnings.size() == 1 && warnings[0].find("8x3x2") != std::string::npos &&
+                  warnings[0].find("4x3x2") != std::string::npos, "volume: byte warning gives both sizes");
+            averaged.field.values[0] = 8;
+            check(limited.error(img, *fig, averaged, ink) > 0.06, "volume: ignoring a non-finite sample fails the oracle");
+
+            // A large finite neighbour of the hole disappears with its block.
+            // Scaling half floats to it would round every surviving mean to zero.
+            s.field.values[0] = 1e20;
+            averaged.field.values[0] = kNaN;
+            averaged.opts.norm = ColorNorm::log();
+            ax->set_volume_data(0, s.field.values).set_volume_options(0, averaged.opts);
+            const double log_error = limited.error(limited.draw(*fig), *fig, averaged, ink);
+            check(ink > 40 && log_error < 0.015, "volume: log store scales to surviving averages, worst "
+                  + std::to_string(log_error));
+        }
+
+        // Lower just the driver's 3D limit, including on the export and window threads.
+        PFNGLGETINTEGERVPROC original_integer = nullptr;
+        thread_local bool fail_preparation = false;
+        void APIENTRY small_textures(GLenum name, GLint* value) {
+            if (name == GL_MAX_3D_TEXTURE_SIZE && fail_preparation) throw std::bad_alloc();
+            if (name == GL_MAX_3D_TEXTURE_SIZE) *value = 4;
+            else original_integer(name, value);
+        }
+
+        void volume_means() {
+            GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
+            Bench bench;
+            const auto repeated = [](std::initializer_list<double> block) {
+                VolumeData field{steps(-1, 1, 4 * static_cast<int>(block.size())), {-1, 1}, {-1, 1}, {}};
+                for (int i = 0; i < 4; ++i)
+                    for (double v : block) field.values.insert(field.values.end(), 4, v);
+                return field;
+            };
+            const Scene zero{.field = repeated({1, 1, -2}),
+                             .opts = {.vmin = 0.1f, .vmax = 1, .norm = ColorNorm::log(), .opacity = {{1, 1}}}};
+            check(same_render(bench.draw(*build(zero)), bench.draw(*build(zero, false))),
+                  "volume: a cancelling block is exactly zero and invisible on log");
+
+            const Scene tiny{.field = repeated({-1e-50, 1e-50})};
+            auto fig = build(tiny);
+            int ink = 0;
+            const Scene middle{.field = repeated({0.5}), .opts = {.vmax = 1, .opacity = {{0.5, 0.15f}}}};
+            const auto error = bench.error(bench.draw(*fig), *fig, middle, ink);
+            check(ink > 40 && error < 0.012, "volume: tiny full range puts constant means at ramp midpoint, worst "
+                  + std::to_string(error));
+
+            Scene huge{.field = repeated({1.6e308, 1.7e308})};
+            fig = build(huge);
+            const auto overflow = bench.error(bench.draw(*fig), *fig, middle, ink);
+            check(ink > 40 && overflow < 0.012, "volume: a finite block mean survives sum overflow, worst "
+                  + std::to_string(overflow));
+
+            // Each axis intersects the view but has just one valid log sample.
+            const Axis log{0.1, 1, Scale::Log};
+            const Scene flat{.field = {{-1, 1}, {-1, 1}, {-1, 1}, std::vector<double>(8, 7)}, .axes = {log, log, log}};
+            fig = build(flat);
+            const auto snap = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+            const auto& range = snap.axes[0].snap3d()->volumes.front().field->linear;
+            bench.draw(*fig);
+            bench.draw(*fig);
+            check(range.lo == 0 && range.hi == 1, "volume: zero drawn extent leaves the field range unscanned");
+        }
+
+        PFNGLTEXIMAGE3DPROC original_image = nullptr;
+        std::atomic<int> texture_attempts{0};
+        std::atomic<bool> refuse_texture{false};
+        void APIENTRY refuse_level(GLenum target, GLint level, GLint format, GLsizei w, GLsizei h, GLsizei d,
+                                   GLint border, GLenum layout, GLenum type, const void* pixels) {
+            if (d == 4) { // only the reduced field
+                ++texture_attempts;
+                if (refuse_texture) return;
+            }
+            original_image(target, level, format, w, h, d, border, layout, type, pixels);
+        }
+
+        void volume_upload_failure() {
+            const VolumeOptions opts{.cmap = Colormap::Gray, .vmax = 1, .opacity = {{0, 0.12f}}};
+            const Scene pair{.field = grid(steps(-1, 1, 8), {-1, 1}, {-1, 1},
+                                           [](double, double y, double) { return 0.5 + y * 0.4; }), .opts = opts,
+                             .extra = {{{{-1, 1}, {-1, 1}, {-1, 1}, std::vector<double>(8, 0.7)}, opts}}};
+            constexpr std::string_view refusal = "Cannot draw volume 8x2x2: the graphics driver refused its texture.";
+            const auto texture_error = [&](auto draw) {
+                try { draw(); } catch (const std::runtime_error& e) { return refusal == e.what(); }
+                return false;
+            };
+            struct Restore {
+                ~Restore() { glad_glTexImage3D = original_image; }
+            } restore;
+            original_image = glad_glTexImage3D;
+            glad_glTexImage3D = refuse_level;
+            const auto caller = std::this_thread::get_id();
+            std::atomic<int> messages{0}, off_thread{0};
+            auto previous = Figure::set_message_handler([&](std::string_view message) {
+                if (message != refusal) return;
+                if (std::this_thread::get_id() != caller) ++off_thread;
+                ++messages;
+            });
+            {
+                GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
+                const auto survivor = Bench{}.draw(*build(pair, false));
+                const auto both = Bench{}.draw(*build(pair));
+                auto fig = build(pair);
+                auto ax = fig->add_subplot3d(1, 1, 1);
+                auto events = EventChannel::create();
+                Bench bench;
+                std::vector<std::string> warnings;
+                bench.data.set_export_warnings(&warnings);
+                texture_attempts = 0;
+                refuse_texture = true;
+                check(texture_error([&] { bench.draw(*fig); }) && warnings.empty() && !events->has_pending(),
+                      "volume: a missing texture fails export without a reduction warning");
+                const auto partial = bench.live(*fig, *events);
+                bench.live(*fig, *events);
+                bench.live(*fig, *events);
+                check(texture_attempts == 2 && messages == 0 && warnings.empty() && same_render(partial, survivor),
+                      "volume: export refusal does not block live; only one live attempt, other field drawn");
+                events->dispatch();
+                check(messages == 1, "volume: repeated live refusals queue one driver message with the original size");
+
+                ax->set_volume_options(0, {});
+                bench.live(*fig, *events);
+                const auto snapshot = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+                const auto& range = snapshot.axes[0].snap3d()->volumes.front().field->linear;
+                check(range.lo == 0 && range.hi == 1, "volume: a refused field skips even a newly automatic range");
+                ax->set_volume_visible(0, false);
+                bench.live(*fig, *events);
+                ax->set_volume_visible(0, true).set_volume_options(0, {.vmin = 0.1f, .vmax = 1, .norm = ColorNorm::log()});
+                bench.live(*fig, *events);
+                ax->set_volume_options(0, opts);
+                bench.live(*fig, *events);
+                events->dispatch();
+                check(texture_attempts == 3 && messages == 2, "volume: refusal survives hiding and is per store kind");
+                check(texture_error([&] { bench.draw(*fig); }) && texture_attempts == 4,
+                      "volume: a live refusal does not suppress the next export attempt");
+                refuse_texture = false;
+                const auto retry = bench.draw(*fig);
+                check(warnings.size() == 1 && texture_attempts == 5 && same_render(retry, both),
+                      "volume: a failed export retries and reports reduction on success");
+
+                ax->set_volume_data(0, pair.field);
+                fail_preparation = true; // inject at the size query, before staging or creating a GL name
+                bool escaped = false;
+                try { bench.live(*fig, *events); } catch (const std::bad_alloc&) { escaped = true; }
+                fail_preparation = false;
+                bench.live(*fig, *events);
+                check(!escaped && events->has_pending() && texture_attempts == 5,
+                      "volume: live allocation failure queues a message instead of escaping or retrying");
+                events->dispatch();
+            }
+
+            auto live = build(pair);
+            messages = 0;
+            texture_attempts = 0;
+            refuse_texture = true;
+            live->show(false);
+            check(wait_frames(*live, 3) && texture_attempts == 1 && messages == 0,
+                  "volume: a window does not retry a refused texture on subsequent frames");
+            live->dispatch_events();
+            check(messages == 1 && off_thread == 0 && texture_error([&] { live->render_rgba(); }),
+                  "volume: a window export throws the same error delivered on the caller");
+            refuse_texture = false;
+            check(!live->render_rgba().pixels.empty() && texture_attempts == 3,
+                  "volume: the next window export succeeds");
+            live->add_subplot3d(1, 1, 1)->set_volume_data(0, pair.field);
+            live->refresh();
+            check(wait_frames(*live, live->frame_stats().frames + 2) && texture_attempts == 4,
+                  "volume: replacing the live field enables one fresh upload");
+            live->close();
+            check(messages == 1 && off_thread == 0, "volume: refused exports do not add live messages");
+            Figure::set_message_handler(std::move(previous));
+        }
+
+        void volume_limits() {
+            // The x blocks have lengths 1,2,2,2 and the z blocks 1,2,1,2.
+            // Their means differ from both decimation and interpolation at the new knots.
+            Scene s{.field = {{100, 60, 40, 10, 4, 2, 1}, {-1, 0.3, 1}, {-10, -6, -2, 0, 1, 10}, {}},
+                    .axes = {Axis{1, 100, Scale::Log}, Axis{}, Axis{-10, 10, Scale::Symlog}},
+                    .camera = {.azimuth = 62, .elevation = 17}};
+            for (int x : {2, 9, 1, 4, 6, 12, 2}) for (int y : {0, 2, 1}) for (int z : {1, 5, 3, 2, 9, 1})
+                s.field.values.push_back(x + y + z);
+            Scene averaged = s;
+            averaged.field = {{100, 50, 7, 1}, s.field.y, {-10, -4, 0, 10}, {}};
+            for (int x : {2, 5, 5, 7}) for (int y : {0, 2, 1}) for (int z : {1, 4, 2, 5})
+                averaged.field.values.push_back(x + y + z);
+            averaged.opts.vmin = 2;
+            averaged.opts.vmax = 23;
+            auto fig = build(s);
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            const auto full = fig->render_rgba();
+            auto fits = build(averaged);
+            const auto unchanged = fits->render_rgba();
+            const auto caller = std::this_thread::get_id();
+            std::atomic<int> count{0}, off_thread{0};
+            auto previous = Figure::set_message_handler([&](std::string_view message) {
+                if (message.find("7x3x6") == std::string_view::npos || message.find("4x3x4") == std::string_view::npos) return;
+                if (std::this_thread::get_id() != caller) ++off_thread;
+                ++count;
+            });
+            struct Restore {
+                ~Restore() { glad_glGetIntegerv = original_integer; }
+            } restore;
+            original_integer = glad_glGetIntegerv;
+            glad_glGetIntegerv = small_textures;
+            volume_means();
+            volume_upload_failure();
+            check(same_render(unchanged, fits->render_rgba()) && count == 0, "volume: exact axis limit keeps every sample");
+            const auto reduced = fig->render_rgba();
+            check(count == 1 && off_thread == 0, "volume: headless size warning names both shapes on caller");
+            const auto read = ax->volume_data(0);
+            check(read.x == s.field.x && read.y == s.field.y && read.z == s.field.z && read.values == s.field.values,
+                  "volume: read-back keeps every coordinate and value after reduction");
+            fig->render_rgba();
+            ax->set_camera({.azimuth = -30, .elevation = 10}).set_volume_options(0, {.norm = ColorNorm::log()});
+            fig->render_rgba();
+            check(count == 1, "volume: repeat export, camera and store changes do not repeat the warning");
+            ax->set_volume_data(0, s.field.values);
+            fig->render_rgba();
+            check(count == 2, "volume: replacing values re-arms the size warning");
+            {
+                GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
+                Bench bench;
+                int ink = 0;
+                auto original = build(s);
+                const double error = bench.error(reduced, *original, averaged, ink);
+                check(ink > 40 && error < 0.015, "volume: block means on descending log and uneven symlog axes, full range, worst "
+                      + std::to_string(error));
+                check(bench.error(full, *original, averaged, ink) > 0.06, "volume: unreduced field fails the block-mean oracle");
+                bench.draw(*original);
+                auto axes = original->add_subplot3d(1, 1, 1);
+                axes->set_camera({.azimuth = 20, .elevation = 30}).set_volume_options(0, {.alpha = 0.6f});
+                bench.draw(*original);
+                check(bench.data.volume_uploads() == 1, "volume: orbit and alpha reuse the averaged texture");
+            }
+            count = 0;
+            auto live = build(s);
+            auto axes = live->add_subplot3d(1, 1, 1);
+            live->show(false);
+            check(wait_frames(*live, 3) && count == 0, "volume: live size warning waits for delivery");
+            live->dispatch_events();
+            check(count == 1 && off_thread == 0, "volume: repeated frames queue one size warning on the caller");
+            axes->set_volume_data(0, s.field); // no refresh: only the window export sees this field
+            live->render_rgba();
+            check(count == 1, "volume: window export queues the new field's warning");
+            live->close();
+            check(count == 2 && off_thread == 0, "volume: close delivers the window export's size warning on caller");
             Figure::set_message_handler(std::move(previous));
         }
 
@@ -849,5 +1142,7 @@ namespace lt {
         rendered();
         volume_programs();
         batch_warning();
+        volume_limits();
+        volume_bytes();
     }
 }

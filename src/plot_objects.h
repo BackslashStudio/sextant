@@ -582,6 +582,7 @@ inline ValueColoring isosurface_coloring(const IsosurfacePlot& s) {
 // What is worked out once per field, shared by the snapshots of a volume.
 struct VolumeField {
     const unsigned long long stamp = next_snapshot_generation();
+    std::atomic_flag size_warned{};
     struct Range {
         std::once_flag init;
         double lo = 0, hi = 1;
