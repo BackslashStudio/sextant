@@ -83,6 +83,10 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
 
     if (out_layout) *out_layout = axes_layouts(layout);
 
+    int volume_cells = 0;
+    if (live_events) for (const auto& axes : fsnap.axes)
+        if (const auto* s3 = axes.snap3d(); s3 && any_shown(s3->volumes)) ++volume_cells;
+
     // Pass 2 — GLSL data. 2D: in call order; 3D: depth-tested scene.
     for (std::size_t i = 0; i < layout.cells.size(); ++i) {
         const auto& c = layout.cells[i];
@@ -90,7 +94,20 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
             data.set_frame_key(fsnap.data_generation, c.slot.index);
             // draw_scene3d() owns the ordering across all 3D kinds.
             const float fw = static_cast<float>(iw), fh = static_cast<float>(ih);
-            data.draw_scene3d(*s3, c.box3d->proj, c.frame, fw, fh, live_events);
+            // A colour copy alone cannot preserve shared depth at overlapping edges.
+            const auto separate = [&](const CellLayout& other) {
+                const auto& a = c.frame;
+                const auto& b = other.frame;
+                return &c == &other || std::ceil((a.x + a.w) * ratio) <= std::floor(b.x * ratio) ||
+                       std::ceil((b.x + b.w) * ratio) <= std::floor(a.x * ratio) ||
+                       std::ceil((fh - a.y) * ratio) <= std::floor((fh - b.y - b.h) * ratio) ||
+                       std::ceil((fh - b.y) * ratio) <= std::floor((fh - a.y - a.h) * ratio);
+            };
+            if (live_events && fsnap.generation && any_shown(s3->volumes) && std::ranges::all_of(layout.cells, separate))
+                data.draw_live_scene(*s3, c.box3d->proj, c.frame, iw, ih, *live_events, fsnap.generation, volume_cells,
+                                     fsnap.background, box_plans[i]);
+            else
+                data.draw_scene3d(*s3, c.box3d->proj, c.frame, fw, fh, live_events);
             continue;
         }
         const RenderSnapshot* s2 = fsnap.axes[i].snap2d();
@@ -122,7 +139,7 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
         data.draw_plots(*s2, c.tr, c.frame);
     }
 
-    data.end_frame();
+    data.end_frame(live_events != nullptr);
 
     // Pass 3 — NanoVG: borders, ticks, labels, texts, legend, colorbar, suptitle.
     dev.begin_nvg_frame(iw, ih, ratio);

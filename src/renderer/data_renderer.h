@@ -22,6 +22,7 @@
 namespace sextant {
 
 class EventChannel;
+struct Box3DPlan;
 
 class DataRenderer {
 public:
@@ -60,7 +61,19 @@ public:
     PolarRenderer& polar() { return *polar_; }
 
     // Retire unused data after a complete frame, not a partial export.
-    void end_frame();
+    void end_frame(bool live = false);
+
+    void draw_live_scene(const RenderSnapshot3D& snap, const Projector3D& proj, const PlotRect& frame,
+                         int w, int h, EventChannel& events, unsigned long long generation, int cells,
+                         Color background, const Box3DPlan& box);
+    bool volume_pending() const;
+    static int volume_stride_for(double march_ms, int previous, int ss, int cells, bool timer, double fixed_ms = 0);
+    void set_volume_supersample(int ss) { volume_ss_ = ss; }
+    void set_volume_stride_override(int stride) { stride_override_ = stride; }
+    void set_volume_redraw_on_publish(bool force) { redraw_on_publish_ = force; }
+    int volume_stride() const { return last_stride_; }
+    std::size_t kept_cells() const { return pictures_.size(); }
+    void discard_pictures();
 
     // A 2D sheet's plot objects (an axes', or a plane's into its raster), each
     // with its error bars, in draw_order(): by zorder, a later call over an earlier
@@ -545,6 +558,7 @@ private:
     // on scales and lighting.
     struct IsosurfaceCache {
         std::shared_ptr<const IsosurfaceMesh> mesh;
+        int slot = 0;
         bool used = false, sorted = false;
         unsigned int vbo = 0, ebo = 0;
         int indices = 0;
@@ -561,6 +575,7 @@ private:
     // editing them uploads no field.
     const std::uint64_t volume_bytes_;
     struct VolumeCache {
+        int slot = 0;
         VolumeGrid grid;
         VolumeStore store;
         // Keep a live refusal across hidden frames and norm switches, without
@@ -571,6 +586,21 @@ private:
     };
     std::map<std::pair<unsigned long long, bool>, VolumeCache> volume_cache_;
     std::size_t volume_uploads_ = 0;
+    struct Picture;
+    Picture* measuring_ = nullptr;
+    void next_volume_phase();
+    void retire_pictures();
+    std::map<int, std::shared_ptr<Picture>> pictures_;
+    struct Strip { int y, w, h; } strip_{};
+    int volume_ss_ = 1, stride_override_ = 0, last_stride_ = 1;
+    bool redraw_on_publish_ = false;
+    struct RayGrid {
+        unsigned int fbo = 0, tex = 0;
+        int w = 0, h = 0, x = 0, y = 0, stride = 1;
+        bool prepare(int width, int height, int n);
+        void clear();
+    } rays_;
+    bool strip_drawn_ = false, check_tables_ = false, table_failed_ = false;
     struct VolumeUniforms {
         int box_lo = -1, box_hi = -1, pieces_n = -1,
             size = -1, exact = -1, gaps = -1, norm = -1, n = -1, curve_n = -1, bands_n = -1, step = -1,
@@ -579,7 +609,7 @@ private:
     static constexpr int max_volumes = 8;
     struct VolumeProgram {
         unsigned int id = 0;
-        int clip = -1, near = -1, depth_org = -1, segment = -1, count = -1;
+        int clip = -1, near = -1, depth_org = -1, segment = -1, count = -1, grid = -1, perspective = -1;
         VolumeUniforms field[max_volumes];
     };
     VolumeProgram volume_single_, volume_multi_;

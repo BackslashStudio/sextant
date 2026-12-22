@@ -432,6 +432,7 @@ set(SEXTANT_SOURCES
     src/renderer/surface.cpp
     src/renderer/surface_tri.cpp
     src/renderer/volume.cpp
+    src/renderer/volume_picture.cpp
     src/renderer/scatter3d.cpp
     src/renderer/line3d.cpp
     src/renderer/error_bar3d.cpp
@@ -809,7 +810,13 @@ if(SEXTANT_BUILD_TESTS)
 
     # Performance harness at large data sizes. Opens windows; not a CI test.
     add_executable(sextant_perf_test tests/perf_test/main.cpp)
-    target_link_libraries(sextant_perf_test PRIVATE sextant)
+    if(TARGET sextant::internal)
+        # The volume timings drive the window shell and the offscreen FBO directly.
+        target_link_libraries(sextant_perf_test PRIVATE sextant::internal)
+        target_compile_definitions(sextant_perf_test PRIVATE SEXTANT_PERF_INTERNAL)
+    else()
+        target_link_libraries(sextant_perf_test PRIVATE sextant)
+    endif()
     sextant_warnings(sextant_perf_test)
 
     # Reports the OpenGL driver a machine gives for sextant's 4.1 core

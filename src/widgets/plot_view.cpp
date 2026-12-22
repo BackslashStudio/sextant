@@ -109,6 +109,9 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
     pv.live_plot_fb_h.store(fb_h, std::memory_order_relaxed);
     // The FBO is framebuffer-sized, times the supersample factor; the layout
     // stays logical.
+    // Two physical sizes can round to the same logical dimensions.
+    if (fb_w != plot_fbo.width() || fb_h != plot_fbo.height() || params.supersample != plot_fbo.supersample())
+        data.discard_pictures();
     plot_fbo.ensure_size(fb_w, fb_h, params.supersample);
     const float pixel_ratio = display_scale * static_cast<float>(plot_fbo.supersample());
 
@@ -120,6 +123,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
     const std::vector<AxesLayout> layout = axes_layouts(fl);
     plot_fbo.bind();
     data.polar().set_nav_active(polar_drag_);
+    data.set_volume_supersample(plot_fbo.supersample());
     render_frame(dev, data, fsnap, render_w, render_h, pixel_ratio, nullptr, &fl, pv.events);
     data.polar().set_nav_active(false);
     plot_fbo.unbind();

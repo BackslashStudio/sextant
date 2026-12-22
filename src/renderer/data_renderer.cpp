@@ -455,7 +455,7 @@ uniform sampler2D uCurve;       // row 0: (q, alpha), row 1: (boundary, colormap
 uniform sampler2D uCmap;
 uniform mat4  uClip;
 uniform float uNear;
-uniform ivec2 uDepthOrg;
+uniform ivec3 uDepthOrg; // offset and spacing in the full depth maps
 struct Medium {
     vec3 boxLo, boxHi, size;
     ivec3 pieces;
@@ -617,17 +617,53 @@ void enter(int v, float t, float end) {
     }
 }
 
+uniform sampler2D uRays;
+uniform ivec3 uGrid;
+uniform bool uPerspective;
+
+// Take both ends from the same full pixel, including for reduced rays.
+vec2 bounds(ivec2 p) {
+    float lo = uSegment == 0 ? 0.0 : texelFetch(uPrevZ, p, 0).r;
+    float hi = texelFetch(uDepth, p, 0).r;
+    if (uSegment == 2) hi = min(hi, texelFetch(uNextZ, p, 0).r);
+    return vec2(lo, hi);
+}
+
+float weight(vec2 a, vec2 b) {
+    // A missing peel or background is not a nearby surface.
+    if (b.x >= b.y || (a.x == 0.0) != (b.x == 0.0) || (a.y == 1.0) != (b.y == 1.0)) return 0.0;
+    vec2 scale = uPerspective ? max(1.0 - a, vec2(1e-5)) * 0.04 : vec2(0.008);
+    vec2 d = (a - b) / scale;
+    return 1.0 / (1.0 + dot(d, d));
+}
+
+bool resolve(ivec2 pixel, vec2 a) {
+    ivec2 last = textureSize(uRays, 0) - 1;
+    vec2 uv = clamp(vec2(pixel - uGrid.xy) / float(uGrid.z), vec2(0), vec2(last));
+    vec2 f = fract(uv);
+    vec4 color = vec4(0);
+    float total = 0.0;
+    for (int j = 0; j < 2; ++j) for (int i = 0; i < 2; ++i) {
+        ivec2 q = min(ivec2(uv) + ivec2(i, j), last);
+        float w = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
+        w *= weight(a, bounds(uGrid.xy + q * uGrid.z));
+        color += w * texelFetch(uRays, q, 0);
+        total += w;
+    }
+    if (total <= 0.0) return false;
+    FragColor = color / total;
+    return true;
+}
+
 void main() {
     float start = uNear, end = 1e30;
-    ivec2 px = ivec2(gl_FragCoord.xy) - uDepthOrg;
-    float z = texelFetch(uDepth, px, 0).r;
-    if (uSegment != 0) {
-        float prev = texelFetch(uPrevZ, px, 0).r;
-        if (uSegment == 2) z = min(z, texelFetch(uNextZ, px, 0).r);
-        // A missing layer has z=1: its pixel already marched to opaque.
-        if (prev >= z) discard;
-        if (prev > 0.0) start = max(start, rayT(prev));
-    }
+    ivec2 px = ivec2(gl_FragCoord.xy) * uDepthOrg.z + uDepthOrg.xy;
+    vec2 interval = bounds(px);
+    if (uSegment != 0 && interval.x >= interval.y) discard;
+    // Thin geometry can miss all four neighbours. March just those pixels.
+    if (uGrid.z > 1 && resolve(px, interval)) return;
+    if (interval.x > 0.0) start = max(start, rayT(interval.x));
+    float z = interval.y;
     // Depth24 and the float peel winner have spacing about 2^-24 near
     // the far plane, which perspective stretches into the larger error, and
     // the ray's own rounding is the larger one in an orthographic view. Allow
@@ -2038,6 +2074,7 @@ void main() {
         if (plane_comp_vbo_) glDeleteBuffers(1, &plane_comp_vbo_);
         if (plane_comp_vao_) glDeleteVertexArrays(1, &plane_comp_vao_);
         if (plane_comp_program_) glDeleteProgram(plane_comp_program_);
+        rays_.clear();
         if (volume_single_.id) glDeleteProgram(volume_single_.id);
         if (volume_multi_.id) glDeleteProgram(volume_multi_.id);
         for (const unsigned int tex : {volume_cmap_tex_, volume_pieces_tex_, volume_curve_tex_})
@@ -3985,6 +4022,7 @@ void main() {
                 auto [it, added] = isosurface_cache_.try_emplace({s.meshes->field_stamp, level});
                 auto& c = it->second;
                 c.used = true;
+                c.slot = axes_index_;
                 if (added) {
                     c.mesh = mesh;
                     ++isosurface_extractions_;
@@ -3998,6 +4036,9 @@ void main() {
         collect(snap.scatter3d, &SceneOrder::clouds, scatter3d_translucent);
         collect(snap.lines3d, &SceneOrder::paths, line3d_translucent);
         collect(snap.quivers3d, &SceneOrder::fields, quiver3d_translucent);
+        check_tables_ = live_events != nullptr;
+        table_failed_ = false;
+        bool complete = !live_events || !live_volume_failed_;
         const bool with_volumes = !snap.volumes.empty() && (!live_events || !live_volume_failed_);
         if (with_volumes) collect(snap.volumes, &SceneOrder::volumes, [](const VolumePlot&) { return true; });
         // One series can have both opaque and translucent error pieces.
@@ -4046,6 +4087,7 @@ void main() {
                 // A window export also has a message channel, but unlike a
                 // live frame it has a caller waiting for the exception.
                 if (!live_events) throw;
+                complete = false;
                 live_volume_failed_ = true;
                 live_events->push_message(std::string("Cannot draw volumes: ") + e.what());
                 for (auto& [_, group] : groups) {
@@ -4058,12 +4100,15 @@ void main() {
             for (auto& [_, group] : groups) {
                 auto& volumes = group.volumes;
                 for (auto& item : volumes) prepare_volume(item, proj, live_events);
-                std::erase_if(volumes, [](const auto& item) { return !item.cache; });
+                if (std::erase_if(volumes, [](const auto& item) { return !item.cache; })) complete = false;
                 if (volumes.empty()) group.translucent.volumes.clear();
                 // Take the nearest batch first, retaining insertion order if all fit.
                 if (volumes.size() > max_volumes) std::ranges::stable_sort(volumes, {}, &VolumeItem::distance);
             }
         }
+        // An incomplete picture won't refine. Draw surviving fields at full quality.
+        if (!complete) rays_.stride = last_stride_ = 1;
+        next_volume_phase(); // exclude compilation and field uploads
         for (auto it = groups.begin(); it != groups.end(); ++it) {
             if (it != groups.begin()) {
                 begin_pass(pr, win_h); // scissor the clear to this cell; keep its colour
@@ -4108,7 +4153,7 @@ void main() {
                 peel_translucent3d(snap, proj, pr, win_w, win_h, g.translucent, layers, ox, oy, volumes);
             }
         }
-        return peel_ok && !plane_failed_;
+        return complete && peel_ok && !plane_failed_ && !table_failed_;
     }
 
     // -------------------------------------------------------------------------
@@ -4192,9 +4237,10 @@ void main() {
         program.depth_org = loc("uDepthOrg");
         program.segment = loc("uSegment");
         program.count = loc("uCount");
-        // Three depth maps and three shared tables leave ten fragment units on GL 4.1.
+        program.grid = loc("uGrid");
+        program.perspective = loc("uPerspective");
         for (const auto& [name, unit] : {std::pair{"uDepth", 0}, {"uPrevZ", 1}, {"uNextZ", 2},
-                                        {"uPieces", 3}, {"uCurve", 4}, {"uCmap", 5}})
+                                        {"uPieces", 3}, {"uCurve", 4}, {"uCmap", 5}, {"uRays", 14}})
             glProgramUniform1i(program.id, loc(name), unit);
         for (int i = 0; i < capacity; ++i) {
             const std::string sub = "[" + std::to_string(i) + "]";
@@ -4263,10 +4309,43 @@ void main() {
             }
             item.distance = length(Vec3{centre[0], centre[1], centre[2]} - eye_coord(proj));
             cache.used = true;
+            cache.slot = axes_index_;
             item.cache = &cache;
         } catch (const std::bad_alloc&) {
             fail("not enough memory to prepare its texture.");
         }
+    }
+
+    void DataRenderer::RayGrid::clear() {
+        if (tex) glDeleteTextures(1, &tex);
+        if (fbo) glDeleteFramebuffers(1, &fbo);
+        tex = fbo = 0;
+        w = h = 0;
+    }
+
+    bool DataRenderer::RayGrid::prepare(int width, int height, int n) {
+        const int cols = std::max(1, width / n), rows = std::max(1, height / n);
+        x = (width - 1 - (cols - 1) * n) / 2;
+        y = (height - 1 - (rows - 1) * n) / 2;
+        if (cols == w && rows == h) return true;
+        if (!fbo) glGenFramebuffers(1, &fbo);
+        if (!tex) glGenTextures(1, &tex);
+        if (!fbo || !tex) return false;
+        GLint draw = 0, texture = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, cols, rows, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture));
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) w = h = 0;
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(draw));
+        return w == cols && h == rows;
     }
 
     void DataRenderer::draw_volumes(std::span<const VolumeItem> items, const Projector3D& proj,
@@ -4298,11 +4377,17 @@ void main() {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, peel_.opaque_tex);
         glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, prev_z);
+        // Some drivers validate even the samplers this segment skips.
+        glBindTexture(GL_TEXTURE_2D, prev_z ? prev_z : peel_.opaque_tex);
         glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, next_z);
-        const auto table = [](unsigned int& tex, int unit, GLenum filter) {
+        glBindTexture(GL_TEXTURE_2D, next_z ? next_z : peel_.opaque_tex);
+        const auto table = [this](unsigned int& tex, int unit, GLenum filter) {
             glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
+            // A refused upload can leave the previous level intact, even at the same size.
+            if (check_tables_ && tex) {
+                glDeleteTextures(1, &tex);
+                tex = 0;
+            }
             const bool fresh = !tex;
             if (fresh) glGenTextures(1, &tex);
             glBindTexture(GL_TEXTURE_2D, tex);
@@ -4312,6 +4397,25 @@ void main() {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         };
+        const int segment = next_z ? 2 : prev_z ? 1 : 0;
+        const auto& grid = rays_;
+        const int n = grid.stride;
+        GLint vp[4]{}, target = 0;
+        float small[6 * 8];
+        if (n > 1) {
+            glGetIntegerv(GL_VIEWPORT, vp);
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
+            // Map reduced pixel centres to the chosen full-resolution rays.
+            const auto coord = [n](float ndc, int extent, int origin, int size) {
+                const double p = (ndc + 1.0) * extent * 0.5 + origin;
+                return static_cast<float>(((p - 0.5) / n + 0.5) * 2.0 / size - 1.0);
+            };
+            std::copy_n(verts, 48, small);
+            for (int i = 0; i < 48; i += 8) {
+                small[i] = coord(verts[i], vp[2], vp[0] - ox - grid.x, grid.w);
+                small[i + 1] = coord(verts[i + 1], vp[3], vp[1] - oy - grid.y, grid.h);
+            }
+        }
         const auto units = std::min<std::size_t>(items.size(), max_volumes);
         while (!items.empty()) {
             const auto batch = items.first(std::min<std::size_t>(items.size(), max_volumes));
@@ -4322,9 +4426,12 @@ void main() {
             glUseProgram(program.id);
             glUniformMatrix4fv(program.clip, 1, GL_FALSE, clip.data());
             glUniform1f(program.near, static_cast<float>(std::max(proj.ray_near(), -1e30)));
-            glUniform2i(program.depth_org, ox, oy);
-            glUniform1i(program.segment, next_z ? 2 : prev_z ? 1 : 0);
+            glUniform3i(program.depth_org, n > 1 ? grid.x : -ox, n > 1 ? grid.y : -oy, n);
+            glUniform1i(program.segment, segment);
             glUniform1i(program.count, count);
+            glUniform3i(program.grid, 0, 0, 0);
+            glActiveTexture(GL_TEXTURE14);
+            glBindTexture(GL_TEXTURE_2D, peel_.opaque_tex); // never sample the active ray target
 
             std::size_t width = 0, curve_w = 0;
             for (const auto& it : batch) {
@@ -4374,17 +4481,61 @@ void main() {
                 glUniform1f(u.alpha, v.opts.alpha);
                 glUniform1i(u.cyclic, v.opts.cmap.is_cyclic());
             }
+            // A refused table must not make this picture permanent.
+            const auto verify = [&](std::size_t w, int h) {
+                if (!check_tables_) return;
+                GLint tw = 0, th = 0;
+                glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &tw);
+                glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &th);
+                if (tw != static_cast<int>(w) || th != h) table_failed_ = true;
+            };
             table(volume_pieces_tex_, 3, GL_NEAREST);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, static_cast<GLsizei>(width), 6 * count, 0, GL_RGBA, GL_FLOAT,
                          texels.data());
+            verify(width, 6 * count);
             table(volume_curve_tex_, 4, GL_NEAREST);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, static_cast<GLsizei>(curve_w), 2 * count, 0, GL_RG, GL_FLOAT,
                          curve.data());
+            verify(curve_w, 2 * count);
             table(volume_cmap_tex_, 5, GL_LINEAR);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, count, 0, GL_RGBA, GL_UNSIGNED_BYTE, maps.data());
+            verify(256, count);
+            if (n > 1) {
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, grid.fbo);
+                glViewport(0, 0, grid.w, grid.h);
+                glDisable(GL_SCISSOR_TEST);
+                glDisable(GL_BLEND);
+                const float zero[4]{};
+                glClearBufferfv(GL_COLOR, 0, zero);
+                glBindBuffer(GL_ARRAY_BUFFER, plane_comp_vbo_);
+                glBufferData(GL_ARRAY_BUFFER, sizeof(small), small, GL_DYNAMIC_DRAW);
+            }
+            next_volume_phase();
+            // Stage the whole batch first. Only the march is clipped.
+            if (strip_.h) {
+                glEnable(GL_SCISSOR_TEST);
+                glScissor(ox, oy + strip_.y, strip_.w, strip_.h);
+            }
             glDrawArrays(GL_TRIANGLES, 0, 6);
+            if (strip_.h) glDisable(GL_SCISSOR_TEST);
+            next_volume_phase();
+            if (n > 1) {
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(target));
+                glViewport(vp[0], vp[1], vp[2], vp[3]);
+                if (!prev_z) glEnable(GL_SCISSOR_TEST);
+                glEnable(GL_BLEND);
+                glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_DYNAMIC_DRAW);
+                glUniform3i(program.depth_org, -ox, -oy, 1);
+                glUniform3i(program.grid, grid.x, grid.y, n);
+                glUniform1i(program.perspective, proj.is_perspective());
+                glActiveTexture(GL_TEXTURE14);
+                glBindTexture(GL_TEXTURE_2D, grid.tex);
+                glDrawArrays(GL_TRIANGLES, 0, 6);
+            }
         }
         glBindVertexArray(0);
+        glActiveTexture(GL_TEXTURE14);
+        glBindTexture(GL_TEXTURE_2D, 0);
         for (std::size_t i = 0; i < units; ++i) {
             glActiveTexture(static_cast<GLenum>(GL_TEXTURE6 + i));
             glBindTexture(GL_TEXTURE_3D, 0);
@@ -4400,7 +4551,8 @@ void main() {
         }
     }
 
-    void DataRenderer::end_frame() {
+    void DataRenderer::end_frame(bool live) {
+        if (live) retire_pictures();
         polar_->end_frame();
         for (auto it = volume_cache_.begin(); it != volume_cache_.end();) {
             auto& c = it->second;

@@ -8,6 +8,7 @@
 #include "event_channel.h"
 #include "render_frame.h"
 #include "renderer/fbo_readback.h"
+#include "renderer/nvg_renderer.h"
 #include "renderer/volume.h"
 #include "widgets/volume_curve.h"
 #include "window_broker.h"
@@ -384,11 +385,785 @@ namespace lt {
             bench.compare("separate surface behind without peeling", s);
         }
 
-        void scene_order(Bench& bench, Scene s) {
+        PFNGLDRAWARRAYSPROC original_draw = nullptr;
+        int marches = 0;
+        bool omit_march = false;
+        using Rect = std::array<int, 4>;
+        std::vector<Rect> scissors;
+        int cell_height = 0;
+        bool watch_strip = false, early_strip = false, deny_table = false;
+        PFNGLTEXIMAGE2DPROC real_table = nullptr;
+        void APIENTRY table_upload(GLenum target, GLint level, GLint format, GLsizei w, GLsizei h, GLint border,
+                                   GLenum layout, GLenum type, const void* pixels) {
+            if (format == GL_RGBA32F && pixels && watch_strip && glIsEnabled(GL_SCISSOR_TEST)) {
+                Rect r{};
+                glGetIntegerv(GL_SCISSOR_BOX, r.data());
+                early_strip |= r[3] < cell_height;
+            }
+            if (deny_table && format == GL_RGBA8 && w == 256 && h == 1 && pixels) {
+                refused = true;
+                return;
+            }
+            real_table(target, level, format, w, h, border, layout, type, pixels);
+        }
+        void APIENTRY count_marches(GLenum mode, GLint first, GLsizei count) {
+            if (mode == GL_TRIANGLES && count == 6) {
+                GLint program = 0;
+                glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+                if (program && glGetUniformLocation(static_cast<GLuint>(program), "uSegment") >= 0) {
+                    const int loc = glGetUniformLocation(static_cast<GLuint>(program), "uGrid");
+                    GLint grid[3]{};
+                    if (loc >= 0) glGetUniformiv(static_cast<GLuint>(program), loc, grid);
+                    if (!grid[2]) ++marches;
+                    if (watch_strip) {
+                        Rect r{}, viewport{};
+                        if (glIsEnabled(GL_SCISSOR_TEST)) glGetIntegerv(GL_SCISSOR_BOX, r.data());
+                        glGetIntegerv(GL_VIEWPORT, viewport.data());
+                        r[0] -= viewport[0];
+                        r[1] -= viewport[1];
+                        scissors.push_back(r);
+                    }
+                    if (omit_march) return;
+                }
+            }
+            original_draw(mode, first, count);
+        }
+
+        struct LiveCell {
+            RenderDevice dev;
+            DataRenderer data;
+            std::shared_ptr<EventChannel> events = EventChannel::create();
+            int w = W, h = H;
+            float scale = 1;
+            bool hint = false;
+
+            RgbaImage frame(const FigureSnapshot& snap, bool live = true, const FigureLayout* layout = nullptr) {
+                const int rw = static_cast<int>(std::lround(static_cast<float>(w) * scale));
+                const int rh = static_cast<int>(std::lround(static_cast<float>(h) * scale));
+                FboReadback target(rw, rh);
+                target.bind();
+                render_frame(dev, data, snap, w, h, scale, nullptr, layout, live ? events.get() : nullptr);
+                if (hint) {
+                    dev.begin_nvg_frame(w, h, scale);
+                    dev.renderer().draw_hint(w, h, 130, 145, "x=1, y=2, z=3, value=4");
+                    dev.end_nvg_frame();
+                }
+                return {rw, rh, target.read_pixels()};
+            }
+        };
+
+        // Control the GPU clock, not the peel queries. Unavailable results must never be read.
+        PFNGLGETQUERYOBJECTUIVPROC real_result = nullptr;
+        PFNGLBEGINQUERYPROC real_begin = nullptr;
+        PFNGLENDQUERYPROC real_end = nullptr;
+        PFNGLGETQUERYIVPROC real_query = nullptr;
+        bool timer_ready = false, blocked = false, clock_supported = true;
+        void APIENTRY query(GLenum target, GLenum param, GLint* out) {
+            if (target == GL_TIME_ELAPSED) *out = param == GL_QUERY_COUNTER_BITS && clock_supported ? 64 : 0;
+            else real_query(target, param, out);
+        }
+        void APIENTRY start_query(GLenum target, GLuint id) {
+            if (target != GL_TIME_ELAPSED) real_begin(target, id);
+        }
+        void APIENTRY end_query(GLenum target) {
+            if (target != GL_TIME_ELAPSED) real_end(target);
+        }
+        GLenum APIENTRY no_picture(GLenum target) {
+            if (target != GL_DRAW_FRAMEBUFFER) return original_status(target);
+            GLint depth = 0;
+            glGetFramebufferAttachmentParameteriv(target, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &depth);
+            if (depth != GL_NONE) return original_status(target);
+            refused = true;
+            return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+        }
+        GLuint64 elapsed_ns = 0;
+        int results = 0;
+        bool strip_clock = false;
+        void APIENTRY available(GLuint id, GLenum what, GLuint* value) {
+            if (what == GL_QUERY_RESULT_AVAILABLE) *value = timer_ready;
+            else real_result(id, what, value);
+        }
+        void APIENTRY elapsed(GLuint, GLenum, GLuint64* value) {
+            if (!timer_ready) blocked = true;
+            *value = strip_clock && results % 3 != 1 ? 0 : elapsed_ns;
+            ++results;
+        }
+
+        void controller() {
+            const auto choose = [](double ms, int previous, int ss, int cells, bool timer) {
+                return DataRenderer::volume_stride_for(ms, previous, ss, cells, timer);
+            };
+            check(choose(0, 0, 2, 1, true) == 6 && choose(0, 0, 2, 1, false) == 4,
+                  "volume: conservative cold start and moderate stride without a clock");
+            check(choose(10, 1, 2, 1, true) == 1 && choose(10, 1, 2, 2, true) == 2,
+                  "volume: two cells share the frame");
+            check(choose(160, 1, 2, 1, true) == 4 && choose(320, 1, 2, 1, true) == 4 &&
+                  choose(600, 1, 2, 1, true) == 5 && choose(4000, 1, 2, 1, true) == 8,
+                  "volume: target 60, then 30 beyond two screen pixels, then cap");
+            int n = 6;
+            for (int i = 0; i < 12; ++i) {
+                const double fixed = 5, frame = fixed + 26.0 / (n * n);
+                n = DataRenderer::volume_stride_for((frame - fixed) * n * n, n, 2, 1, true, fixed);
+            }
+            check(n == 2 && DataRenderer::volume_stride_for(10, n, 2, 1, true, 6) == 2,
+                  "volume: fixed geometry cost is budgeted but never multiplied by stride squared");
+            n = 1;
+            int changes = 0;
+            for (int i = 0; i < 60; ++i) {
+                const int next = choose(i % 2 ? 13 : 15, n, 2, 1, true);
+                changes += n != next;
+                n = next;
+            }
+            check(changes == 1 && n == 2 && choose(8, n, 2, 1, true) == 1,
+                  "volume: jitter around the budget settles, a cheaper view recovers");
+        }
+
+        // True geometric edges, independent of either rendered picture.
+        bool near_edge(const Projector3D& proj, const Scene& s, float x, float y, float radius) {
+            const auto& f = proj.frame();
+            if (std::min({std::abs(x - f.x), std::abs(y - f.y), std::abs(x - f.x - f.w),
+                          std::abs(y - f.y - f.h)}) <= radius) return true;
+            const auto near = [&](Vec3 a, Vec3 b) {
+                Px3 p{}, q{};
+                if (!proj.project_segment(a, b, p, q)) return false;
+                const float dx = q.x - p.x, dy = q.y - p.y;
+                const float t = std::clamp(((x - p.x) * dx + (y - p.y) * dy) /
+                                           std::max(1e-12f, dx * dx + dy * dy), 0.0f, 1.0f);
+                return std::hypot(x - p.x - t * dx, y - p.y - t * dy) <= radius;
+            };
+            const auto sheet = [&](double a) {
+                for (double b : {-0.5, 0.5})
+                    if (near({a, b, -0.5}, {a, b, 0.5}) || near({a, -0.5, b}, {a, 0.5, b})) return true;
+                return false;
+            };
+            for (double b : {-0.5, 0.5}) for (double c : {-0.5, 0.5})
+                if (near({-0.5, b, c}, {0.5, b, c})) return true;
+            return sheet(-0.5) || sheet(0.5) || (s.wall && sheet(0)) || (s.plane && sheet(s.plane_x / 2)) ||
+                   (s.extra.size() == 8 && sheet(0.25));
+        }
+
+        void reduced(const Scene& base) {
+            LiveCell view;
+            const auto compare = [&](const Scene& s, const std::string& name, int layers = 0) {
+                view.data.set_peel_layers_override(layers);
+                auto fig = build(s);
+                auto& fi = detail::FigureAccess::impl(*fig);
+                const auto full = view.frame(fi.build_figure_snapshot(), false);
+                const auto layout = compute_figure_layout(fi.build_figure_snapshot(), W, H);
+                for (int n : {1, 2, 4, 8}) {
+                    view.data.set_volume_stride_override(n);
+                    const auto snap = fi.build_figure_snapshot();
+                    const auto moving = view.frame(snap);
+                    const auto label = name + " n=" + std::to_string(n);
+                    check(view.data.volume_stride() == n && view.data.volume_pending() == (n > 1),
+                          "volume: only reduced motion needs refinement: " + label);
+                    if (n == 1) {
+                        check(same_render(full, moving), "volume: stride one is full: " + label);
+                        continue;
+                    }
+                    int worst = 0, changed = 0;
+                    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                        int error = 0;
+                        for (int k = 0; k < 4; ++k) {
+                            const auto i = static_cast<std::size_t>(4 * (y * W + x) + k);
+                            error = std::max(error, std::abs(full.pixels[i] - moving.pixels[i]));
+                        }
+                        changed += error > 0;
+                        if (error > 12 && !near_edge(layout.cells[0].box3d->proj, s, static_cast<float>(x) + 0.5f,
+                                                     static_cast<float>(y) + 0.5f, static_cast<float>(n + 2)))
+                            worst = std::max(worst, error);
+                    }
+                    check(!worst && changed > 40, "volume: motion within 12 levels outside n+2 px: " + label +
+                          " worst violation " + std::to_string(worst) + " changed " + std::to_string(changed));
+                    check(same_render(full, view.frame(snap, false)), "volume: export during motion: " + label);
+                    auto sharp = moving;
+                    for (int i = 0; i < 128 && view.data.volume_pending(); ++i) sharp = view.frame(snap);
+                    check(!view.data.volume_pending() && same_render(full, sharp), "volume: settled = fresh: " + label);
+                }
+            };
+            auto s = base;
+            s.camera = {.azimuth = 32, .elevation = 21};
+            s.wall = 1;
+            compare(s, "opaque");
+            s.wall = 0.5f;
+            compare(s, "translucent");
+            compare(s, "whole objects", -1);
+            s.camera.projection = Projection::Perspective;
+            s.plane = 0.6f;
+            compare(s, "perspective plane and surface");
+            s.extra.push_back({s.field, {.cmap = Colormap::Hot}});
+            compare(s, "overlap");
+            compare(crowded(), "nine");
+            s.extra.clear();
+            s.wall = 0;
+            s.plane_x = 1;
+            s.opts.opacity = {{0, 1}};
+            compare(s, "solid with flush plane");
+            // An edge-on sheet can miss every reduced ray, but must not punch a hole.
+            s.camera = {.azimuth = 89, .elevation = 0, .target = {0.025, 0, 0}};
+            s.plane = 0;
+            s.wall = 1;
+            std::ranges::fill(s.field.values, 1.0);
+            s.opts.cmap = Colormap::Gray;
+            s.opts.vmax = 1;
+            auto fig = build(s);
+            const auto snap = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+            const auto full = view.frame(snap, false);
+            view.data.set_volume_stride_override(8);
+            const auto edge_on = view.frame(snap);
+            const auto bare = view.frame(detail::FigureAccess::impl(*build(s, false)).build_figure_snapshot(), false);
+            int covered = 0, holes = 0;
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                if (pixel(bare, x, y)[0] - pixel(bare, x, y)[1] < 0.5 || pixel(full, x, y)[1] < 0.95) continue;
+                ++covered;
+                holes += pixel(edge_on, x, y)[1] < 0.95;
+            }
+            check(covered > 40 && holes == 0, "volume: solid hides an edge-on sheet: " + std::to_string(holes) +
+                  " holes in " + std::to_string(covered));
+            // Put all opacity behind the sheet, not uniformly along the ray.
+            s.field = grid({-1, 1}, {-1, -0.4, -0.3, 1}, {-1, 1},
+                           [](double, double y, double) { return y < -0.35 ? 1.0 : 0.0; });
+            s.opts.opacity = {{0, 0}, {1, 1}};
+            const auto back = detail::FigureAccess::impl(*build(s)).build_figure_snapshot();
+            const auto rear = view.frame(back, false), estimate = view.frame(back);
+            covered = holes = 0;
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                if (pixel(bare, x, y)[0] - pixel(bare, x, y)[1] < 0.5 || pixel(rear, x, y)[1] > 0.4) continue;
+                ++covered;
+                holes += pixel(estimate, x, y)[1] > pixel(rear, x, y)[1] + 0.05;
+            }
+            check(covered > 40 && !holes, "volume: no rear opacity in front of a thin opaque sheet: " +
+                  std::to_string(holes) + " in " + std::to_string(covered));
+            s.wall = 0;
+            s.camera = {.azimuth = 0, .elevation = 0};
+            s.field = grid({-1, 0}, {-1, 1}, {-1, 1}, [](double, double, double) { return 0.0; });
+            s.opts.opacity = {{0, 1}};
+            auto line = build(s);
+            const double front[]{0.6, 0.6}, mid[]{-0.45, 0.45}, ends[]{-0.8, 0.8};
+            line->add_subplot3d(1, 1, 1)->line3d(front, mid, ends, {.color = Color::Red, .linewidth = 1, .alpha = 0.6f});
+            const auto thin = detail::FigureAccess::impl(*line).build_figure_snapshot();
+            const auto correct = view.frame(thin, false), coarse = view.frame(thin);
+            covered = holes = 0;
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                const auto p = pixel(correct, x, y);
+                if (p[0] - p[1] < 0.2 || p[1] > 0.4) continue;
+                ++covered;
+                holes += pixel(coarse, x, y)[1] > p[1] + 0.05;
+            }
+            check(covered > 40 && !holes, "volume: solid tail behind thin translucent line: " +
+                  std::to_string(holes) + " holes in " + std::to_string(covered));
+            s = base;
+            s.camera = {.azimuth = 0, .elevation = 0, .target = {-0.45, 0, 0}, .zoom = 1,
+                        .projection = Projection::Perspective, .fov = 120};
+            compare(s, "inside");
+        }
+
+        void tiled(LiveCell& view, const Scene& s, int layers, const std::string& name) {
+            auto fig = build(s);
+            auto& fi = detail::FigureAccess::impl(*fig);
+            view.data.set_peel_layers_override(layers);
+            auto snap = fi.build_figure_snapshot();
+            view.frame(snap);
+            const auto reference = view.frame(snap, false);
+            fig->add_subplot3d(1, 1, 1)->set_volume_data(0, s.field.values);
+            snap = fi.build_figure_snapshot();
+            // A deliberately different moving picture makes a partial swap visible.
+            omit_march = true;
+            const auto moving = view.frame(snap);
+            omit_march = false;
+            bool whole = render_differs(reference, moving);
+            int tiles = 0;
+            const auto frame = compute_figure_layout(snap, view.w, view.h).cells[0].frame;
+            const float top = static_cast<float>(view.h) - frame.y;
+            const int x0 = static_cast<int>(std::floor(frame.x * view.scale));
+            const int x1 = static_cast<int>(std::ceil((frame.x + frame.w) * view.scale));
+            const int y1 = static_cast<int>(std::ceil(top * view.scale));
+            int y = static_cast<int>(std::floor((top - frame.h) * view.scale));
+            cell_height = y1 - y;
+            bool exact = true;
+            while (view.data.volume_pending() && tiles < 129) {
+                const auto before = marches;
+                scissors.clear();
+                watch_strip = true;
+                const auto result = view.frame(snap);
+                watch_strip = false;
+                const int rows = scissors.empty() ? 0 : scissors.front()[3];
+                exact &= rows > 0 && std::ranges::all_of(scissors, [&](const Rect& r) {
+                    return r == Rect{x0, y, x1 - x0, rows};
+                });
+                // Return a cost proportional to the strip, not a full frame per strip.
+                if (!scissors.empty() && cell_height > 0) elapsed_ns = 24000000ULL * rows / cell_height / scissors.size();
+                y += rows;
+                whole &= marches > before && same_render(view.data.volume_pending() ? moving : reference, result);
+                ++tiles;
+            }
+            const auto before = marches;
+            check(whole && tiles > 1 && tiles < 129 && same_render(reference, view.frame(snap)) && marches == before,
+                  "volume: whole swap, tiled = untiled, then kept: " + name);
+            check(exact && y == y1, "volume: all segments scissored to the same strip, cell covered once: " + name);
+            elapsed_ns = 9000000;
+        }
+
+        void slow_picture(LiveCell& view, Scene s) {
+            view.data.set_volume_stride_override(2);
+            elapsed_ns = 9000000;
+            timer_ready = true;
+            auto fig = build(s);
+            auto& fi = detail::FigureAccess::impl(*fig);
+            view.frame(fi.build_figure_snapshot());
+            const auto snap = fi.build_figure_snapshot();
+            view.frame(snap);
+            view.frame(snap);
+            check(view.data.volume_pending(), "volume: a slow view is part way through its strips");
+            fig->add_subplot3d(1, 1, 1)->set_view(120, 30);
+            const auto moved = fi.build_figure_snapshot();
+            LiveCell fresh;
+            fresh.w = view.w;
+            fresh.scale = view.scale;
+            const auto ref = fresh.frame(moved, false);
+            const auto next = view.frame(moved);
+            bool clean = render_differs(ref, next);
+            for (int i = 0; i < 129 && view.data.volume_pending(); ++i) {
+                const auto picture = view.frame(moved);
+                clean &= same_render(view.data.volume_pending() ? next : ref, picture);
+            }
+            check(clean && !view.data.volume_pending(), "volume: motion cancels the unfinished picture");
+            auto pair = Figure::create({.subplot_col_gap = 8});
+            auto& both = detail::FigureAccess::impl(*pair);
+            const auto& d = s.field;
+            for (int i : {1, 2}) pair->add_subplot3d(1, 2, i)->volume(d.x, d.y, d.z, d.values);
+            view.frame(both.build_figure_snapshot());
+            const auto changed = both.build_figure_snapshot();
+            view.frame(changed);
+            bool shared = view.data.kept_cells() == 2;
+            int frames = 0;
+            while (view.data.volume_pending() && frames < 257) {
+                const int before = marches;
+                view.frame(changed);
+                shared &= marches == before + 1;
+                ++frames;
+            }
+            check(shared && frames > 2 && frames < 257, "volume: two slow cells share a single strip budget");
+        }
+
+        void outline(const FigureSnapshot& snap) {
+            auto* gui = ImGui::CreateContext();
+            ImGui::SetCurrentContext(gui);
+            auto& io = ImGui::GetIO();
+            io.DisplaySize = ImVec2(640, 480);
+            io.IniFilename = nullptr;
+            io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+            io.Fonts->AddFontDefault();
+            FigureWindowState st;
+            FigureEditBox box;
+            auto events = EventChannel::create();
+            st.plot.events = events.get();
+            auto ctx = panel_ctx(snap, box, st);
+            PlotView view;
+            RenderDevice dev;
+            view.data_renderer().set_volume_stride_override(1);
+            const auto selected = [&](int slot) {
+                st.selection.slot = slot;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0, 0));
+                ImGui::SetNextWindowSize(ImVec2(500, 400));
+                ImGui::Begin("volume");
+                const float middle = ImGui::GetCursorScreenPos().x + 200;
+                auto& verts = ImGui::GetWindowDrawList()->VtxBuffer;
+                const int first = verts.Size;
+                st.plot_info = view.draw(ctx, dev, st.plot, {.size = ImVec2(400, 300), .supersample = 1});
+                ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_CheckMark);
+                accent.w *= 0.75f;
+                int sides = 0;
+                for (int i = first; i < verts.Size; ++i)
+                    if (verts[i].col == ImGui::GetColorU32(accent)) sides |= verts[i].pos.x < middle ? 1 : 2;
+                ImGui::End();
+                ImGui::Render();
+                return sides;
+            };
+            const int before = marches;
+            const int right = selected(2), left = selected(1), again = selected(2);
+            check(right == 2 && left == 1 && again == 2 && marches == before + 1,
+                  "volume: the selection outline moves off and back onto a kept cell");
+            ImGui::DestroyContext(gui);
+            ImGui::SetCurrentContext(nullptr);
+        }
+
+        void neighbour(const Scene& s) {
+            LiveCell view;
+            view.w = 600;
+            view.data.set_volume_stride_override(4);
+            auto fig = Figure::create({.subplot_col_gap = 12});
+            auto& fi = detail::FigureAccess::impl(*fig);
+            auto line = fig->add_subplot(1, 2, 1);
+            const double ends[]{-1, 1};
+            line->line(ends, ends).set_xlim(-1, 1).set_ylim(-1, 1);
+            auto ax = fig->add_subplot3d(1, 2, 2);
+            const auto& d = s.field;
+            ax->volume(d.x, d.y, d.z, d.values);
+            ax->plane(PlaneOrientation::YZ, 0, {.alpha = 0.5f})->heatmap(
+                std::vector<double>(4), {-1, 1}, {-1, 1}, 2, 2);
+            const auto update = [&](int i) {
+                const double values[]{std::sin(i), std::cos(i)};
+                line->set_line_data(0, ends, values);
+                fi.apply_edits_and_publish();
+                return fi.host_frame();
+            };
+            view.frame(*update(0));
+            int frames = 0;
+            while (view.data.volume_pending() && frames < 129) view.frame(*update(++frames));
+            check(frames > 1 && !view.data.volume_pending(), "volume: refines despite a streaming neighbour");
+            const int before = marches;
+            const auto first = view.frame(*update(130));
+            const auto last = update(131);
+            const auto kept = view.frame(*last);
+            check(before == marches && render_differs(first, kept) && same_render(kept, view.frame(*last, false)),
+                  "volume: stays sharp while only the neighbouring line changes");
+            const auto uploads = view.data.volume_uploads();
+            view.data.set_volume_redraw_on_publish(true);
+            const auto control = update(131);
+            view.frame(*control);
+            check(view.data.volume_stride() == 4 && view.data.volume_pending() && view.data.volume_uploads() == uploads,
+                  "volume: fixed-stride redraw control marches unchanged data without uploading");
+            view.data.set_volume_redraw_on_publish(false);
+            view.data.set_volume_stride_override(1);
+            const double heights[]{0.1, 0.3, 0.2, 0.5}, levels[]{0.5};
+            ax->bar3d(PlaneOrientation::XY, ends, ends, heights);
+            ax->surface(PlaneOrientation::YZ, ends, ends, heights);
+            ax->line3d(ends, ends, ends).scatter3d(ends, ends, ends);
+            ax->isosurface(d.x, d.y, d.z, d.values, levels);
+            view.frame(*update(132));
+            const int mixed = marches;
+            view.frame(*update(133));
+            check(marches == mixed, "volume: other unchanged 3D plots allow reuse");
+            ax->set_line3d_options(0, {.color = Color::Red, .linewidth = 5});
+            view.frame(*update(134));
+            check(marches > mixed, "volume: a changed 3D line invalidates the scene");
+        }
+
+        void live_failures(Scene s) {
+            LiveCell view;
+            view.data.set_volume_stride_override(4);
+            s.wall = 0.6f;
+            auto fig = build(s);
+            auto& fi = detail::FigureAccess::impl(*fig);
+            const auto snap = fi.build_figure_snapshot();
+            refused = false;
+            glad_glCheckFramebufferStatus = no_peel;
+            view.frame(snap);
+            const bool failed = refused;
+            const auto retry = view.frame(fi.build_figure_snapshot());
+            const auto stride = view.data.volume_stride();
+            const auto sorted = view.frame(snap, false);
+            glad_glCheckFramebufferStatus = original_status;
+            if (failed) {
+                check(stride == 1 && same_render(retry, sorted), "volume: live peel failure retries sharp");
+                fig->add_subplot3d(1, 1, 1)->set_view(5, 15);
+                view.frame(fi.build_figure_snapshot());
+                check(view.data.volume_stride() == 4, "volume: changed scene can reduce again after peel failure");
+            } else check(std::getenv("SEXTANT_PEEL_LAYERS") != nullptr, "volume: live peel refusal reached");
+            LiveCell table;
+            table.data.set_volume_stride_override(1);
+            table.frame(snap);
+            auto opts = s.opts;
+            opts.cmap = Colormap::Hot;
+            fig->add_subplot3d(1, 1, 1)->set_volume_options(0, opts);
+            const auto changed = fi.build_figure_snapshot();
+            refused = false;
+            deny_table = true;
+            table.frame(changed);
+            deny_table = false;
+            const int before = marches;
+            const auto recovered = table.frame(changed);
+            check(refused && marches > before && same_render(recovered, table.frame(changed, false)),
+                  "volume: refused same-size colormap cannot keep the previous colours");
+        }
+
+        void timing(const Scene& s) {
+            LiveCell view;
+            view.w = 96;
+            view.h = 96;
+            auto fig = build(s);
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            auto& fi = detail::FigureAccess::impl(*fig);
+            const auto& d = s.field;
+            for (int i = 1; i <= 65; ++i) ax->volume(d.x, d.y, d.z, d.values, {.zorder = i});
+            const int before = marches;
+            results = 0;
+            elapsed_ns = 1000;
+            view.frame(fi.build_figure_snapshot());
+            ax->set_view(75, 20);
+            view.frame(fi.build_figure_snapshot());
+            check(marches >= before + 130 && results > 129 && view.data.volume_stride() == 1,
+                  "volume: more than 64 marches still return a usable timer sample");
+            LiveCell slow;
+            slow.data.set_volume_stride_override(8);
+            auto single = build(s);
+            const auto snap = detail::FigureAccess::impl(*single).build_figure_snapshot();
+            results = 0;
+            strip_clock = true;
+            elapsed_ns = 28000000;
+            slow.frame(snap);
+            int frames = 0, first = 0, largest = 0;
+            while (slow.data.volume_pending() && frames < 129) {
+                scissors.clear();
+                watch_strip = true;
+                slow.frame(snap);
+                watch_strip = false;
+                ++frames;
+                const int rows = scissors.empty() ? 0 : scissors.front()[3];
+                if (frames == 1) first = rows;
+                largest = std::max(largest, rows);
+                elapsed_ns = 2500000ULL * rows;
+            }
+            strip_clock = false;
+            elapsed_ns = 9000000;
+            check(first > 0 && largest > first && frames > 12 && frames < 90 && results > 12,
+                  "volume: strips adapt to measured full-resolution time: " + std::to_string(frames) + " frames");
+        }
+
+        void scene_order(Bench& bench, Scene s, LiveCell& strips);
+
+        void keep_picture(Bench& bench, const Scene& s) {
+            struct Restore {
+                PFNGLGETQUERYOBJECTUI64VPROC result64 = glad_glGetQueryObjectui64v;
+                ~Restore() {
+                    glad_glDrawArrays = original_draw;
+                    glad_glTexImage2D = real_table;
+                    glad_glGetQueryiv = real_query;
+                    glad_glBeginQuery = real_begin;
+                    glad_glEndQuery = real_end;
+                    glad_glCheckFramebufferStatus = original_status;
+                    glad_glGetQueryObjectuiv = real_result;
+                    glad_glGetQueryObjectui64v = result64;
+                }
+            } restore;
+            original_draw = glad_glDrawArrays;
+            original_status = glad_glCheckFramebufferStatus;
+            real_table = glad_glTexImage2D;
+            glad_glTexImage2D = table_upload;
+            real_query = glad_glGetQueryiv;
+            real_begin = glad_glBeginQuery;
+            real_end = glad_glEndQuery;
+            glad_glGetQueryiv = query;
+            glad_glBeginQuery = start_query;
+            glad_glEndQuery = end_query;
+            glad_glDrawArrays = count_marches;
+            real_result = glad_glGetQueryObjectuiv;
+            glad_glGetQueryObjectuiv = available;
+            glad_glGetQueryObjectui64v = elapsed;
+            timer_ready = true;
+            elapsed_ns = 250000;
+            reduced(s);
+            live_failures(s);
+            timing(s);
+            neighbour(s);
+            timer_ready = blocked = false;
+            LiveCell view;
+            view.data.set_volume_stride_override(1);
+            auto fig = build(s);
+            auto& fi = detail::FigureAccess::impl(*fig);
+            auto snap = fi.host_frame();
+            marches = 0;
+            const auto first = view.frame(*snap);
+            check(marches == 1, "volume: first live frame marches");
+            const auto second = view.frame(*snap);
+            check(marches == 1 && same_render(first, second), "volume: unchanged live cell restores without marching");
+            marches = 0;
+            const auto one = view.frame(*snap, false), two = view.frame(*snap, false);
+            check(marches == 2 && same_render(first, one) && same_render(first, two), "volume: both exports march");
+            view.hint = true;
+            const auto tooltip = view.frame(*snap);
+            view.hint = false;
+            check(render_differs(tooltip, first) && same_render(first, view.frame(*snap)) && marches == 2,
+                  "volume: a hint appears and vanishes over a kept picture");
+
+            const auto changed = [&](const FigureSnapshot& now, const std::string& name, const FigureLayout* fl = nullptr) {
+                LiveCell fresh;
+                fresh.w = view.w;
+                fresh.h = view.h;
+                fresh.scale = view.scale;
+                fresh.data.set_peel_layers_override(view.data.peel_layers_override());
+                const auto expected = fresh.frame(now, false, fl);
+                const auto before = marches;
+                const auto live = view.frame(now, true, fl);
+                const auto after = marches;
+                const auto kept = view.frame(now, true, fl);
+                check(after > before && marches == after && same_render(live, expected) && same_render(kept, expected),
+                      "volume: live miss then hit match fresh: " + name);
+            };
+            {
+                LiveCell failed;
+                glad_glCheckFramebufferStatus = no_picture;
+                refused = false;
+                const auto fallback = failed.frame(*snap);
+                glad_glCheckFramebufferStatus = original_status;
+                check(refused && !failed.data.kept_cells() && same_render(first, fallback),
+                      "volume: refused picture target falls back to an ordinary draw");
+                failed.data.set_volume_stride_override(1);
+                failed.frame(*snap);
+                refused = false;
+                failed.data.set_volume_stride_override(4);
+                glad_glCheckFramebufferStatus = no_picture;
+                const auto small_failure = failed.frame(fi.build_figure_snapshot());
+                glad_glCheckFramebufferStatus = original_status;
+                check(refused && failed.data.volume_stride() == 1 && !failed.data.volume_pending() &&
+                      same_render(first, small_failure), "volume: failed ray grid uses full resolution");
+                clock_supported = false;
+                LiveCell untimed;
+                const auto warm = fi.build_figure_snapshot();
+                untimed.frame(warm);
+                const bool moderate = untimed.data.volume_stride() == 2;
+                for (int i = 0; i < 129 && untimed.data.volume_pending(); ++i) untimed.frame(warm);
+                const auto before = marches;
+                check(moderate && !untimed.data.volume_pending() && same_render(first, untimed.frame(warm)) && marches == before,
+                      "volume: a zero-bit timer still permits refinement and reuse");
+                clock_supported = true;
+            }
+            {
+                LiveCell streamed;
+                auto movie = build(s);
+                auto& model = detail::FigureAccess::impl(*movie);
+                auto panel = movie->add_subplot3d(1, 1, 1);
+                timer_ready = true;
+                elapsed_ns = 250000;
+                streamed.frame(model.build_figure_snapshot());
+                const int cold = streamed.data.volume_stride();
+                panel->set_volume_data(0, s.field.values);
+                const auto still = model.build_figure_snapshot();
+                streamed.frame(still);
+                check(cold == 3 && streamed.data.volume_stride() == 1 && !streamed.data.volume_pending(),
+                      "volume: continuous uploads still learn the ray cost");
+                streamed.frame(still);
+                streamed.data.discard_pictures();
+                streamed.w += 10;
+                streamed.frame(still);
+                check(streamed.data.volume_stride() == 1, "volume: first resize after rest remembers cost per ray");
+                timer_ready = false;
+                elapsed_ns = 9000000;
+            }
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            fi.edit_box.update3d(snap->axes[0].slot.index, [&](AxesEdit3D& e) {
+                e.camera = Camera3D{.azimuth = 130, .elevation = 30};
+                e.camera_seen = snap->axes[0].snap3d()->camera_stamp;
+            });
+            snap = fi.host_frame();
+            changed(*snap, "panel orbit");
+            auto opts = ax->volume_options(0);
+            opts.cmap = Colormap::Hot;
+            fi.edit_box.update3d(snap->axes[0].slot.index, [&](AxesEdit3D& e) { e.volumes.push_back({0, opts}); });
+            snap = fi.host_frame();
+            changed(*snap, "pending panel appearance");
+            check(view.data.volume_uploads() == 1, "volume: hits leave the field resident for the next camera");
+            fi.apply_edits_and_publish();
+            const auto update = [&](const std::string& name) { changed(fi.build_figure_snapshot(), name); };
+            ax->set_view(32, 22);
+            update("camera setter");
+            ax->set_xlim(-0.8, 0.9);
+            update("limits");
+            ax->set_zscale(Scale::Symlog, {.linthresh = 0.1});
+            update("scale");
+            ax->set_axis_visible(true).grid(true);
+            update("axis visibility");
+            ax->set_box_style({.pane_color = Color::Red});
+            update("pane style");
+            fig->set_background(Color::Blue);
+            update("background");
+            fig->set_margins({.left = 41});
+            update("position");
+            auto values = s.field.values;
+            std::ranges::reverse(values);
+            ax->set_volume_data(0, values);
+            update("data");
+            opts.opacity = {{0, 0.08f}};
+            ax->set_volume_options(0, opts);
+            update("options");
+            auto plane = ax->plane(PlaneOrientation::YZ, 0, {.alpha = 0.6f});
+            plane->heatmap(std::vector<double>(4), {-1, 1}, {-1, 1}, 2, 2);
+            update("add plane");
+            plane->set_offset(-0.2);
+            update("plane position");
+            plane->set_heatmap_data(0, std::vector<double>{0, 1, 1, 0}, {-1, 1}, {-1, 1}, 2, 2);
+            update("plane data");
+            ax->set_zorder(plane->id(), 1);
+            update("zorder");
+            ax->remove_plane(plane->id());
+            update("removed object");
+            snap = fi.host_frame();
+            changed(*snap, "earlier published view");
+            view.w += 9;
+            changed(*snap, "window size");
+            view.scale = 1.5f;
+            changed(*snap, "display scale");
+            view.scale = 2;
+            changed(*snap, "supersample");
+            auto measure = measure_figure(*snap);
+            measure.cells.front().title += 22;
+            const auto layout = compute_figure_layout(*snap, measure, view.w, view.h);
+            changed(*snap, "refit without publication", &layout);
+            changed(*snap, "end refit");
+            view.data.set_peel_layers_override(-1);
+            if (!std::getenv("SEXTANT_PEEL_LAYERS")) changed(*snap, "peel setting");
+            auto unstamped = *snap;
+            unstamped.generation = 0;
+            marches = 0;
+            view.frame(unstamped);
+            view.frame(unstamped);
+            check(marches == 2 && !view.data.kept_cells(), "volume: no generation never hits");
+            update("restored generation");
+            ax->set_volume_visible(0, false);
+            view.frame(fi.build_figure_snapshot());
+            check(!view.data.kept_cells(), "volume: hiding releases the picture");
+            ax->set_volume_visible(0, true);
+            update("shown again");
+            ax->cla();
+            view.frame(fi.build_figure_snapshot());
+            check(!view.data.kept_cells(), "volume: clearing releases the picture");
+            const auto other = build(s);
+            changed(detail::FigureAccess::impl(*other).build_figure_snapshot(), "another figure");
+            auto mixed = Figure::create();
+            const auto& d = s.field;
+            mixed->add_subplot3d(1, 2, 2)->volume(d.x, d.y, d.z, d.values);
+            auto left = mixed->add_subplot3d(1, 2, 1);
+            left->surface(PlaneOrientation::XY, d.x, d.y, std::vector<double>(d.x.size() * d.y.size()));
+            changed(detail::FigureAccess::impl(*mixed).build_figure_snapshot(), "neighbour without a volume");
+            check(view.data.kept_cells() == 1 && !blocked, "volume: only one cell kept, no wait on a busy GPU timer");
+            outline(detail::FigureAccess::impl(*mixed).build_figure_snapshot());
+            auto linked = Figure::create({.subplot_col_gap = 8, .theme = PanelTheme::Dark});
+            auto a = linked->add_subplot(1, 3, 1);
+            linked->add_subplot(1, 3, 2)->sharex(*a);
+            linked->add_subplot3d(1, 3, 3)->volume(d.x, d.y, d.z, d.values);
+            changed(detail::FigureAccess::impl(*linked).build_figure_snapshot(), "dark panels and linked neighbours");
+            a->set_xlim(-500, 500);
+            const auto limits = detail::FigureAccess::impl(*linked).build_figure_snapshot();
+            const auto before_limits = marches;
+            const auto live = view.frame(limits);
+            const auto after_limits = marches;
+            check(before_limits == after_limits && same_render(live, view.frame(limits, false)),
+                  "volume: shared limits outside the cell do not invalidate it");
+            view.data.set_peel_layers_override(0);
+            slow_picture(view, s);
+            view.w = 127;
+            view.h = 111;
+            view.scale = 1.25f;
+            scene_order(bench, s, view);
+            check(!early_strip, "volume: no strip scissor while staging lookup tables");
+            check(glGetError() == GL_NO_ERROR, "volume: no GL errors after live reuse and strips");
+        }
+
+        void scene_order(Bench& bench, Scene s, LiveCell& strips) {
             const char* env = std::getenv("SEXTANT_PEEL_LAYERS");
             const bool peeling = !env || std::atoi(env) > 0;
+            bool exact_order = true;
+            const auto compare = [&](const std::string& name, const Scene& scene, double tolerance = 0.012) {
+                if (exact_order) bench.compare(name, scene, tolerance);
+                tiled(strips, scene, peeling ? bench.data.peel_layers_override() : -1, name);
+            };
+            tiled(strips, s, 0, "empty first peel");
+            tiled(strips, crowded(), 0, "batches");
             sorted_fallback(peeling);
             s.wall = 0.6f;
+            tiled(strips, s, -1, "whole objects");
             auto fig = build(s);
             int ink = 0;
             const double error = bench.error(bench.draw(*fig), *fig, s, ink);
@@ -400,55 +1175,58 @@ namespace lt {
             auto control = build(whole);
             check(bench.error(bench.draw(*control), *control, s, ink) > 0.06,
                   "volume: a whole-object draw fails the same surface oracle");
-            bench.compare("higher zorder ignores the surface depth", whole);
-            if (!peeling) return;
-            bench.data.set_peel_layers_override(1);
-            bench.compare("tail after the last allowed peel", s);
-            bench.data.set_peel_layers_override(-1);
-            check(bench.error(bench.draw(*fig), *fig, s, ink) > 0.06, "volume: force whole objects between two peels");
-            bench.data.set_peel_layers_override(1);
-            bench.compare("peeling resumes at the same size after whole objects", s);
+            compare("higher zorder ignores the surface depth", whole);
+            // Sorting is approximate, but every strip must still equal the untiled sorted draw.
+            exact_order = peeling;
+            if (peeling) bench.data.set_peel_layers_override(1);
+            compare("tail after the last allowed peel", s);
+            if (peeling) {
+                bench.data.set_peel_layers_override(-1);
+                check(bench.error(bench.draw(*fig), *fig, s, ink) > 0.06, "volume: force whole objects between two peels");
+                bench.data.set_peel_layers_override(1);
+            }
+            compare("peeling resumes at the same size after whole objects", s);
             check(glGetError() == GL_NO_ERROR, "volume: depth copy still valid after whole objects");
             s.wall = 0;
             s.plane = 0.55f;
             s.camera = {.azimuth = 28, .elevation = 17, .projection = Projection::Perspective, .fov = 60};
-            bench.compare("plane through material in perspective", s, 0.016);
-            bench.data.set_peel_layers_override(4);
+            compare("plane through material in perspective", s, 0.016);
+            if (peeling) bench.data.set_peel_layers_override(4);
             s.wall = 1;
-            bench.compare("peeled plane before an opaque blocker", s, 0.016);
+            compare("peeled plane before an opaque blocker", s, 0.016);
             s.wall = 0.45f;
-            bench.compare("material between plane and surface", s, 0.016);
+            compare("material between plane and surface", s, 0.016);
             s.extra.push_back({grid({-0.8, -0.61, 0.1, 1}, steps(1, -1, 6), {-1, 0, 1},
                                     [](double x, double y, double z) { return 1.1 + x * y + z * 0.15; }),
                                {.cmap = Colormap::Hot, .vmin = 0.2f, .vmax = 2, .norm = ColorNorm::log(),
                                 .opacity = {{0.1, 0.04f}, {2, 0.23f}}, .opacity_depth = 0.17f}});
-            bench.compare("overlapping grids cut by two layers", s, 0.02);
+            compare("overlapping grids cut by two layers", s, 0.02);
             s.wall = s.plane = 0;
-            bench.compare("overlapping grids without peels", s, 0.018);
+            compare("overlapping grids without peels", s, 0.018);
             s.opts.opacity = {{0, 1}};
-            bench.compare("solid material dominates a mixture", s, 0.025);
+            compare("solid material dominates a mixture", s, 0.025);
             bench.data.set_peel_layers_override(0);
 
             const std::vector<double> ends{-1, 1};
             const auto uniform = [&](double c) { return grid(ends, ends, ends, [=](double, double, double) { return c; }); };
             Scene dense{.field = uniform(0), .opts = {.cmap = Colormap::Gray, .vmax = 1, .opacity = {{0, 1}}}, .steps = 32};
             dense.extra.push_back({uniform(1), dense.opts});
-            bench.compare("two solid fields share the color", dense);
+            compare("two solid fields share the color", dense);
             std::swap(dense.field, dense.extra.front().field);
-            bench.compare("solid tie in reverse order", dense);
+            compare("solid tie in reverse order", dense);
             dense.opts.opacity = dense.extra.front().opts.opacity = {{0, 0.5f}};
             dense.opts.opacity_depth = 1e-35f;
             dense.extra.front().opts.opacity_depth = 1e-36f;
-            bench.compare("dense finite media keep their relative weights", dense);
+            compare("dense finite media keep their relative weights", dense);
 
             dense.opts.opacity_depth = 0.1f;
             dense.extra.front().opts.opacity_depth = std::numeric_limits<float>::max();
             std::swap(dense.field, dense.extra.front().field);
             dense.extra.front().field.x = {-2, 2}; // longest side times opacity depth exceeds float range
-            bench.compare("maximum opacity depth last", dense);
+            compare("maximum opacity depth last", dense);
             std::swap(dense.field, dense.extra.front().field);
             std::swap(dense.opts, dense.extra.front().opts);
-            bench.compare("maximum opacity depth first", dense);
+            compare("maximum opacity depth first", dense);
 
             Scene flush{.field = uniform(1), .opts = {.cmap = Colormap::Gray, .vmax = 1, .opacity = {{0, 1}}},
                         .camera = {.azimuth = 22, .elevation = 13, .fov = 60}, .plane = 0.55f, .steps = 64};
@@ -457,13 +1235,13 @@ namespace lt {
                 const std::string view = projection == Projection::Perspective ? "perspective" : "ortho";
                 for (double face : {-0.25, 0.4, 0.75}) {
                     flush.plane_x = flush.field.x.back() = face;
-                    bench.compare(view + " plane flush with solid face at " + std::to_string(face), flush);
+                    compare(view + " plane flush with solid face at " + std::to_string(face), flush);
                 }
                 Scene boundary = flush;
                 boundary.plane_x = 0.4;
                 boundary.field = grid({-1, boundary.plane_x, 1}, ends, ends,
                                       [](double x, double, double) { return x == 1 ? kNaN : 1.0; });
-                bench.compare(view + " plane between empty and solid cells", boundary);
+                compare(view + " plane between empty and solid cells", boundary);
                 // Renderers round the sheet's depth differently at each slope.
                 Scene turned = flush;
                 turned.plane_x = turned.field.x.back() = 0.4;
@@ -471,11 +1249,12 @@ namespace lt {
                     for (const double elevation : {-18.0, 8.0, 30.0}) {
                         turned.camera.azimuth = azimuth;
                         turned.camera.elevation = elevation;
-                        bench.compare(view + " flush plane seen from " + std::to_string(static_cast<int>(azimuth)) + ", " +
-                                      std::to_string(static_cast<int>(elevation)), turned);
+                        compare(view + " flush plane seen from " + std::to_string(static_cast<int>(azimuth)) + ", " +
+                                std::to_string(static_cast<int>(elevation)), turned);
                     }
             }
 
+            if (!peeling) return;
             Scene nine = crowded();
             auto many = build(nine);
             nine.opts.zorder = 1;
@@ -763,6 +1542,7 @@ namespace lt {
                 const auto partial = bench.live(*fig, *events);
                 bench.live(*fig, *events);
                 bench.live(*fig, *events);
+                check(!bench.data.kept_cells(), "volume: never keep a picture with a refused field");
                 check(texture_attempts == 2 && messages == 0 && warnings.empty() && same_render(partial, survivor),
                       "volume: export refusal does not block live; only one live attempt, other field drawn");
                 events->dispatch();
@@ -1027,7 +1807,8 @@ namespace lt {
             s = base;
             s.wall = 1;
             bench.compare("opaque sheet inside", s);
-            scene_order(bench, base);
+            controller();
+            keep_picture(bench, base);
 
             // Norms, with a curve whose bends fall inside cells.
             s = base;

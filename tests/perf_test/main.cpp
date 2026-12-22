@@ -1,19 +1,33 @@
 // sextant -- performance test harness: RAM for large datasets, live-window
 // smoothness, and the cost of supersampling and stroke expansion.
 //
-// Usage:  sextant_perf_test [all|ingest|snapshot|render|export|peel|svg3d|edit|interactive]
+// Usage:  sextant_perf_test [all|ingest|snapshot|render|export|peel|svg3d|polar|volume|edit|interactive]
 //         No argument prompts (falling back to "all" when stdin is closed).
 //         "all" runs only the automated sections.
 //
 // Method:
 //  - No savefig() in the render sections (each builds a ~200 ms headless
-//    context); render cost comes from a live window's frame_stats().
+//    context); render uses frame_stats(), volume times whole frames.
 //  - frame_stats() excludes the vsync swap, so ms/frame isn't clamped; the
 //    reported FPS is.
 //  - Warm-up frames (shader compile, atlas upload, etc.) are discarded.
 //  - Data uses a fixed seed.
 
 #include <sextant/sextant.h>
+
+#ifdef SEXTANT_PERF_INTERNAL
+#include "figure_impl.h"
+#include "render_frame.h"
+#include "renderer/gl_context.h"
+#include "renderer/render_device.h"
+#include "widgets/figure_window_shell.h"
+#include "window_broker.h"
+#include <glad/glad.h>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -1182,6 +1196,268 @@ namespace {
         }
         std::printf("  resident memory   : %.1f MB\n", resident_mb());
     }
+
+#ifdef SEXTANT_PERF_INTERNAL
+    // Volume: the same camera sequence on the plot FBO and in a window.
+    struct VolumeFields {
+        static constexpr int side = 256;
+        std::vector<double> grid, blob, noise;
+
+        VolumeFields() {
+            std::mt19937 rng(42);
+            grid.reserve(side);
+            blob.reserve(side * side * side);
+            noise.reserve(side * side * side);
+            for (int i = 0; i < side; ++i) grid.push_back(2.0 * i / (side - 1) - 1.0);
+            for (double x : grid) for (double y : grid) for (double z : grid) {
+                blob.push_back(std::exp(-3 * ((x - 0.2) * (x - 0.2) + y * y + (z + 0.1) * (z + 0.1))));
+                noise.push_back(static_cast<double>(rng()) / std::mt19937::max());
+            }
+        }
+    };
+
+    struct VolumeScene {
+        const char* name;
+        bool noise = false, faint = false, surface = false, pair = false;
+
+        void setup(sextant::Axes3D& ax, const VolumeFields& fields) const {
+            ax.cla().set_axis_visible(false).set_xlim(-1, 1).set_ylim(-1, 1).set_zlim(-1, 1).set_view(-59.5, 22);
+            sextant::VolumeOptions vo;
+            if (faint) vo.opacity = {{0, 0.002f}, {1, 0.01f}};
+            const auto& g = fields.grid;
+            ax.volume(g, g, g, noise ? fields.noise : fields.blob, vo);
+            if (surface) {
+                const std::vector<double> ends{-0.9, 0.9}, heights{-0.4, 0.1, 0.2, 0.4};
+                ax.surface(sextant::PlaneOrientation::XY, ends, ends, heights, {.alpha = 0.45f});
+            }
+            if (pair) {
+                const std::vector<double> reversed(g.rbegin(), g.rend());
+                ax.volume(reversed, g, g, fields.blob, {.cmap = sextant::Colormap::Plasma});
+            }
+        }
+    };
+
+    struct VolumeTimes {
+        std::vector<double> elapsed, finish, strides;
+
+        double report(const char* name, int ss, double total, bool live) {
+            const auto median = [](std::vector<double>& v) {
+                std::sort(v.begin(), v.end());
+                return 0.5 * (v[(v.size() - 1) / 2] + v[v.size() / 2]);
+            };
+            const auto n = elapsed.size();
+            const double mid = median(elapsed), p95 = elapsed[n - 1 - n / 20];
+            const double mean = total / static_cast<double>(n);
+            const auto verdict = [](double ms, double goal) { return ms <= goal ? "pass" : "miss"; };
+            std::printf("%-19s %2d %5zu %9.2f %9.2f %8.2f %8.2f  %s/%s  %s/%s",
+                        name, ss, n, mid, p95, mean, 1000.0 / mean,
+                        verdict(mean, 16.7), verdict(p95, 16.7), verdict(mean, 33.3), verdict(p95, 33.3));
+            if (strides.empty()) std::printf("     -");
+            else std::printf(" %5.1f", median(strides));
+            if (!live) std::printf(" %9.2f", median(finish));
+            std::printf("\n");
+            return mid;
+        }
+    };
+
+    void volume_frames(sextant::GLContext& ctx, const VolumeFields& fields, bool live,
+                       Clock::time_point deadline) {
+        using namespace sextant;
+        FigureOptions opts;
+        opts.width = 800;
+        opts.height = 600;
+        opts.vsync = false;
+        RenderDevice dev;
+        PlotFbo fbo;
+        std::optional<FigureWindowShell> shell;
+        std::optional<DataRenderer> offscreen;
+        if (!live) offscreen.emplace();
+        std::printf("\n%s: %s, framebuffer %dx%d\n", live ? "Live" : "Offscreen",
+                    reinterpret_cast<const char*>(glGetString(GL_RENDERER)), ctx.width(), ctx.height());
+        std::printf("scene               SS     N    median       p95     mean      FPS  16.7 m/95  33.3 m/95   n50%s\n",
+                    live ? "" : "  finish50");
+
+        const VolumeScene scenes[] = {
+            {.name = "blob"}, {.name = "blob faint", .faint = true}, {.name = "noise", .noise = true},
+            {.name = "noise faint", .noise = true, .faint = true}, {.name = "blob + surface", .surface = true},
+            {.name = "two blobs", .pair = true}
+        };
+        const int normal = opts.supersample;
+        for (int ss : {normal, 1}) {
+            const bool baseline = ss == normal;
+            opts.supersample = ss;
+            if (live) shell.emplace(ctx, opts);
+            else {
+                fbo.ensure_size(opts.width, opts.height, ss);
+                offscreen->set_volume_supersample(ss);
+            }
+            auto& data = live ? shell->view().data_renderer() : *offscreen;
+            const auto fig = Figure::create(opts);
+            auto& impl = detail::FigureAccess::impl(*fig);
+            auto& state = impl.window_state;
+            state.shell.cosmetic_visible = state.shell.data_visible = false;
+            state.plot.hints_enabled = false;
+            state.plot.events = impl.events.get();
+            const auto ax = fig->add_subplot3d(1, 1, 1);
+            std::shared_ptr<const FigureSnapshot> snap;
+            const auto draw = [&](bool changed) {
+                if (Clock::now() >= deadline) throw std::runtime_error("volume time limit reached");
+                if (changed) {
+                    impl.apply_edits_and_publish();
+                    snap = impl.host_frame();
+                }
+                if (live) {
+                    pump_windows(0.0);
+                    ctx.poll_events();
+                    if (ctx.should_close()) throw std::runtime_error("volume window closed");
+                    shell->begin_frame(ctx);
+                    platform::GLContextLock lock;
+                    shell->frame(ctx, dev, *snap, impl.edit_box, state);
+                    ctx.swap_buffers();
+                } else {
+                    fbo.bind();
+                    render_frame(dev, data, *snap, opts.width, opts.height, static_cast<float>(ss),
+                                 nullptr, nullptr, state.plot.events);
+                    fbo.resolve();
+                }
+            };
+            const auto one = [&](bool changed = true) {
+                const auto start = Clock::now();
+                draw(changed);
+                glFinish();
+                return ms_since(start);
+            };
+            enum class Motion { Turn, Still, Redraw, Upload, Empty };
+            constexpr int upload_stride = 4;
+            const auto sample = [&](const char* name, Motion motion, double budget) {
+                const auto before = data.volume_uploads();
+                VolumeTimes times;
+                const bool turning = motion == Motion::Turn || motion == Motion::Empty;
+                const auto start = Clock::now();
+                auto last = start;
+                do {
+                    last = Clock::now();
+                    if (turning)
+                        ax->set_view(-59.5 + 5.0 * static_cast<double>(times.elapsed.size()), 22.0);
+                    if (motion == Motion::Upload) ax->set_volume_data(0, fields.blob);
+                    draw(motion != Motion::Still);
+                    if (!live || !turning) {
+                        const auto submitted = Clock::now();
+                        glFinish();
+                        if (!live) times.finish.push_back(ms_since(submitted));
+                    }
+                    times.elapsed.push_back(ms_since(last));
+                    // Hits and refinement strips report stride 1, not a fresh reduced draw.
+                    if ((motion == Motion::Redraw || motion == Motion::Upload) &&
+                        (data.volume_stride() != upload_stride || !data.volume_pending()))
+                        throw std::runtime_error("expected fixed-stride volume redraw");
+                    if (motion != Motion::Empty) times.strides.push_back(data.volume_stride());
+                } while (times.elapsed.size() < 5 || ms_since(start) < budget);
+                glFinish();
+                const double total = ms_since(start);
+                double sharp = ms_since(last), longest = sharp;
+                int frames = 1;
+                // Refine the last published view outside the throughput sample.
+                while (data.volume_pending()) {
+                    longest = std::max(longest, one(false));
+                    sharp = ms_since(last);
+                    ++frames;
+                }
+                const auto expected = motion == Motion::Upload ? times.elapsed.size() : 0;
+                if (data.volume_uploads() - before != expected) throw std::runtime_error("unexpected volume uploads");
+                const double mid = times.report(name, ss, total, live);
+                if (motion == Motion::Turn || motion == Motion::Upload)
+                    std::printf("  sharp after change %8.2f ms, longest %8.2f ms (%d frames incl. change)\n",
+                                sharp, longest, frames);
+                return mid;
+            };
+
+            ax->set_axis_visible(false);
+            one();
+            one();
+            if (live)
+                std::printf("  plot %dx%d pixels\n", state.plot.live_plot_fb_w.load(), state.plot.live_plot_fb_h.load());
+            if (baseline) {
+                sample("empty control", Motion::Empty, 500);
+                // Trigger both lazy programs before any large field upload.
+                ax->set_view(-59.5, 22);
+                const std::vector<double> ends{-1, 1}, tiny(8, 0.5);
+                for (int count : {1, 2}) {
+                    ax->volume(ends, ends, ends, tiny, {.vmax = 1});
+                    const double cold = one();
+                    std::printf("  shader x%d first %8.2f ms, repeat %8.2f ms (2^3)\n", count, cold, one());
+                }
+            }
+            const auto count = baseline ? std::size(scenes) : 1u;
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto& scene = scenes[i];
+                scene.setup(*ax, fields);
+                const auto before = data.volume_uploads();
+                const double first = one();
+                if (data.volume_uploads() - before != (scene.pair ? 2u : 1u))
+                    throw std::runtime_error("missing first volume upload");
+                const double warm = one();
+                if (baseline && i == 0) {
+                    std::printf("  first 256^3 upload + draw %8.2f ms, repeat %8.2f ms\n", first, warm);
+                    while (data.volume_pending()) one(false);
+                    if (data.kept_cells() != 1) throw std::runtime_error("missing kept volume");
+                    sample("still blob", Motion::Still, 1000);
+                    data.set_volume_stride_override(upload_stride);
+                    data.set_volume_redraw_on_publish(true);
+                    const double redraw = sample("redraw blob", Motion::Redraw, 2000);
+                    const double update = sample("set_volume_data", Motion::Upload, 2000);
+                    data.set_volume_redraw_on_publish(false);
+                    data.set_volume_stride_override(0);
+                    std::printf("  upload incl. setter: update minus redraw (medians) %8.2f ms\n", update - redraw);
+                }
+                sample(scene.name, Motion::Turn, 3000);
+                if (baseline && i == 0) {
+                    data.set_volume_stride_override(1);
+                    sample("blob full", Motion::Turn, 3000);
+                    data.set_volume_stride_override(0);
+                }
+            }
+            if (normal == 1) break;
+        }
+    }
+
+    void bench_volume() {
+        std::printf("\n=== Volume: 256^3, 800x600, 5 degrees/frame, elevation 22, default SS %d ===\n",
+                    sextant::FigureOptions{}.supersample);
+        std::printf("ms including camera + publish + draw. Offscreen: plot FBO + resolve + glFinish each frame\n"
+                    "(finish50 = median wait in glFinish). Live: window shell + swap, vsync off, GPU drained\n"
+                    "at batch boundaries; still/redraw/update, sharp and first-use finish each frame in both modes.\n"
+                    "Still: restore kept pixels, no publish. Redraw: publish unchanged data at the update stride.\n"
+                    "n50: median ray stride before refinement.\n"
+                    "Sharp: last change through GPU completion, including any queued live frames.\n"
+                    "First use includes compile/link (driver cache may be warm). Update includes the setter.\n"
+                    "Faint: alpha 0.002 to 0.01. Turning volumes: 3 seconds each, at least 5 frames.\n"
+                    "FPS = frames/wall second; pass/miss pairs are mean/p95 vs each ms budget.\n");
+        const auto deadline = Clock::now() + std::chrono::seconds(150);
+        const VolumeFields fields;
+        for (bool live : {false, true}) {
+#if defined(__linux__)
+            // The window broker uses X11, including on Wayland.
+            const char* display = std::getenv("DISPLAY");
+            if (live && (!display || !*display)) {
+                std::printf("Live skipped: no DISPLAY\n");
+                return;
+            }
+#endif
+            std::optional<sextant::GLContext> ctx;
+            try {
+                ctx.emplace(sextant::GLContextOptions{.width = 800, .height = 600, .title = "Volume speed",
+                    .visible = live, .resizable = false, .vsync = false, .headless = !live});
+            } catch (const std::exception& e) {
+                if (!live) throw;
+                std::printf("Live skipped: %s\n", e.what());
+                return;
+            }
+            volume_frames(*ctx, fields, live, deadline);
+        }
+    }
+#endif
+
     // ---------------------------------------------------------------------------
     // Polar axes: live frames, still and while the axes turn
     // ---------------------------------------------------------------------------
@@ -1262,7 +1538,7 @@ int main(int argc, char** argv) {
     } else {
         which = prompt_choice(
             "Which test?",
-            {"all", "ingest", "snapshot", "render", "export", "peel", "svg3d", "polar", "edit", "interactive"},
+            {"all", "ingest", "snapshot", "render", "export", "peel", "svg3d", "polar", "volume", "edit", "interactive"},
             "all");
         std::printf("\n");
     }
@@ -1278,14 +1554,27 @@ int main(int argc, char** argv) {
     if (all || which == "peel") bench_peel();
     if (all || which == "svg3d") bench_newell();
     if (all || which == "polar") bench_polar();
+    if (all || which == "volume") {
+#ifdef SEXTANT_PERF_INTERNAL
+        try {
+            bench_volume();
+        } catch (const std::exception& e) {
+            std::printf("volume failed: %s\n", e.what());
+            return 1;
+        }
+#else
+        std::printf("volume needs a build with sextant_static\n");
+        if (!all) return 1;
+#endif
+    }
     if (which == "edit") bench_edit();
     if (which == "interactive") bench_interactive();
 
     if (!all && which != "ingest" && which != "snapshot" && which != "render"
         && which != "export" && which != "peel" && which != "svg3d" && which != "polar"
-        && which != "edit" && which != "interactive") {
+        && which != "volume" && which != "edit" && which != "interactive") {
         std::printf("unknown test '%s'\n", which.c_str());
-        std::printf("usage: sextant_perf_test [all|ingest|snapshot|render|export|peel|svg3d|polar|edit|interactive]\n");
+        std::printf("usage: sextant_perf_test [all|ingest|snapshot|render|export|peel|svg3d|polar|volume|edit|interactive]\n");
         return 1;
     }
 
