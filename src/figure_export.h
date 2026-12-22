@@ -35,7 +35,8 @@ void export_figure_png(RenderDevice& dev, DataRenderer& data,
 
 class Projector3D;
 // The caller owns the GL context. No provider (or an empty result) means
-// vector fallback. Handles are in snapshot order, for resolving builder rules.
+// vector fallback unless a visible volume requires raster output. Handles
+// are in snapshot order, for resolving builder rules.
 struct SvgRasterContext {
     float dpi = 96.0f;
     std::vector<const Axes3D*> axes{};

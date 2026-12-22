@@ -1032,6 +1032,9 @@ namespace sextant {
         // conditions as isosurface(); also throws unless `opts.opacity` is finite,
         // strictly increasing in value and in 0..1 in alpha, and `opts.opacity_depth`
         // is finite and > 0. A NaN empties the cells it touches.
+        // SVG requires a raster group for a visible volume. Export throws
+        // std::invalid_argument if its group is vector (use raster_res() to
+        // override vectorize()), std::runtime_error if rasterization is unavailable.
         Axes3D& volume(std::span<const double> x, std::span<const double> y,
                        std::span<const double> z, std::span<const double> values,
                        VolumeOptions opts = {});

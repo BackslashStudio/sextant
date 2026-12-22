@@ -26,10 +26,10 @@ namespace sextant {
     std::vector<VolumePiece> volume_pieces(std::span<const double> axis, double lo, double hi,
                                            double side, const AxisScale& scale);
 
-    // The drawn length of the whole axis, limits not applied (a log axis: from
-    // its smallest sample above 0).
-    double volume_extent(std::span<const double> axis, double lo, double hi, double side,
-                         const AxisScale& scale);
+    // Longest drawn side before clipping, or zero if the grid misses the view.
+    // SVG needs the same visibility test as the ray marcher, without GL.
+    struct Transform3D;
+    double visible_volume_extent(const VolumePlot& v, const Transform3D& tf);
 
     // Only changed axes need storage. Stream the samples twice on upload
     // (range, then encoding) rather than keeping a second field of doubles.

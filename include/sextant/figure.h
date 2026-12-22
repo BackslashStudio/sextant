@@ -139,6 +139,9 @@ namespace sextant {
         PlaneImage plane_image = PlaneImage::Warped;
 
         // Use Newell ordering with polygon splits instead of an image.
+        // If a visible volume's group resolves to vector, the export (not this
+        // call) throws std::invalid_argument. Keep just that group raster with
+        // opts.vectorize().raster_res(ax, zorder, dpi).
         SvgExportOptions& vectorize() { return add({}, {}, 0); }
         SvgExportOptions& vectorize(const std::shared_ptr<Axes3D>& ax) { return add(ax, {}, 0); }
         SvgExportOptions& vectorize(const std::shared_ptr<Axes3D>& ax, int zorder) {
@@ -181,7 +184,7 @@ namespace sextant {
         std::size_t splits = 0;
         std::size_t tests = 0;
         std::string warning;
-        bool raster_fallback = false; // GL unavailable or plane target failed: all groups vector
+        bool raster_fallback = false; // rasterization failed: all groups vector (no visible volumes)
     };
 
     // PNG: translucent geometry is depth-peeled front to back.
@@ -372,10 +375,15 @@ namespace sextant {
 
         // Headless file output; format from the extension, default options. Use
         // savefig_svg() to get the SvgSaveReport (its warning also goes through
-        // set_message_handler(), stderr by default).
+        // set_message_handler(), stderr by default). For SVG, the same volume
+        // restrictions as savefig_svg() apply.
         void savefig(std::string_view path);
 
         // Per-format output with options. width/height <= 0 use the Figure's size.
+        // SVG throws std::invalid_argument if a visible volume's zorder group
+        // is vector. With a visible volume, unavailable GL or a failed raster
+        // target throws std::runtime_error instead of falling back to vector.
+        // Neither error creates or overwrites the file.
         SvgSaveReport savefig_svg(std::string_view path, const SvgExportOptions& opts = {},
                                   int width = 0, int height = 0);
 
@@ -391,6 +399,8 @@ namespace sextant {
         std::vector<std::uint8_t> render_png(PngExportOptions opts = {},
                                              int width = 0, int height = 0);
 
+        // Same volume errors as savefig_svg(): std::invalid_argument for a
+        // vector group, std::runtime_error if rasterization is unavailable.
         SvgRender render_svg(const SvgExportOptions& opts = {}, int width = 0, int height = 0);
 
         RgbaImage render_rgba(PngExportOptions opts = {}, int width = 0, int height = 0);

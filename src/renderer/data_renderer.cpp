@@ -4206,27 +4206,13 @@ void main() {
         }
     }
 
-    // Shader preflight needs only the visible count. Use the original axes:
-    // a log axis's first positive sample may be inside an averaged block.
+    // Shader preflight needs only the visible count.
     std::vector<DataRenderer::VolumeItem> DataRenderer::visible_volumes(
             const std::vector<VolumePlot>& volumes, const Projector3D& proj, std::span<const std::size_t> order) {
-        const Transform3D& tf = proj.transform();
-        const double sides[3] = {tf.aspect.x, tf.aspect.y, tf.aspect.z};
         std::vector<VolumeItem> items;
         for (const auto i : order) {
             const VolumePlot& v = volumes[i];
-            const CowVec<double>* axes[3] = {&v.x, &v.y, &v.z};
-            const auto outside = [&](int a) {
-                const auto& axis = axes[a]->get();
-                const double span = tf.scale(a).fwd(tf.high(a)) - tf.scale(a).fwd(tf.low(a));
-                return !std::isfinite(span) || span == 0.0 ||
-                       std::max(axis.front(), axis.back()) <= tf.low(a) ||
-                       std::min(axis.front(), axis.back()) >= tf.high(a);
-            };
-            if (outside(0) || outside(1) || outside(2)) continue;
-            double extent = 0.0;
-            for (int a = 0; a < 3; ++a)
-                extent = std::max(extent, volume_extent(axes[a]->get(), tf.low(a), tf.high(a), sides[a], tf.scale(a)));
+            const double extent = visible_volume_extent(v, proj.transform());
             if (extent > 0.0) items.push_back({.plot = &v, .extent = extent});
         }
         return items;

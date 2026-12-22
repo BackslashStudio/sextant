@@ -9,6 +9,7 @@
 #include "renderer/figure_layout.h"
 #include "renderer/box3d.h"
 #include "renderer/surface.h"
+#include "renderer/volume.h"
 #include "output/file_write.h"
 #include "output/png_writer.h"
 #include "output/svg_writer.h"
@@ -118,10 +119,38 @@ struct SvgGroup {
     RenderSnapshot3D data;
 };
 
+using SvgGroups = std::map<int, SvgGroup>;
+
+// Volumes have no vector representation. Resolve them before asking for GL,
+// using the whole scene's limits even when other groups will be vector.
+SvgGroups volume_groups(const FigureAxesSnapshot& cell, std::size_t i, const Transform3D& tf,
+                        const SvgModes& modes) {
+    SvgGroups groups;
+    const auto& scene = *cell.snap3d();
+    for (const auto& v : scene.volumes) {
+        if (!object_shown(v) || visible_volume_extent(v, tf) <= 0.0) continue;
+        const int z = v.opts.zorder;
+        const auto mode = modes.resolve(i, z);
+        if (mode.vector) {
+            auto where = "subplot " + std::to_string(cell.slot.index);
+            if (!scene.title.empty()) {
+                where += " (" + scene.title + ")";
+                std::ranges::replace(where, '\0', ' '); // what() is NUL-terminated
+            }
+            throw std::invalid_argument("SVG: " + where + ", zorder " + std::to_string(z) +
+                " contains a volume, which cannot be vectorized. Turn off Vectorize 3D data or use "
+                "opts.raster_res(ax, " + std::to_string(z) + ", dpi).");
+        }
+        auto& group = groups[z];
+        group.dpi = mode.dpi;
+        group.data.volumes.push_back(v);
+    }
+    return groups;
+}
+
 // Leave the original vector path (including its plot indices) untouched when
 // all groups are vector or GL is unavailable. A mixed scene needs only its
 // vector plots in the painter, never a polygon per cell of a raster mesh.
-using SvgGroups = std::map<int, SvgGroup>;
 std::optional<RenderSnapshot3D> partition_groups(const RenderSnapshot3D& scene, std::size_t i,
                                                const SvgModes& modes, SvgGroups& groups) {
     const auto visit = [&](auto f) {
@@ -130,7 +159,6 @@ std::optional<RenderSnapshot3D> partition_groups(const RenderSnapshot3D& scene, 
         f(&RenderSnapshot3D::surface_tri);
         f(&RenderSnapshot3D::isosurfaces);
         f(&RenderSnapshot3D::isosurface_tets);
-        f(&RenderSnapshot3D::volumes);
         f(&RenderSnapshot3D::scatter3d);
         f(&RenderSnapshot3D::lines3d);
         f(&RenderSnapshot3D::quivers3d);
@@ -294,6 +322,7 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
     fd.suptitle_opts = fsnap.suptitle_opts;
     fd.axes.reserve(fsnap.axes.size());
     std::map<std::size_t, SvgGroups> pending;
+    bool has_volume = false;
     // Mesh and line gradients borrow their norms until svg_document().
     // Keep mixed scenes at stable addresses, and their levels available
     // to other draws for the lifetime of this export.
@@ -309,8 +338,9 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
         if (const RenderSnapshot3D* s3 = fsnap.axes[i].snap3d()) {
             // Same plan_box3d() call as render_frame(), so both outputs agree.
             const Box3DLayout& b = *sd.layout.box3d;
+            auto groups = volume_groups(fsnap.axes[i], i, b.proj.transform(), modes);
+            has_volume |= !groups.empty();
             sd.box3d           = plan_box3d(b.proj, *s3, b.xticks, b.yticks, b.zticks, b.minors);
-            SvgGroups groups;
             auto vectors = force_vector ? std::nullopt : partition_groups(*s3, i, modes, groups);
             if (!groups.empty()) pending.emplace(i, std::move(groups));
             const auto& v = vectors ? vector_scenes.emplace_back(std::move(*vectors)) : *s3;
@@ -493,7 +523,13 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
         else if (raster.draw) draw_all([&](const auto& group, const auto& proj, float dpi, bool) {
             return raster.draw(group, proj, dpi);
         });
-        if (!pending.empty()) return std::nullopt;
+        if (!pending.empty()) {
+            // A retry replaces the entire document, even groups already drawn.
+            if (has_volume)
+                throw std::runtime_error("SVG: GL rasterization failed or is unavailable; "
+                                         "a volume cannot be exported as vector data.");
+            return std::nullopt;
+        }
     }
     return svg_document(fd);
 }

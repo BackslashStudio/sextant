@@ -817,9 +817,126 @@ namespace lt {
               "SVG: mixed vector mesh keeps the all-vector boundary colours and stops");
     }
 
+    static void volume_svg() {
+        using namespace sextant;
+        auto fig = Figure::create({.width = 500, .height = 240});
+        auto ax = fig->add_subplot3d(1, 2, 2); // first axes, second subplot
+        const std::vector<double> u{1, 0};
+        ax->set_title("Density").set_axis_visible(false).set_xlim(0, 1);
+        ax->volume(u, u, u, std::vector<double>(8, 1), {.opacity = {{1, 0.5f}}, .zorder = -3});
+        ax->scatter3d(u, u, u, {.color = Color{1, 0, 0, 1}});
+        const auto snap = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+        const auto explains = [](std::string_view text) {
+            return text.find("subplot 2") != text.npos && text.find("Density") != text.npos &&
+                   text.find("zorder -3") != text.npos && text.find("volume") != text.npos &&
+                   text.find("raster_res") != text.npos;
+        };
+        const auto invalid = [&](auto f) {
+            try { f(); } catch (const std::invalid_argument& e) { return explains(e.what()); }
+            return false;
+        };
+        const auto unavailable = [](auto f) {
+            try { f(); } catch (const std::runtime_error& e) {
+                return std::string_view(e.what()).find("volume") != std::string_view::npos;
+            }
+            return false;
+        };
+        const auto all = SvgExportOptions{}.vectorize();
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::string path = "volume_error_" + std::to_string(stamp) + ".svg";
+        check(invalid([&] { fig->savefig_svg(path, all); }) && !std::filesystem::exists(path),
+              "SVG: vectorizing a volume identifies its subplot, title, zorder and fix before creating a file");
+        { std::ofstream(path) << "original"; }
+        const auto axes = SvgExportOptions{}.vectorize(ax).raster_res(96);
+        const bool refused = invalid([&] { fig->savefig_svg(path, axes); });
+        {
+            std::ifstream in(path);
+            check(refused && std::string(std::istreambuf_iterator<char>(in), {}) == "original",
+                  "SVG: an axes vector rule wins over a figure raster rule and leaves an existing file intact");
+        }
+        std::filesystem::remove(path);
+        auto mixed = SvgExportOptions{}.vectorize().raster_res(ax, -3, 96);
+        // Use the window's renderer: the shader rejection test needs a cold
+        // volume program in the persistent headless context.
+        fig->show(false);
+        const auto doc = fig->render_svg(mixed);
+        const auto img = svg_image(doc.svg);
+        bool ink = false;
+        for (std::size_t i = 3; i < img.pixels.size(); i += 4) ink |= img.pixels[i] > 0;
+        mixed.vectorize(ax, -3).raster_res(ax, 96);
+        check(ink && doc.svg.find("<image ") < doc.svg.find("rgb(255,0,0)") &&
+              doc.svg.find("rgb(255,0,0)") != std::string::npos &&
+              invalid([&] { fig->render_svg(mixed); }),
+              "SVG: raster_res preserves the volume under vector markers until a later group rule overrides it");
+        fig->close();
+
+        const auto allows_vector = [&] {
+            const auto shot = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+            SvgSaveReport report;
+            const auto fallback = render_figure_svg(shot, 500, 240, {}, &report);
+            return report.raster_fallback && !fallback.empty() && fallback == fig->render_svg(all).svg;
+        };
+        ax->set_volume_visible(0, false);
+        const bool hidden = allows_vector();
+        ax->set_volume_visible(0, true).set_xlim(1, 2);
+        const bool clipped = allows_vector();
+        ax->set_xlim(0.9, 2);
+        check(hidden && clipped && invalid([&] { fig->render_svg(all); }),
+              "SVG: hidden and fully clipped volumes allow vector fallback; partial overlap rejects vector output");
+
+        ax->set_title(std::string_view("Density\0field", 13));
+        check(invalid([&] { fig->render_svg(all); }), "SVG: a NUL in the title cannot cut off the volume remedy");
+        ax->set_title("Density");
+
+        SvgRasterContext missing;
+        missing.axes = {ax.get()};
+        int requests = 0;
+        missing.batch = [&](const SvgRasterContext::Batch&) { ++requests; };
+        check(invalid([&] { render_figure_svg(snap, 500, 240, mixed, nullptr, nullptr, missing); }) && requests == 0,
+              "SVG: a bad group rule fails before requesting GL for other groups");
+        requests = 0;
+        check(unavailable([&] { export_figure_svg(snap, path, 500, 240, {}, nullptr, nullptr, missing); }) &&
+              requests == 1 && !std::filesystem::exists(path),
+              "SVG: no GL means a runtime error, not a file without the volume");
+        std::filesystem::remove(path);
+
+        GLContext ctx({.width = 16, .height = 16, .title = "volume", .visible = false});
+        RenderDevice dev;
+        DataRenderer renderer;
+        const SaveRequest req{.path = path, .width = 500, .height = 240, .vectorize = true};
+        const auto saved = perform_save(dev, renderer, snap, req, nullptr, 1, 1.0f);
+        check(!saved.written && explains(saved.warning) && !std::filesystem::exists(path),
+              "SVG: the Save dialog gets a failed save and the volume diagnostic");
+        std::filesystem::remove(path);
+        SvgRasterContext provider;
+        int draws = 0;
+        provider.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
+            ++draws;
+            // A peel accumulation target also has no depth attachment. Only
+            // inject the plane fault once the volume group has succeeded.
+            if (!group.planes.empty()) {
+                const TargetFault fault(Fault::Plane);
+                return render_svg_group(renderer, group, proj, dpi, 1);
+            }
+            return render_svg_group(renderer, group, proj, dpi, 1);
+        };
+        const char* layers = std::getenv("SEXTANT_PEEL_LAYERS");
+        if (!layers || std::atoi(layers) != 0) {
+            const TargetFault fault(Fault::Peel);
+            check(unavailable([&] { render_figure_svg(snap, 500, 240, {}, nullptr, nullptr, provider); }) &&
+                  peel_checks > 0, "SVG: failed peel targets cannot trigger vector fallback with a volume");
+        }
+        ax->set_xlim(0, 1).plane(PlaneOrientation::XY, 0)->heatmap(std::vector<double>(4, 1), {0, 1}, {0, 1}, 2, 2);
+        const auto sheet = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+        draws = 0;
+        check(unavailable([&] { render_figure_svg(sheet, 500, 240, {}, nullptr, nullptr, provider); }) && draws == 2,
+              "SVG: a later plane failure must not discard an already rendered volume");
+    }
+
     void test_svg_modes() {
         using namespace sextant;
         isosurface_svg();
+        volume_svg();
         auto fig = Figure::create({.width = 240, .height = 180, .dpi = 144,
                                    .margins = {0, 0, 0, 0}, .background = {0, 0, 0, 0}});
         auto ax = fig->add_subplot3d(1, 1, 1);

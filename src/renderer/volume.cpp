@@ -1,4 +1,5 @@
 #include "renderer/volume.h"
+#include "coord_transform3d.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -55,8 +56,9 @@ namespace sextant {
         return out;
     }
 
-    double volume_extent(std::span<const double> axis, double lo, double hi, double side,
-                         const AxisScale& scale) {
+    // Whole axis, starting at the smallest positive sample on a log scale.
+    static double volume_extent(std::span<const double> axis, double lo, double hi, double side,
+                                const AxisScale& scale) {
         const double span = scale.fwd(hi) - scale.fwd(lo);
         double first = 0.0, last = 0.0;
         bool any = false;
@@ -68,6 +70,24 @@ namespace sextant {
         }
         if (!any || span == 0.0) return 0.0;
         return std::abs((scale.fwd(last) - scale.fwd(first)) / span * side);
+    }
+
+    double visible_volume_extent(const VolumePlot& v, const Transform3D& tf) {
+        // Reject before scanning. Use the original axes: the first positive
+        // sample on a log axis may be inside an averaged block.
+        const CowVec<double>* axes[3] = {&v.x, &v.y, &v.z};
+        for (int a = 0; a < 3; ++a) {
+            const auto& axis = axes[a]->get();
+            const double span = tf.scale(a).fwd(tf.high(a)) - tf.scale(a).fwd(tf.low(a));
+            if (!std::isfinite(span) || span == 0.0 ||
+                std::max(axis.front(), axis.back()) <= tf.low(a) ||
+                std::min(axis.front(), axis.back()) >= tf.high(a)) return 0.0;
+        }
+        const double sides[3] = {tf.aspect.x, tf.aspect.y, tf.aspect.z};
+        double extent = 0.0;
+        for (int a = 0; a < 3; ++a)
+            extent = std::max(extent, volume_extent(axes[a]->get(), tf.low(a), tf.high(a), sides[a], tf.scale(a)));
+        return extent;
     }
 
     namespace {
