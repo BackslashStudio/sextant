@@ -5,6 +5,7 @@
 #include "bar3d.h"
 #include "surface.h"
 #include "surface_tri.h"
+#include "volume.h"
 #include "scatter3d.h"
 #include "line3d.h"
 #include "error_bar3d.h"
@@ -32,7 +33,9 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
+#include <utility>
 
 namespace sextant {
     using namespace data_gl;
@@ -424,6 +427,206 @@ void main() {
     gl_Position = vec4(aNdc, 0.0, 1.0);
     vOrigin = aOrigin;
     vDir    = aDir;
+}
+)";
+
+    // ---------------------------------------------------------------------------
+    // Volumes
+    // ---------------------------------------------------------------------------
+    // The pixel's ray (k_plane_comp_vert) walks the grid cell by cell: uPieces
+    // holds each axis as pieces in box space (VolumePiece, two rows per axis), so
+    // uneven and scaled axes and empty cells are exact. Inside a cell the value is
+    // trilinear in data space, sampled finely enough to see the opacity curve bend.
+    // uExact: eight fetches, since hardware filtering has only 1/256-cell steps.
+    static constexpr char k_volume_frag[] = R"(
+#version 410 core
+in vec3 vOrigin;
+in vec3 vDir;
+uniform sampler3D uField;       // r: stored value, g: 1 where the cell above the sample is whole
+uniform sampler2D uDepth;
+uniform sampler2D uPieces;
+uniform sampler2D uCurve;       // row 0: (q, alpha), row 1: (boundary, colormap position)
+uniform sampler2D uCmap;
+uniform mat4  uClip;
+uniform float uNear;
+uniform bool  uHasDepth;
+uniform ivec2 uDepthOrg;
+uniform vec3  uBoxLo;
+uniform vec3  uBoxHi;
+uniform ivec3 uPiecesN;
+uniform vec3  uSize;
+uniform bool  uExact;
+uniform bool  uGaps;
+uniform int   uNorm;            // VolumeTransfer::norm
+uniform vec3  uN;               // linear, log: slope, offset (log: + the value's offset); two-slope: min, centre, max
+uniform int   uCurveN;
+uniform int   uBandsN;
+uniform float uStep;
+uniform float uMinLen;
+uniform float uDepthLen;
+uniform float uAlpha;
+uniform bool  uCyclic;
+out vec4 FragColor;
+
+ivec3 gPiece;
+vec4  gA[3];
+vec2  gF[3];
+
+void load(int a) {
+    gA[a] = texelFetch(uPieces, ivec2(gPiece[a], 2 * a), 0);
+    gF[a] = texelFetch(uPieces, ivec2(gPiece[a], 2 * a + 1), 0).xy;
+}
+
+float expm1f(float x) {
+    return abs(x) < 0.3 ? x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0)))) : exp(x) - 1.0;
+}
+
+float stored(float t) {
+    vec3 p = vOrigin + t * vDir, f, c;
+    for (int a = 0; a < 3; ++a) {
+        float w = clamp((p[a] - gA[a].x) / (gA[a].y - gA[a].x), 0.0, 1.0);
+        float k = gA[a].w;
+        if (k > 1.0) w = (exp(k * (w - 1.0)) - exp(-k)) / (1.0 - exp(-k));
+        else if (k != 0.0) w = expm1f(k * w) / expm1f(k);
+        f[a] = mix(gF[a].x, gF[a].y, w);
+        c[a] = gA[a].z;
+    }
+    if (!uExact) return texture(uField, ((c + f + 0.5) / uSize).zyx).r;
+    ivec3 i = ivec3(c).zyx;
+    f = f.zyx;
+    float v[4];
+    for (int m = 0; m < 4; ++m) {
+        ivec3 at = i + ivec3(0, m & 1, m >> 1);
+        v[m] = mix(texelFetch(uField, at, 0).r, texelFetch(uField, at + ivec3(1, 0, 0), 0).r, f.x);
+    }
+    return mix(mix(v[0], v[1], f.y), mix(v[2], v[3], f.y), f.z);
+}
+
+// q (where the opacity curve is read) and the colormap position; false: no color.
+bool place(float s, out float q, out float t) {
+    q = s;
+    t = 0.0;
+    if (uNorm == 0) {
+        t = s * uN.x + uN.y;
+    } else if (uNorm == 1) {
+        float v = s + uN.z;
+        q = -1e30;
+        if (!(v > 0.0)) return false;
+        q = log(v);
+        t = q * uN.x + uN.y;
+    } else if (uNorm == 2) {
+        t = (s - uN.y) * (uN.x - uN.y) > 0.0 ? 0.5 * (s - uN.x) / (uN.y - uN.x)
+                                             : 0.5 + 0.5 * (s - uN.y) / (uN.z - uN.y);
+        q = t;
+    } else {
+        int lo = 0, hi = uBandsN - 1;
+        for (int it = 0; it < 16 && hi - lo > 1; ++it) {
+            int mid = (lo + hi) / 2;
+            if (texelFetch(uCurve, ivec2(mid, 1), 0).r <= s) lo = mid; else hi = mid;
+        }
+        vec2 a = texelFetch(uCurve, ivec2(lo, 1), 0).rg;
+        float b = texelFetch(uCurve, ivec2(lo + 1, 1), 0).r;
+        q = float(lo) + (s - a.x) / (b - a.x);
+        t = a.y;
+        return q >= -1e-4 && q <= float(uBandsN - 1) + 1e-4;
+    }
+    return true;
+}
+
+float opacity(float q) {
+    int lo = 0, hi = uCurveN - 1;
+    vec2 a = texelFetch(uCurve, ivec2(0, 0), 0).rg;
+    vec2 b = texelFetch(uCurve, ivec2(hi, 0), 0).rg;
+    if (q <= a.x) return a.y;
+    if (q >= b.x) return b.y;
+    for (int it = 0; it < 24 && hi - lo > 1; ++it) {
+        int mid = (lo + hi) / 2;
+        vec2 m = texelFetch(uCurve, ivec2(mid, 0), 0).rg;
+        if (m.x <= q) { lo = mid; a = m; } else { hi = mid; b = m; }
+    }
+    return mix(a.y, b.y, (q - a.x) / (b.x - a.x));
+}
+
+void main() {
+    float t = uNear, end = 1e30;
+    for (int a = 0; a < 3; ++a) {
+        if (vDir[a] == 0.0) {
+            if (vOrigin[a] < uBoxLo[a] || vOrigin[a] > uBoxHi[a]) discard;
+            continue;
+        }
+        float t0 = (uBoxLo[a] - vOrigin[a]) / vDir[a], t1 = (uBoxHi[a] - vOrigin[a]) / vDir[a];
+        t   = max(t, min(t0, t1));
+        end = min(end, max(t0, t1));
+    }
+    if (uHasDepth) {
+        float z = texelFetch(uDepth, ivec2(gl_FragCoord.xy) - uDepthOrg, 0).r;
+        if (z < 1.0) {
+            z = 2.0 * z - 1.0;
+            vec4 o = uClip * vec4(vOrigin, 1.0), d = uClip * vec4(vDir, 0.0);
+            end = min(end, (z * o.w - o.z) / (d.z - z * d.w));
+        }
+    }
+    if (!(t < end)) discard;
+
+    vec3 exits;
+    for (int a = 0; a < 3; ++a) {
+        float p = vOrigin[a] + t * vDir[a];
+        int lo = 0, hi = uPiecesN[a];
+        for (int it = 0; it < 24 && hi - lo > 1; ++it) {
+            int mid = (lo + hi) / 2;
+            if (texelFetch(uPieces, ivec2(mid, 2 * a), 0).x <= p) lo = mid; else hi = mid;
+        }
+        gPiece[a] = lo;
+        load(a);
+        exits[a] = vDir[a] == 0.0 ? 1e30 : ((vDir[a] > 0.0 ? gA[a].y : gA[a].x) - vOrigin[a]) / vDir[a];
+    }
+
+    float unit = length(vDir);
+    float trans = 1.0;
+    vec3  rgb = vec3(0.0);
+    bool  known = false;    // q0 is the value at t
+    float q0 = 0.0, c;
+    int   steps = uPiecesN.x + uPiecesN.y + uPiecesN.z;
+    for (int i = 0; i < steps; ++i) {
+        float next = min(end, min(exits.x, min(exits.y, exits.z)));
+        if (next > t) {
+            bool whole = !uGaps || texelFetch(uField, ivec3(gA[2].z, gA[1].z, gA[0].z), 0).g > 0.5;
+            if (whole) {
+                float q1;
+                if (!known) place(stored(t), q0, c);
+                place(stored(next), q1, c);
+                float len = (next - t) * unit;
+                int n = int(clamp(ceil(max(abs(q1 - q0) / uStep, len / uMinLen)), 1.0, 64.0));
+                float dt = (next - t) / float(n), ds = len / float(n) / uDepthLen;
+                for (int j = 0; j < n; ++j) {
+                    float q;
+                    if (!place(stored(t + (float(j) + 0.5) * dt), q, c)) continue;
+                    float a = clamp(opacity(q) * uAlpha, 0.0, 1.0);
+                    if (a <= 0.0) continue;
+                    float left = a >= 1.0 ? 0.0 : exp((a < 1e-3 ? -a * (1.0 + 0.5 * a) : log(1.0 - a)) * ds);
+                    c = uCyclic ? fract(c) : clamp(c, 0.0, 1.0);
+                    rgb += trans * (1.0 - left) * textureLod(uCmap, vec2(c, 0.5), 0.0).rgb;
+                    trans *= left;
+                }
+                q0 = q1;
+            }
+            known = whole;
+            t = next;
+        }
+        if (t >= end) break;
+        if (trans < 1e-3) { trans = 0.0; break; }
+        bool gone = false;
+        for (int a = 0; a < 3; ++a) {
+            if (exits[a] > t) continue;
+            gPiece[a] += vDir[a] > 0.0 ? 1 : -1;
+            if (gPiece[a] < 0 || gPiece[a] >= uPiecesN[a]) { gone = true; break; }
+            load(a);
+            exits[a] = ((vDir[a] > 0.0 ? gA[a].y : gA[a].x) - vOrigin[a]) / vDir[a];
+        }
+        if (gone) break;
+    }
+    if (trans >= 1.0) discard;
+    FragColor = vec4(rgb, 1.0 - trans);
 }
 )";
 
@@ -1375,6 +1578,14 @@ void main() {
         }
         glUseProgram(0);
 
+        // --- Volumes (drawn with the composite's vertex array) ---
+        volume_program_ = build_program(k_plane_comp_vert, k_volume_frag);
+        glUseProgram(volume_program_);
+        for (const auto& [name, unit] : {std::pair{"uField", 0}, {"uDepth", 2}, {"uPieces", 3}, {"uCurve", 4},
+                                         {"uCmap", 5}})
+            glUniform1i(glGetUniformLocation(volume_program_, name), unit);
+        glUseProgram(0);
+
         // --- 3D scatter markers ---
         scatter3d_program_ = build_program(
             k_scatter3d_vert, scatter3d_marker_source(k_scatter3d_frag).c_str());
@@ -1573,6 +1784,14 @@ void main() {
             loc(plane_comp_program_, "uAxis[0]"), loc(plane_comp_program_, "uAlpha[0]"),
             loc(plane_comp_program_, "uOpaque")
         };
+        const auto volume_loc = [&](const char* name) { return loc(volume_program_, name); };
+        volume_u_ = {
+            volume_loc("uClip"), volume_loc("uNear"), volume_loc("uHasDepth"), volume_loc("uDepthOrg"),
+            volume_loc("uBoxLo"), volume_loc("uBoxHi"), volume_loc("uPiecesN"), volume_loc("uSize"),
+            volume_loc("uExact"), volume_loc("uGaps"), volume_loc("uNorm"), volume_loc("uN"),
+            volume_loc("uCurveN"), volume_loc("uBandsN"), volume_loc("uStep"), volume_loc("uMinLen"),
+            volume_loc("uDepthLen"), volume_loc("uAlpha"), volume_loc("uCyclic")
+        };
         surface_u_ = {
             loc(surface_program_, "uClip"), loc(surface_program_, "uBoxScale"),
             loc(surface_program_, "uBoxOffset")
@@ -1727,6 +1946,9 @@ void main() {
         if (plane_comp_vbo_) glDeleteBuffers(1, &plane_comp_vbo_);
         if (plane_comp_vao_) glDeleteVertexArrays(1, &plane_comp_vao_);
         if (plane_comp_program_) glDeleteProgram(plane_comp_program_);
+        if (volume_program_) glDeleteProgram(volume_program_);
+        for (const unsigned int tex : {volume_cmap_tex_, volume_pieces_tex_, volume_curve_tex_})
+            if (tex) glDeleteTextures(1, &tex);
 
         if (plane3d_vbo_) glDeleteBuffers(1, &plane3d_vbo_);
         if (plane3d_vao_) glDeleteVertexArrays(1, &plane3d_vao_);
@@ -1780,6 +2002,8 @@ void main() {
         plane_raster_cache_.clear();
         for (auto& [k, e]: heat_cache_) if (e.tex) glDeleteTextures(1, &e.tex);
         heat_cache_.clear();
+        for (auto& [k, e]: volume_cache_) if (e.tex) glDeleteTextures(1, &e.tex);
+        volume_cache_.clear();
 
         const auto drop = [keep_vaos](auto& cache, auto... fields) {
             for (auto& [key, entry]: cache) {
@@ -3614,11 +3838,12 @@ void main() {
     };
 
     struct DataRenderer::SceneOrder {
-        std::vector<std::size_t> planes, bars, surfaces, meshes, clouds, paths, errors, fields;
+        std::vector<std::size_t> planes, bars, surfaces, meshes, clouds, paths, errors, fields, volumes;
         std::vector<IsosurfaceDraw> isosurfaces;
         bool planes_only() const {
             return bars.empty() && surfaces.empty() && meshes.empty() && isosurfaces.empty()
-                && clouds.empty() && paths.empty() && errors.empty() && fields.empty();
+                && clouds.empty() && paths.empty() && errors.empty() && fields.empty()
+                && volumes.empty();
         }
     };
 
@@ -3668,6 +3893,7 @@ void main() {
         collect(snap.scatter3d, &SceneOrder::clouds, scatter3d_translucent);
         collect(snap.lines3d, &SceneOrder::paths, line3d_translucent);
         collect(snap.quivers3d, &SceneOrder::fields, quiver3d_translucent);
+        collect(snap.volumes, &SceneOrder::volumes, [](const VolumePlot&) { return true; });
         // One series can have both opaque and translucent error pieces.
         auto errors = [&](const auto& plots, std::size_t base) {
             for (std::size_t i = 0; i < plots.size(); ++i) {
@@ -3707,6 +3933,12 @@ void main() {
             const bool sorted = !direct && (layers == 0 || !peel_ok);
             draw_scene_pass(snap, proj, pr, win_w, win_h,
                             sorted ? ScenePass::SortedOpaque : ScenePass::Opaque, g.opaque);
+            if (!g.translucent.volumes.empty()) {
+                // The march stops at the opaque depth, which peeling copies too.
+                const bool depth = ensure_peel_targets(px1 - ox, py1 - oy);
+                if (depth) copy_opaque_depth(ox, oy);
+                draw_volumes(snap.volumes, proj, pr, win_w, win_h, g.translucent.volumes, depth, ox, oy);
+            }
             if (direct)
                 draw_planes3d(snap.planes, proj, pr, win_w, win_h, ScenePass::Partial, g.opaque.planes);
             else if (sorted)
@@ -3717,8 +3949,229 @@ void main() {
         return peel_ok && !plane_failed_;
     }
 
+    // -------------------------------------------------------------------------
+    // Volumes
+    // -------------------------------------------------------------------------
+    void DataRenderer::upload_volume(const VolumePlot& v, VolumeCache& c, bool half) {
+        const std::span<const double> values(v.values.data(), v.values.size());
+        c.store = volume_store(values, half);
+        const std::size_t nx = v.x.size(), ny = v.y.size(), nz = v.z.size();
+        const std::size_t channels = c.store.gaps ? 2 : 1;
+        const auto stored = [&](double value) {
+            return std::isfinite(value) ? (value - c.store.offset) / c.store.scale : 0.0;
+        };
+        // Whether all eight corners of the cell above a sample are finite.
+        const auto whole = [&](std::size_t i, std::size_t j, std::size_t k) {
+            if (i + 1 >= nx || j + 1 >= ny || k + 1 >= nz) return false;
+            for (int m = 0; m < 8; ++m)
+                if (!std::isfinite(values[((i + (m >> 2)) * ny + j + ((m >> 1) & 1)) * nz + k + (m & 1)])) return false;
+            return true;
+        };
+        const auto fill = [&](auto& texels, auto convert, auto one) {
+            using T = std::remove_cvref_t<decltype(one)>;
+            texels.resize(values.size() * channels);
+            std::size_t at = 0;
+            for (std::size_t i = 0; i < nx; ++i)
+                for (std::size_t j = 0; j < ny; ++j)
+                    for (std::size_t k = 0; k < nz; ++k, ++at) {
+                        texels[at * channels] = convert(stored(values[at]));
+                        if (channels == 2) texels[at * channels + 1] = whole(i, j, k) ? one : T{};
+                    }
+        };
+
+        glGenTextures(1, &c.tex);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_3D, c.tex);
+        for (const auto wrap : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
+            glTexParameteri(GL_TEXTURE_3D, wrap, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        const GLenum format = channels == 2 ? GL_RG : GL_RED;
+        // z varies fastest, so it is the texture's s.
+        const auto upload = [&](GLint internal, GLenum type, const void* texels) {
+            glTexImage3D(GL_TEXTURE_3D, 0, internal, static_cast<GLsizei>(nz), static_cast<GLsizei>(ny),
+                         static_cast<GLsizei>(nx), 0, format, type, texels);
+        };
+        if (half) {
+            std::vector<float> texels;
+            fill(texels, [](double s) { return static_cast<float>(s); }, 1.0f);
+            upload(channels == 2 ? GL_RG16F : GL_R16F, GL_FLOAT, texels.data());
+        } else {
+            std::vector<std::uint16_t> texels;
+            fill(texels, [](double s) { return static_cast<std::uint16_t>(std::lround(std::clamp(s, 0.0, 1.0) * 65535.0)); },
+                 std::uint16_t{65535});
+            upload(channels == 2 ? GL_RG16 : GL_R16, GL_UNSIGNED_SHORT, texels.data());
+        }
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glBindTexture(GL_TEXTURE_3D, 0);
+        ++volume_uploads_;
+    }
+
+    void DataRenderer::draw_volumes(const std::vector<VolumePlot>& volumes, const Projector3D& proj,
+                                    const PlotRect& pr, float win_w, float win_h,
+                                    std::span<const std::size_t> order, bool depth, int ox, int oy) {
+        if (order.empty()) return;
+        const Transform3D& tf = proj.transform();
+        const AxisScale* scales[3] = {&tf.xs, &tf.ys, &tf.zs};
+        const double sides[3] = {tf.aspect.x, tf.aspect.y, tf.aspect.z};
+        const double lows[3] = {tf.xmin, tf.ymin, tf.zmin}, highs[3] = {tf.xmax, tf.ymax, tf.zmax};
+
+        struct Item {
+            const VolumePlot* plot;
+            std::vector<VolumePiece> pieces[3];
+            float lo[3], hi[3];
+            double extent = 0.0, distance = 0.0;
+        };
+        int limit = 0;
+        glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &limit);
+        std::vector<Item> items;
+        for (const auto i : order) {
+            const VolumePlot& v = volumes[i];
+            const CowVec<double>* axes[3] = {&v.x, &v.y, &v.z};
+            Item it{.plot = &v};
+            Vec3 centre{};
+            bool visible = true;
+            for (int a = 0; a < 3; ++a) {
+                const std::span<const double> axis(axes[a]->data(), axes[a]->size());
+                visible = visible && axis.size() <= static_cast<std::size_t>(limit);
+                it.pieces[a] = volume_pieces(axis, lows[a], highs[a], sides[a], *scales[a]);
+                it.extent = std::max(it.extent, volume_extent(axis, lows[a], highs[a], sides[a], *scales[a]));
+                if (it.pieces[a].empty()) {
+                    visible = false;
+                    break;
+                }
+                it.lo[a] = it.pieces[a].front().p0;
+                it.hi[a] = it.pieces[a].back().p1;
+                (&centre.x)[a] = 0.5 * (it.lo[a] + it.hi[a]);
+            }
+            if (!visible || !(it.extent > 0.0)) continue;
+            it.distance = proj.eye_depth(centre);
+            items.push_back(std::move(it));
+        }
+        std::ranges::stable_sort(items, std::greater{}, &Item::distance);
+        if (items.empty()) return;
+
+        // The plot rect with each corner's ray.
+        const float cx[4] = {pr.x, pr.x + pr.w, pr.x + pr.w, pr.x};
+        const float cy[4] = {pr.y, pr.y, pr.y + pr.h, pr.y + pr.h};
+        float verts[6 * 8];
+        float* out = verts;
+        for (const int k : {0, 1, 2, 0, 2, 3}) {
+            const Projector3D::Ray3 r = proj.ray_from_pixel(cx[k], cy[k]);
+            const double row[8] = {2.0 * cx[k] / win_w - 1.0, 1.0 - 2.0 * cy[k] / win_h,
+                                   r.origin.x, r.origin.y, r.origin.z, r.dir.x, r.dir.y, r.dir.z};
+            for (const double value : row) *out++ = static_cast<float>(value);
+        }
+
+        begin_pass(pr, win_h);
+        glDepthMask(GL_FALSE);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); // the march is premultiplied
+        const auto clip = proj.clip_matrix(win_w, win_h);
+        const auto& u = volume_u_;
+        const auto table = [](unsigned int& tex, int unit, GLenum filter) {
+            glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
+            const bool fresh = !tex;
+            if (fresh) glGenTextures(1, &tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            if (!fresh) return;
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, static_cast<GLint>(filter));
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, static_cast<GLint>(filter));
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        };
+        for (const Item& it : items) {
+            const VolumePlot& v = *it.plot;
+            const ValueColoring vc = volume_coloring(v);
+            const bool log = vc.kind == ColorNorm::Kind::Log;
+            VolumeCache& c = volume_cache_[{v.field->stamp, log}];
+            if (!c.tex) upload_volume(v, c, log);
+            c.used = true;
+            const VolumeTransfer tr = volume_transfer(v.opts, vc, c.store);
+
+            glUseProgram(volume_program_);
+            std::size_t width = 0;
+            for (const auto& p : it.pieces) width = std::max(width, p.size());
+            std::vector<float> texels(width * 6 * 4);
+            for (std::size_t a = 0; a < 3; ++a)
+                for (std::size_t j = 0; j < it.pieces[a].size(); ++j) {
+                    const VolumePiece& p = it.pieces[a][j];
+                    float* first = &texels[(2 * a * width + j) * 4];
+                    float* second = &texels[((2 * a + 1) * width + j) * 4];
+                    first[0] = p.p0;
+                    first[1] = p.p1;
+                    first[2] = static_cast<float>(p.cell);
+                    first[3] = p.k;
+                    second[0] = p.f0;
+                    second[1] = p.f1;
+                }
+            table(volume_pieces_tex_, 3, GL_NEAREST);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, static_cast<GLsizei>(width), 6, 0, GL_RGBA, GL_FLOAT,
+                         texels.data());
+            const std::size_t curve_w = std::max(tr.curve.size(), tr.bands.size());
+            std::vector<std::array<float, 2>> curve(curve_w * 2);
+            std::ranges::copy(tr.curve, curve.begin());
+            std::ranges::copy(tr.bands, curve.begin() + static_cast<std::ptrdiff_t>(curve_w));
+            table(volume_curve_tex_, 4, GL_NEAREST);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, static_cast<GLsizei>(curve_w), 2, 0, GL_RG, GL_FLOAT,
+                         curve.data());
+            table(volume_cmap_tex_, 5, GL_LINEAR);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                         colormaps::get(v.opts.cmap));
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, depth ? peel_.opaque_tex : 0);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_3D, c.tex);
+
+            glUniformMatrix4fv(u.clip, 1, GL_FALSE, clip.data());
+            glUniform1f(u.near, static_cast<float>(std::max(proj.ray_near(), -1e30)));
+            glUniform1i(u.has_depth, depth);
+            glUniform2i(u.depth_org, ox, oy);
+            glUniform3fv(u.box_lo, 1, it.lo);
+            glUniform3fv(u.box_hi, 1, it.hi);
+            glUniform3i(u.pieces_n, static_cast<int>(it.pieces[0].size()), static_cast<int>(it.pieces[1].size()),
+                        static_cast<int>(it.pieces[2].size()));
+            glUniform3f(u.size, static_cast<float>(v.x.size()), static_cast<float>(v.y.size()),
+                        static_cast<float>(v.z.size()));
+            // Coarse cells show the filter's steps, and a log norm magnifies them.
+            glUniform1i(u.exact, log || std::max({v.x.size(), v.y.size(), v.z.size()}) <= 32);
+            glUniform1i(u.gaps, c.store.gaps);
+            glUniform1i(u.norm, tr.norm);
+            glUniform3fv(u.n, 1, tr.n.data());
+            glUniform1i(u.curve_n, static_cast<int>(tr.curve.size()));
+            glUniform1i(u.bands_n, static_cast<int>(tr.bands.size()));
+            glUniform1f(u.step, tr.step);
+            glUniform1f(u.min_len, static_cast<float>(it.extent / 64.0));
+            glUniform1f(u.depth_len, static_cast<float>(it.extent * v.opts.opacity_depth));
+            glUniform1f(u.alpha, v.opts.alpha);
+            glUniform1i(u.cyclic, v.opts.cmap.is_cyclic());
+
+            glBindVertexArray(plane_comp_vao_);
+            glBindBuffer(GL_ARRAY_BUFFER, plane_comp_vbo_);
+            glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_DYNAMIC_DRAW);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+        }
+        glBindVertexArray(0);
+        glBindTexture(GL_TEXTURE_3D, 0);
+        for (const int unit : {5, 4, 3, 2, 0}) {
+            glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+        glUseProgram(0);
+        glDepthMask(GL_TRUE);
+        end_pass();
+    }
+
     void DataRenderer::end_frame() {
         polar_->end_frame();
+        for (auto it = volume_cache_.begin(); it != volume_cache_.end();) {
+            if (std::exchange(it->second.used, false)) {
+                ++it;
+            } else {
+                glDeleteTextures(1, &it->second.tex);
+                it = volume_cache_.erase(it);
+            }
+        }
         // A moving level can take arbitrarily many distinct values. Retire
         // old meshes only after all axes, never after an SVG group draw.
         for (auto it = isosurface_cache_.begin(); it != isosurface_cache_.end();) {
@@ -3987,6 +4440,17 @@ void main() {
         glBindTexture(GL_TEXTURE_2D, 0);
     }
 
+    void DataRenderer::copy_opaque_depth(int ox, int oy) const {
+        int fbo = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
+        glDisable(GL_SCISSOR_TEST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<unsigned int>(fbo));
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, peel_.copy_fbo);
+        glBlitFramebuffer(ox, oy, ox + peel_.w, oy + peel_.h, 0, 0, peel_.w, peel_.h,
+                          GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<unsigned int>(fbo));
+    }
+
     // Phase 2 via peeling. The per-kind draw sequence doesn't matter: blending is
     // off and the depth test keeps one fragment per pixel per pass.
     void DataRenderer::peel_translucent3d(const RenderSnapshot3D& snap,
@@ -4006,11 +4470,7 @@ void main() {
         prepare_plane_rasters(snap.planes, proj, order.planes);
 
         // Copy the opaque phase's depth; the peel test uses it for occlusion.
-        glDisable(GL_SCISSOR_TEST);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<unsigned int>(prev_fbo));
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, peel_.copy_fbo);
-        glBlitFramebuffer(ox, oy, ox + w, oy + h, 0, 0, w, h,
-                          GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+        copy_opaque_depth(ox, oy);
 
         // Accumulation starts transparent: alpha is transmittance (all light through).
         glBindFramebuffer(GL_FRAMEBUFFER, peel_.accum_fbo);

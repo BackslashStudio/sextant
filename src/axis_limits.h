@@ -177,7 +177,8 @@ namespace sextant {
         bool has_data = any_shown(snap.bars3d) || any_shown(snap.surfaces) ||
                         any_shown(snap.scatter3d) || any_shown(snap.lines3d) ||
                         any_shown(snap.surface_tri) || any_shown(snap.quivers3d) ||
-                        any_shown(snap.isosurfaces) || any_shown(snap.isosurface_tets);
+                        any_shown(snap.isosurfaces) || any_shown(snap.isosurface_tets) ||
+                        any_shown(snap.volumes);
         for (const auto& pl: snap.planes) has_data = has_data || plane_has_data(pl);
         // Origin pins on automatic axes are folded in before padding, as data
         // (as in 2D).
@@ -188,7 +189,8 @@ namespace sextant {
                                                 {xauto ? st.origin_x : std::nullopt,
                                                  yauto ? st.origin_y : std::nullopt,
                                                  zauto ? st.origin_z : std::nullopt},
-                                                snap.quivers3d, scales, snap.isosurfaces, snap.isosurface_tets);
+                                                snap.quivers3d, scales, snap.isosurfaces, snap.isosurface_tets,
+                                                snap.volumes);
             if (xauto) {
                 xmin = b.xmin;
                 xmax = b.xmax;

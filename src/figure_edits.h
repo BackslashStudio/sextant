@@ -835,6 +835,7 @@ std::optional<PlotDataOp> apply_plot_data_op(T& t, const PlotCellEdit& e) {
         case PlotKind::Bar3D:
         case PlotKind::Isosurface:
         case PlotKind::IsosurfaceTet:
+        case PlotKind::Volume:
         case PlotKind::Surface:
         case PlotKind::Scatter3D:
         case PlotKind::Line3D:
@@ -1310,6 +1311,7 @@ std::optional<PlotDataOp> apply_plot_data_op(T& t, const PlotRowEdit& e) {
             return std::nullopt;
         case PlotKind::Isosurface:
         case PlotKind::IsosurfaceTet:
+        case PlotKind::Volume:
         case PlotKind::Surface:
         case PlotKind::Scatter3D:
         case PlotKind::Line3D:

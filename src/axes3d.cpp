@@ -227,8 +227,9 @@ namespace sextant {
             p.data_stamp = p.meshes->field_stamp;
         }
 
-        void set_field(IsosurfacePlot& p, const char* who, std::span<const double> x,
-                       std::span<const double> y, std::span<const double> z, std::span<const double> values) {
+        // A sample grid's rules, isosurface()'s and volume()'s.
+        void check_grid(const char* who, std::span<const double> x, std::span<const double> y,
+                        std::span<const double> z, std::span<const double> values) {
             for (const auto axis: {x, y, z}) {
                 if (axis.size() < 2)
                     throw std::invalid_argument(std::string(who) + ": each axis needs at least two samples");
@@ -240,6 +241,11 @@ namespace sextant {
             // Divide first so an overflowing product cannot pass the length check.
             if (values.size() / x.size() / y.size() != z.size() || values.size() != x.size() * y.size() * z.size())
                 throw std::invalid_argument(std::string(who) + ": values must have length |x| * |y| * |z|");
+        }
+
+        void set_field(IsosurfacePlot& p, const char* who, std::span<const double> x,
+                       std::span<const double> y, std::span<const double> z, std::span<const double> values) {
+            check_grid(who, x, y, z, values);
             store_field(p, x, y, z, values);
         }
 
@@ -297,6 +303,43 @@ namespace sextant {
                                std::span<const double> z, std::span<const double> values,
                                std::span<const double> levels, IsosurfaceOptions opts) {
         add_field(*d, d->isosurfaces, "Axes3D::isosurface", x, y, z, values, levels, std::move(opts));
+        return *this;
+    }
+
+    namespace {
+        void check_volume_options(const char* who, const VolumeOptions& o, std::span<const double> values,
+                                  bool mathtext) {
+            const std::string w = who;
+            if (!std::isfinite(o.vmin) || !std::isfinite(o.vmax))
+                throw std::invalid_argument(w + ": vmin and vmax must be finite");
+            if (!std::isfinite(o.opacity_depth) || !(o.opacity_depth > 0.0f))
+                throw std::invalid_argument(w + ": opacity_depth must be finite and above 0");
+            for (std::size_t i = 0; i < o.opacity.size(); ++i) {
+                const auto& p = o.opacity[i];
+                if (!std::isfinite(p.value) || (i && !(p.value > o.opacity[i - 1].value)))
+                    throw std::invalid_argument(w + ": opacity values must be finite and strictly increasing");
+                if (!(p.alpha >= 0.0f && p.alpha <= 1.0f))
+                    throw std::invalid_argument(w + ": opacity alphas must be in 0..1");
+            }
+            check_value_norm(o, values, who);
+            warn_math(mathtext, who, o.name);
+        }
+    }
+
+    Axes3D& Axes3D::volume(std::span<const double> x, std::span<const double> y, std::span<const double> z,
+                           std::span<const double> values, VolumeOptions opts) {
+        const char* who = "Axes3D::volume";
+        check_grid(who, x, y, z, values);
+        check_volume_options(who, opts, values, d->mathtext);
+        VolumePlot p;
+        p.x = read_back::own(x);
+        p.y = read_back::own(y);
+        p.z = read_back::own(z);
+        p.values = read_back::own(values);
+        p.data_stamp = p.field->stamp;
+        p.opts = std::move(opts);
+        p.id = d->new_id();
+        d->volumes.push_back(std::move(p));
         return *this;
     }
 
@@ -1002,6 +1045,10 @@ namespace sextant {
     std::size_t Axes3D::bar3d_count() const       { return d->bars3d.size(); }
     std::size_t Axes3D::surface_count() const     { return d->surfaces.size(); }
     std::size_t Axes3D::isosurface_count() const { return d->isosurfaces.size(); }
+    std::size_t Axes3D::volume_count() const { return d->volumes.size(); }
+    VolumeData Axes3D::volume_data(std::size_t i) const {
+        return read_back::to_data(read_back::at(d->volumes, i, "Axes3D::volume_data"));
+    }
     std::size_t Axes3D::isosurface_tet_count() const { return d->isosurface_tets.size(); }
     std::size_t Axes3D::surface_tri_count() const { return d->surface_tri.size(); }
     std::size_t Axes3D::scatter3d_count() const   { return d->scatter3d.size(); }
@@ -1176,6 +1223,32 @@ namespace sextant {
         p.levels_stamp = next_snapshot_generation();
         return *this;
     }
+    Axes3D& Axes3D::set_volume_data(std::size_t i, const VolumeData& v) {
+        const char* who = "Axes3D::set_volume_data";
+        auto& p = read_back::at(d->volumes, i, who);
+        check_grid(who, v.x, v.y, v.z, v.values);
+        auto next = p;
+        next.x = v.x;
+        next.y = v.y;
+        next.z = v.z;
+        next.values = v.values;
+        next.field = std::make_shared<VolumeField>();
+        next.data_stamp = next.field->stamp;
+        p = std::move(next);
+        return *this;
+    }
+    Axes3D& Axes3D::set_volume_data(std::size_t i, std::span<const double> values) {
+        const char* who = "Axes3D::set_volume_data";
+        auto& p = read_back::at(d->volumes, i, who);
+        if (values.size() != p.values.size())
+            throw std::invalid_argument(std::string(who) + ": values must have length |x| * |y| * |z|");
+        auto next = p;
+        next.values = read_back::own(values);
+        next.field = std::make_shared<VolumeField>();
+        next.data_stamp = next.field->stamp;
+        p = std::move(next);
+        return *this;
+    }
     Axes3D& Axes3D::set_isosurface_tet_data(std::size_t i, const IsosurfaceTetData& v) {
         const char* who = "Axes3D::set_isosurface_tet_data";
         auto& p = read_back::at(d->isosurface_tets, i, who);
@@ -1271,6 +1344,9 @@ namespace sextant {
     IsosurfaceOptions Axes3D::isosurface_tet_options(std::size_t i) const {
         return read_back::at(d->isosurface_tets, i, "Axes3D::isosurface_tet_options").opts;
     }
+    VolumeOptions Axes3D::volume_options(std::size_t i) const {
+        return read_back::at(d->volumes, i, "Axes3D::volume_options").opts;
+    }
     SurfaceTriOptions Axes3D::surface_tri_options(std::size_t i) const {
         return read_back::at(d->surface_tri, i, "Axes3D::surface_tri_options").opts;
     }
@@ -1304,6 +1380,13 @@ namespace sextant {
         const char* who = "Axes3D::set_isosurface_tet_options";
         auto& p = read_back::at(d->isosurface_tets, i, who);
         check_isosurface_options(who, opts, p.values, d->mathtext);
+        read_back::replace_opts(p, std::move(opts));
+        return *this;
+    }
+    Axes3D& Axes3D::set_volume_options(std::size_t i, VolumeOptions opts) {
+        const char* who = "Axes3D::set_volume_options";
+        auto& p = read_back::at(d->volumes, i, who);
+        check_volume_options(who, opts, p.values, d->mathtext);
         read_back::replace_opts(p, std::move(opts));
         return *this;
     }
@@ -1387,6 +1470,13 @@ namespace sextant {
     Axes3D& Axes3D::set_isosurface_visible(std::size_t i, bool visible) {
         read_back::set_visible(d->isosurfaces, i, visible, "Axes3D::set_isosurface_visible");
         return *this;
+    }
+    Axes3D& Axes3D::set_volume_visible(std::size_t i, bool visible) {
+        read_back::set_visible(d->volumes, i, visible, "Axes3D::set_volume_visible");
+        return *this;
+    }
+    bool Axes3D::volume_visible(std::size_t i) const {
+        return read_back::visible(d->volumes, i, "Axes3D::volume_visible");
     }
     Axes3D& Axes3D::set_isosurface_tet_visible(std::size_t i, bool visible) {
         read_back::set_visible(d->isosurface_tets, i, visible, "Axes3D::set_isosurface_tet_visible");

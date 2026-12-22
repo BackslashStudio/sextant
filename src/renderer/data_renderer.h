@@ -5,6 +5,7 @@
 #include "../coord_transform.h"
 #include "../coord_transform3d.h"
 #include "plane2d.h"
+#include "volume.h"
 #include "../contour.h"
 #include "../isosurface.h"
 #include "../shape_geometry.h"
@@ -84,6 +85,8 @@ public:
     // Levels acquired on this renderer's cache misses. Another view or a
     // vector export may already have computed the shared data-space mesh.
     std::size_t isosurface_extractions() const { return isosurface_extractions_; }
+    // Fields sent to the GPU by volumes.
+    std::size_t volume_uploads() const { return volume_uploads_; }
 
 private:
     // Partial: a lone alpha-1 plane's partial texels. SortedOpaque uses
@@ -124,6 +127,16 @@ private:
     // exact (see scatter3d_draw_order()).
     void draw_scatter3d(const std::vector<Scatter3DPlot>& points, const Projector3D& proj,
                         const PlotRect& pr, float win_w, float win_h, std::span<const std::size_t> order);
+
+    // Volumes, each ray-marched over the plot rect as far as the opaque depth in
+    // peel_.opaque_tex (`depth`: it holds this group's), far to near.
+    void draw_volumes(const std::vector<VolumePlot>& volumes, const Projector3D& proj,
+                      const PlotRect& pr, float win_w, float win_h, std::span<const std::size_t> order,
+                      bool depth, int ox, int oy);
+    // The bound framebuffer's depth over the peel rect, into peel_.opaque_tex.
+    void copy_opaque_depth(int ox, int oy) const;
+    struct VolumeCache;
+    void upload_volume(const VolumePlot& v, VolumeCache& c, bool half);
 
     struct IsosurfaceDraw;
     void draw_isosurfaces(std::span<const IsosurfaceDraw> levels, const Projector3D& proj,
@@ -525,6 +538,25 @@ private:
     };
     std::map<std::pair<unsigned long long, double>, IsosurfaceCache> isosurface_cache_;
     std::size_t isosurface_extractions_ = 0;
+
+    // A field's 3D texture, keyed by the field stamp and VolumeStore::half.
+    // Colors, norm limits and opacities are uniforms and small tables, so
+    // editing them uploads no field.
+    struct VolumeCache {
+        VolumeStore store;
+        unsigned int tex = 0;
+        bool used = false;
+    };
+    std::map<std::pair<unsigned long long, bool>, VolumeCache> volume_cache_;
+    std::size_t volume_uploads_ = 0;
+    struct VolumeUniforms {
+        int clip = -1, near = -1, has_depth = -1, depth_org = -1, box_lo = -1, box_hi = -1, pieces_n = -1,
+            size = -1, exact = -1, gaps = -1, norm = -1, n = -1, curve_n = -1, bands_n = -1, step = -1,
+            min_len = -1, depth_len = -1, alpha = -1, cyclic = -1;
+    };
+    VolumeUniforms volume_u_{};
+    unsigned int volume_program_ = 0;
+    unsigned int volume_cmap_tex_ = 0, volume_pieces_tex_ = 0, volume_curve_tex_ = 0;
 
     // 3D scatter: one instance per point (centre - anchor, size, RGBA). No
     // camera in the key; `depthshade` and `marker` are uniforms.

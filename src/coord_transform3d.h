@@ -200,7 +200,8 @@ namespace sextant {
                                      const std::vector<Quiver3DPlot>& quivers = {},
                                      const std::array<AxisScale, 3>& scales = {},
                                      const std::vector<IsosurfacePlot>& isosurfaces = {},
-                                     const std::vector<IsosurfaceTetPlot>& isosurface_tets = {}) {
+                                     const std::vector<IsosurfaceTetPlot>& isosurface_tets = {},
+                                     const std::vector<VolumePlot>& volumes = {}) {
         // Into scale space; NaN (skipped by std::min/max as a second argument)
         // where the scale has no place for v.
         const auto f = [&scales](int a, double v) { return scales[static_cast<std::size_t>(a)].fwd_strict(v); };
@@ -331,6 +332,13 @@ namespace sextant {
             for (double y: s.y) grow(1, y);
             for (double z: s.z) grow(2, z);
         });
+
+        for (const VolumePlot& s: volumes) {
+            if (!object_shown(s)) continue;
+            for (double x: s.x) grow(0, x);
+            for (double y: s.y) grow(1, y);
+            for (double z: s.z) grow(2, z);
+        }
 
         // A 3D quiver: both ends of every arrow drawn (its width and head depend
         // on the box, so they are not included).
@@ -666,6 +674,9 @@ namespace sextant {
         }
 
         bool is_perspective() const { return persp_; }
+        // The least ray_from_pixel() parameter in view: the near plane under
+        // perspective; an orthographic view has none.
+        double ray_near() const { return persp_ ? near_ : -std::numeric_limits<double>::max(); }
         // Derived eye distance in box units; 0 under orthographic.
         double eye_distance() const { return persp_ ? dist_ : 0.0; }
 

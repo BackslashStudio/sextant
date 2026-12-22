@@ -34,7 +34,7 @@ namespace sextant {
 // holds none). Append new kinds to keep values stable.
 enum class PlotKind { Line, Scatter, Bar, Heatmap, ScatterZ, Bar3D, Surface, Scatter3D, Line3D,
                       SurfaceTri, Text, AxLine, AxSpan, Fill, Quiver, Poly, Circle, Wedge, HeatmapTri,
-                      Contour, Quiver3D, Pie, Stack, BarStack, Isosurface, IsosurfaceTet };
+                      Contour, Quiver3D, Pie, Stack, BarStack, Isosurface, IsosurfaceTet, Volume };
 
 // A plot object's (or a plane's) identity, the public ObjectId
 // (sextant/object_id.h): kept by set_*_data(), unchanged by
@@ -459,7 +459,7 @@ bool value_range_3d(const O& o, const V& v, std::size_t n, double& vmin, double&
     double lo =  std::numeric_limits<double>::max();
     double hi = -std::numeric_limits<double>::max();
     for (std::size_t k = 0; k < n && k < v.size(); ++k) {
-        if constexpr (std::is_same_v<O, IsosurfaceOptions>) {
+        if constexpr (std::is_same_v<O, IsosurfaceOptions> || std::is_same_v<O, VolumeOptions>) {
             if (!std::isfinite(v[k])) continue;
         }
         if (log && !(v[k] > 0.0)) continue;
@@ -577,6 +577,44 @@ inline ValueColoring isosurface_coloring(const IsosurfacePlot& s, const Isosurfa
 inline ValueColoring isosurface_coloring(const IsosurfacePlot& s) {
     return isosurface_coloring(s, s.opts);
 }
+
+// What is worked out once per field, shared by the snapshots of a volume.
+struct VolumeField {
+    const unsigned long long stamp = next_snapshot_generation();
+    struct Range {
+        std::once_flag init;
+        double lo = 0, hi = 1;
+    } linear, positive;
+};
+
+struct VolumePlot {
+    CowVec<double> x, y, z, values;
+    VolumeOptions opts;
+    std::shared_ptr<VolumeField> field = std::make_shared<VolumeField>();
+    unsigned long long data_stamp = 0;
+    ObjectId id = 0;
+    unsigned long long visible_stamp = 0;
+    unsigned long long zorder_stamp = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
+};
+
+// The field's own finite range; under a log norm, of its values above 0.
+inline const VolumeField::Range& volume_field_range(const VolumePlot& s, bool positive = false) {
+    auto& range = positive ? s.field->positive : s.field->linear;
+    std::call_once(range.init, [&] {
+        VolumeOptions o;
+        if (positive) o.norm = ColorNorm::log();
+        value_range_3d(o, s.values, s.values.size(), range.lo, range.hi);
+    });
+    return range;
+}
+
+inline ValueColoring volume_coloring(const VolumePlot& s, const VolumeOptions& o) {
+    if (o.vmin != o.vmax) return {o.vmin, o.vmax, o.norm};
+    const auto& range = volume_field_range(s, o.norm.kind == ColorNorm::Kind::Log);
+    return {range.lo, range.hi, o.norm};
+}
+inline ValueColoring volume_coloring(const VolumePlot& s) { return volume_coloring(s, s.opts); }
 
 // A sheet on a triangulated mesh: vertices plus `tri` (three indices per
 // triangle, row-major). Delaunay output from ingest is stored here too. Indices
@@ -1343,6 +1381,7 @@ struct RenderSnapshot3D {
     std::vector<SurfaceTriPlot> surface_tri;
     std::vector<IsosurfacePlot> isosurfaces;
     std::vector<IsosurfaceTetPlot> isosurface_tets;
+    std::vector<VolumePlot> volumes;
     const IsosurfacePlot& isosurface_at(PlotKind kind, std::size_t index) const {
         return kind == PlotKind::IsosurfaceTet ? isosurface_tets[index] : isosurfaces[index];
     }
@@ -1436,6 +1475,7 @@ inline std::optional<ObjectLocation> to_location(const std::optional<ObjectRef>&
         case PlotKind::BarStack:  k = PickKind::BarStack;  break;
         case PlotKind::Isosurface:k = PickKind::Isosurface;break;
         case PlotKind::IsosurfaceTet: k = PickKind::IsosurfaceTet; break;
+        case PlotKind::Volume:    k = PickKind::Volume;    break;
         case PlotKind::Text: case PlotKind::AxLine: case PlotKind::AxSpan: return std::nullopt;
     }
     return ObjectLocation{ k, r->index };
@@ -1450,7 +1490,8 @@ inline constexpr PlotKind kPlotKinds2D[] = { PlotKind::Line, PlotKind::Scatter, 
 inline constexpr PlotKind kPlotKinds3D[] = { PlotKind::Bar3D, PlotKind::Surface,
                                              PlotKind::Scatter3D, PlotKind::Line3D,
                                              PlotKind::SurfaceTri, PlotKind::Text,
-                                             PlotKind::Quiver3D, PlotKind::Isosurface, PlotKind::IsosurfaceTet };
+                                             PlotKind::Quiver3D, PlotKind::Isosurface, PlotKind::IsosurfaceTet,
+                                             PlotKind::Volume };
 
 // Calls `f` with the vector holding `kind` in a 2D holder (RenderSnapshot,
 // Axes::Impl, a plane's sheet) and returns its result, or `none` for a kind
@@ -1493,6 +1534,7 @@ R with_kind(S& s, PlotKind kind, F&& f, R none) {
         case PlotKind::SurfaceTri: return f(s.surface_tri);
         case PlotKind::Isosurface: return f(s.isosurfaces);
         case PlotKind::IsosurfaceTet: return f(s.isosurface_tets);
+        case PlotKind::Volume:     return f(s.volumes);
         case PlotKind::Text:       return f(s.texts);
         case PlotKind::Quiver3D:   return f(s.quivers3d);
         default:                   return none;
@@ -1596,7 +1638,8 @@ using PlotObject2D = std::variant<LinePlot, ScatterPlot, BarPlot, HeatmapPlot, S
                                   PolyPlot, CirclePlot, WedgePlot, HeatmapTriPlot, ContourPlot, PiePlot,
                                   StackPlot, BarStackPlot>;
 using PlotObject3D = std::variant<Bar3DPlot, SurfacePlot, Scatter3DPlot, Line3DPlot,
-                                  SurfaceTriPlot, TextPlot, Quiver3DPlot, IsosurfacePlot, IsosurfaceTetPlot>;
+                                  SurfaceTriPlot, TextPlot, Quiver3DPlot, IsosurfacePlot, IsosurfaceTetPlot,
+                                  VolumePlot>;
 template <class Object>
 struct RemovedObject {
     std::size_t index = 0;
@@ -1835,7 +1878,8 @@ std::vector<LayerRef> layered_draw_order(std::span<const S* const> layers) {
 inline std::vector<ObjectRef> call_order(const RenderSnapshot3D& s) {
     std::vector<objects_detail::OrderKey> keys;
     keys.reserve(s.bars3d.size() + s.surfaces.size() + s.scatter3d.size() + s.lines3d.size()
-                 + s.surface_tri.size() + s.quivers3d.size() + s.isosurfaces.size() + s.isosurface_tets.size());
+                 + s.surface_tri.size() + s.quivers3d.size() + s.isosurfaces.size() + s.isosurface_tets.size()
+                 + s.volumes.size());
     objects_detail::add_order_keys(keys, PlotKind::Bar3D, s.bars3d);
     objects_detail::add_order_keys(keys, PlotKind::Surface, s.surfaces);
     objects_detail::add_order_keys(keys, PlotKind::Scatter3D, s.scatter3d);
@@ -1843,6 +1887,7 @@ inline std::vector<ObjectRef> call_order(const RenderSnapshot3D& s) {
     objects_detail::add_order_keys(keys, PlotKind::SurfaceTri, s.surface_tri);
     objects_detail::add_order_keys(keys, PlotKind::Isosurface, s.isosurfaces);
     objects_detail::add_order_keys(keys, PlotKind::IsosurfaceTet, s.isosurface_tets);
+    objects_detail::add_order_keys(keys, PlotKind::Volume, s.volumes);
     objects_detail::add_order_keys(keys, PlotKind::Quiver3D, s.quivers3d);
     return objects_detail::sorted_refs(keys);
 }
@@ -2093,6 +2138,13 @@ inline std::vector<ColorbarRequest> find_colorbar_requests(const RenderSnapshot3
                 const auto& s = snap.isosurface_at(r.kind, r.index);
                 if (!s.opts.colorbar || !s.opts.colormap) break;
                 const auto vc = isosurface_coloring(s);
+                add(s.opts, vc.vmin, vc.vmax);
+                break;
+            }
+            case PlotKind::Volume: {
+                const auto& s = snap.volumes[r.index];
+                if (!s.opts.colorbar) break;
+                const auto vc = volume_coloring(s);
                 add(s.opts, vc.vmin, vc.vmax);
                 break;
             }

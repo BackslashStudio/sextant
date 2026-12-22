@@ -231,6 +231,11 @@ namespace sextant::yaml {
                 s.push(Node::scalar(format_fp(x.lo)));
                 s.push(Node::scalar(format_fp(x.hi)));
                 return s;
+            } else if constexpr (std::is_same_v<X, VolumeOpacity>) {
+                Node s = Node::make_seq();
+                s.push(Node::scalar(format_fp(x.value)));
+                s.push(Node::scalar(format_fp(x.alpha)));
+                return s;
             } else if constexpr (IsOptional<X>::value) {
                 if (!x) return Node::scalar("null");
                 return encode_leaf(*x);
@@ -304,6 +309,15 @@ namespace sextant::yaml {
                     return true;
                 }
                 return fail("[lo, hi]");
+            } else if constexpr (std::is_same_v<X, VolumeOpacity>) {
+                if (n.is_seq() && n.seq.size() == 2) {
+                    VolumeOpacity p = x;
+                    std::string sub;
+                    if (!decode_leaf(n.seq[0], p.value, sub) || !decode_leaf(n.seq[1], p.alpha, sub)) { err = sub; return false; }
+                    x = p;
+                    return true;
+                }
+                return fail("[value, alpha]");
             } else if constexpr (IsOptional<X>::value) {
                 if (is_null(n)) { x.reset(); return true; }
                 typename X::value_type v{};

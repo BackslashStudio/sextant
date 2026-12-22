@@ -431,6 +431,7 @@ set(SEXTANT_SOURCES
     src/renderer/plane2d.cpp
     src/renderer/surface.cpp
     src/renderer/surface_tri.cpp
+    src/renderer/volume.cpp
     src/renderer/scatter3d.cpp
     src/renderer/line3d.cpp
     src/renderer/error_bar3d.cpp
@@ -869,6 +870,7 @@ if(SEXTANT_BUILD_TESTS)
             tests/layout_test/line3d.cpp
             tests/layout_test/surface_tri.cpp
             tests/layout_test/isosurface.cpp
+            tests/layout_test/volume.cpp
             tests/layout_test/plane2d.cpp
             tests/layout_test/plane2d_render.cpp
             tests/layout_test/plane2d_panel.cpp

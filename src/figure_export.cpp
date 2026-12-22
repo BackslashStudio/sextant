@@ -130,6 +130,7 @@ std::optional<RenderSnapshot3D> partition_groups(const RenderSnapshot3D& scene, 
         f(&RenderSnapshot3D::surface_tri);
         f(&RenderSnapshot3D::isosurfaces);
         f(&RenderSnapshot3D::isosurface_tets);
+        f(&RenderSnapshot3D::volumes);
         f(&RenderSnapshot3D::scatter3d);
         f(&RenderSnapshot3D::lines3d);
         f(&RenderSnapshot3D::quivers3d);

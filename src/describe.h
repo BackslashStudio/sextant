@@ -15,8 +15,8 @@
 // Leaf types: bool, int, float, double, std::size_t, std::string, Color,
 // std::optional<Color>, std::optional<double>, std::optional<float>,
 // std::optional<bool>, std::optional<Range>, std::vector<double>, std::vector<bool>,
-// std::vector<std::string>, std::vector<Color>, std::vector<SvgExportOptions::Rule>
-// (resolve axes against the host's figure), Colormap
+// std::vector<std::string>, std::vector<Color>, std::vector<VolumeOpacity>,
+// std::vector<SvgExportOptions::Rule> (resolve axes against the host's figure), Colormap
 // (named by its name() and from_name(), since registered maps make it
 // open-ended), and the enums below, whose names enum_name() and
 // enum_from_name() give.
@@ -177,6 +177,9 @@ namespace sextant {
     SEXTANT_DESCRIBE(IsosurfaceOptions,
                      F(color) F(colormap) F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(name)
                      F(show_legend) F(visible) F(alpha) F(shading) F(zorder))
+    SEXTANT_DESCRIBE(VolumeOptions,
+                     F(cmap) F(vmin) F(vmax) F(norm) F(opacity) F(opacity_depth) F(alpha) F(colorbar) F(name)
+                     F(visible) F(zorder))
     SEXTANT_DESCRIBE(SurfaceTriOptions,
                      F(color) F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(name) F(show_legend) F(visible) F(alpha)
                      F(shading) F(edges) F(edgecolor) F(edge_linewidth)

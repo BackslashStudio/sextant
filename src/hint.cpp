@@ -770,6 +770,7 @@ ObjectId pick_object_id(const RenderSnapshot3D& s, PickKind kind, std::size_t i)
         case PickKind::SurfaceTri: return s.surface_tri[i].id;
         case PickKind::Isosurface: return s.isosurfaces[i].id;
         case PickKind::IsosurfaceTet: return s.isosurface_tets[i].id;
+        case PickKind::Volume:     return s.volumes[i].id;
         case PickKind::Scatter3D:  return s.scatter3d[i].id;
         case PickKind::Line3D:     return s.lines3d[i].id;
         case PickKind::Quiver3D:   return s.quivers3d[i].id;

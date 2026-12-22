@@ -199,6 +199,35 @@ namespace sextant {
         int zorder = 0;
     };
 
+    // A point of a volume's opacity curve: `alpha` in 0..1 at `value` (data units).
+    struct VolumeOpacity {
+        double value = 0.0;
+        float alpha = 0.0f;
+        bool operator==(const VolumeOpacity&) const = default;
+    };
+
+    // Color is the colormap's, unlit: for a lit shape add an isosurface() of the
+    // same field. A volume has no legend key and takes no color from the cycle.
+    struct VolumeOptions {
+        Colormap cmap = Colormap::Viridis;
+        float vmin = 0.0f, vmax = 0.0f; // equal: the field's finite range
+        ColorNorm norm;
+        // Opacity by value, strictly increasing in value: straight between points
+        // along the colorbar (so through `norm`), flat past the ends. Empty: a ramp
+        // from 0 at vmin to 0.3 at vmax. A value the norm gives no color is transparent.
+        std::vector<VolumeOpacity> opacity;
+        // The thickness of material an opacity refers to, as a fraction (> 0) of
+        // the volume's longest drawn side: at 0.1, an alpha of 0.3 means a slab a
+        // tenth of the volume thick hides 30% of what is behind it. 1 is solid at
+        // any thickness.
+        float opacity_depth = 0.1f;
+        float alpha = 1.0f; // multiplies the curve
+        bool colorbar = false;
+        std::string name;
+        bool visible = true;
+        int zorder = 0;
+    };
+
     // A sheet on a triangulated mesh, for data without a `u x v` grid.
     //
     // Color is per vertex and interpolates across a triangle; shading is flat per
@@ -532,6 +561,10 @@ namespace sextant {
 
     struct IsosurfaceData {
         std::vector<double> x, y, z, values, levels;
+    };
+
+    struct VolumeData {
+        std::vector<double> x, y, z, values;
     };
 
     struct IsosurfaceTetData {
@@ -994,6 +1027,15 @@ namespace sextant {
                            std::span<const double> z, std::span<const double> values,
                            std::span<const double> levels, IsosurfaceOptions opts = {});
 
+        // The same field drawn as a translucent medium: each value has a color and
+        // an opacity, accumulated along the line of sight. Same layout and throw
+        // conditions as isosurface(); also throws unless `opts.opacity` is finite,
+        // strictly increasing in value and in 0..1 in alpha, and `opts.opacity_depth`
+        // is finite and > 0. A NaN empties the cells it touches.
+        Axes3D& volume(std::span<const double> x, std::span<const double> y,
+                       std::span<const double> z, std::span<const double> values,
+                       VolumeOptions opts = {});
+
         // As isosurface(), with values[i] at the point (x[i], y[i], z[i]).
         // Throws unless all four arrays have the same length (at least four),
         // coordinates are finite and `tets` holds one or more groups of four
@@ -1343,6 +1385,9 @@ namespace sextant {
         std::size_t isosurface_count() const;
         IsosurfaceData isosurface_data(std::size_t i) const;
 
+        std::size_t volume_count() const;
+        VolumeData volume_data(std::size_t i) const;
+
         std::size_t isosurface_tet_count() const;
         IsosurfaceTetData isosurface_tet_data(std::size_t i) const;
 
@@ -1399,6 +1444,10 @@ namespace sextant {
                                     std::span<const double> y, std::span<const double> z,
                                     std::span<const double> values);
         Axes3D& set_isosurface_levels(std::size_t i, std::span<const double> levels);
+
+        // The second form replaces the values alone, on the grid it has.
+        Axes3D& set_volume_data(std::size_t i, const VolumeData& data);
+        Axes3D& set_volume_data(std::size_t i, std::span<const double> values);
 
         // The struct replaces points, values, tetrahedra and levels. The span
         // overload keeps the levels and, at the same point count, the tetrahedra.
@@ -1474,6 +1523,7 @@ namespace sextant {
 
         IsosurfaceOptions isosurface_options(std::size_t i) const;
         IsosurfaceOptions isosurface_tet_options(std::size_t i) const;
+        VolumeOptions volume_options(std::size_t i) const;
         SurfaceTriOptions surface_tri_options(std::size_t i) const;
 
         Scatter3DOptions scatter3d_options(std::size_t i) const;
@@ -1484,6 +1534,7 @@ namespace sextant {
 
         Axes3D& set_isosurface_options(std::size_t i, IsosurfaceOptions opts);
         Axes3D& set_isosurface_tet_options(std::size_t i, IsosurfaceOptions opts);
+        Axes3D& set_volume_options(std::size_t i, VolumeOptions opts);
         Axes3D& set_surface_tri_options(std::size_t i, SurfaceTriOptions opts);
 
         Axes3D& set_scatter3d_options(std::size_t i, Scatter3DOptions opts);
@@ -1525,6 +1576,8 @@ namespace sextant {
         bool isosurface_visible(std::size_t i) const;
         Axes3D& set_isosurface_tet_visible(std::size_t i, bool visible);
         bool isosurface_tet_visible(std::size_t i) const;
+        Axes3D& set_volume_visible(std::size_t i, bool visible);
+        bool volume_visible(std::size_t i) const;
         Axes3D& set_surface_tri_visible(std::size_t i, bool visible);
         bool surface_tri_visible(std::size_t i) const;
 

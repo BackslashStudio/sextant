@@ -92,6 +92,10 @@ namespace lt {
                 std::string s = std::to_string(x.size());
                 for (const auto& c : x) s += kSep + encode_color(c);
                 return s;
+            } else if constexpr (std::is_same_v<X, std::vector<VolumeOpacity>>) {
+                std::string s = std::to_string(x.size());
+                for (const auto& e : x) s += kSep + num(e.value, 17) + " " + num(e.alpha, 9);
+                return s;
             } else if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) {
                 // This fixture has no figure, so round-trip figure-wide rules.
                 std::string s = std::to_string(x.size());
@@ -141,6 +145,13 @@ namespace lt {
             } else if constexpr (std::is_same_v<X, std::vector<Color>>) {
                 x.clear();
                 for (const auto& e : split(s)) x.push_back(decode_color(e));
+            } else if constexpr (std::is_same_v<X, std::vector<VolumeOpacity>>) {
+                x.clear();
+                for (const auto& e : split(s)) {
+                    VolumeOpacity o;
+                    std::sscanf(e.c_str(), "%lf %f", &o.value, &o.alpha);
+                    x.push_back(o);
+                }
             } else if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) {
                 x.clear();
                 for (const auto& e : split(s)) x.push_back({{}, {}, std::strtof(e.c_str(), nullptr)});
@@ -206,6 +217,9 @@ namespace lt {
             } else if constexpr (std::is_same_v<X, std::vector<Color>>) {
                 x.push_back(Color{f, 0.25f, 0.5f, 1.0f});
                 x.push_back(Color::Red);
+            } else if constexpr (std::is_same_v<X, std::vector<VolumeOpacity>>) {
+                x.push_back({-1.0 / 3.0, f});
+                x.push_back({1.5 + k, 0.75f});
             } else if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) {
                 x = SvgExportOptions{}.vectorize().raster_res(144).rules;
             } else static_assert(kAlwaysFalse<X>, "describe.h: a leaf type the list does not name");
@@ -326,7 +340,7 @@ namespace lt {
         STRUCT(FigureMargins) STRUCT(TextOptions) STRUCT(ArrowOptions)
         STRUCT(FigureOptions) STRUCT(SvgExportOptions) STRUCT(PngExportOptions)
         STRUCT(Camera3D) STRUCT(Plane2DOptions) STRUCT(Bar3DOptions) STRUCT(SurfaceOptions)
-        STRUCT(SurfaceTriOptions) STRUCT(IsosurfaceOptions) STRUCT(ErrorBar3DOptions) STRUCT(Scatter3DOptions)
+        STRUCT(SurfaceTriOptions) STRUCT(IsosurfaceOptions) STRUCT(VolumeOptions) STRUCT(ErrorBar3DOptions) STRUCT(Scatter3DOptions)
         STRUCT(Line3DOptions) STRUCT(Quiver3DOptions) STRUCT(Box3DStyle)
 #undef STRUCT
 

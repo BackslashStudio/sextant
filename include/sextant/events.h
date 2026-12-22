@@ -46,7 +46,8 @@ namespace sextant {
         Stack,                                                // 2D (stack()), appended; pick_index = the layer
         BarStack,                                             // 2D (bar_stack()), appended; pick_row = the layer, pick_col = the bar
         Isosurface,                                           // 3D (Axes3D::isosurface()), appended; pick_index = the level index
-        IsosurfaceTet                                         // 3D (Axes3D::isosurface_tet()), appended; pick_index = the level index
+        IsosurfaceTet,                                        // 3D (Axes3D::isosurface_tet()), appended; pick_index = the level index
+        Volume                                                // 3D (Axes3D::volume()), appended
     };
 
     // Where an object is now: its kind and its index within the kind, the `i` of
