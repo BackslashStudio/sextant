@@ -498,6 +498,15 @@ namespace lt {
                           return std::abs((p.x + p.y + p.z) / s - (s * 1e-17) / s) < 1e-30;
                       }), "tet: a crossing close to a sample survives coordinate scale " + std::to_string(std::ilogb(s)) + " (base 2)");
             }
+
+            // The shade depends on the box's shape alone, not on the units of the axes.
+            const auto shade = [](double span) {
+                Transform3D tf;
+                tf.xmax = tf.ymax = tf.zmax = span;
+                return isosurface_shade({0, 0, 0}, {0.6, 0, 0.8}, tf, tf.box_scales(), 1.0);
+            };
+            check(shade(1) < 0.99f && shade(1e-200) == shade(1) && shade(1e200) == shade(1),
+                  "colour: shading is the same on axes spanning 1e-200, 1 and 1e200");
         }
 
         void tetrahedra() {

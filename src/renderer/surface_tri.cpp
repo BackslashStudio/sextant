@@ -207,12 +207,11 @@ namespace sextant {
 
     float isosurface_shade(Vec3 p, Vec3 n, const Transform3D& tf,
                            const std::array<double, 3>& scale, double shading) {
-        const Vec3 normal{n.x * inverse_slope(tf.xs, p.x) / scale[0],
-                          n.y * inverse_slope(tf.ys, p.y) / scale[1],
-                          n.z * inverse_slope(tf.zs, p.z) / scale[2]};
-        const double len = std::hypot(normal.x, normal.y, normal.z);
-        if (!(len > 0) || !std::isfinite(len)) return 1.0f;
-        const double light = std::abs(dot(normal, normalize(kBar3DLight))) / len;
+        Vec3 normal{n.x * inverse_slope(tf.xs, p.x) / scale[0],
+                    n.y * inverse_slope(tf.ys, p.y) / scale[1],
+                    n.z * inverse_slope(tf.zs, p.z) / scale[2]};
+        if (!to_unit(normal)) return 1.0f;
+        const double light = std::abs(dot(normal, normalize(kBar3DLight)));
         return static_cast<float>(std::clamp(1.0 - shading * (1.0 - light), 0.0, 1.0));
     }
 

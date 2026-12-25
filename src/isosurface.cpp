@@ -103,18 +103,16 @@ namespace sextant {
                 }
                 // A stationary point has no preferred normal. The crossed edge
                 // still gives a direction of increase.
-                double n = std::hypot(g.x, g.y, g.z);
-                if (!(n > 0) || !std::isfinite(n)) {
+                if (!to_unit(g)) {
                     g = b - a;
-                    n = std::hypot(g.x, g.y, g.z);
-                    if (!std::isfinite(n)) {
+                    if (!to_unit(g)) {
                         g = b * 0.25 - a * 0.25;
-                        n = std::hypot(g.x, g.y, g.z);
+                        to_unit(g);
                     }
                     if (values[lo] > level) g = g * -1;
                 }
                 mesh.positions.push_back(p);
-                mesh.normals.push_back({g.x / n, g.y / n, g.z / n});
+                mesh.normals.push_back(g);
                 return it->second;
             }
 

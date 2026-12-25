@@ -31,6 +31,19 @@ namespace sextant {
         return n > 0.0 ? a * (1.0 / n) : Vec3{0.0, 0.0, 0.0};
     }
 
+    // Any finite length, however extreme. False, leaving v as it is, when v is
+    // zero or not finite. Divides by the largest component first: hypot(x, y, z)
+    // may square its arguments as they are (libc++ before 20) and overflow.
+    inline bool to_unit(Vec3& v) {
+        if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return false;
+        const double e = std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
+        if (e == 0) return false;
+        const Vec3 u{v.x / e, v.y / e, v.z / e};
+        const double n = std::hypot(u.x, u.y, u.z);
+        v = {u.x / n, u.y / n, u.z / n};
+        return true;
+    }
+
     // -------------------------------------------------------------------------
     // Axes3D::set_aspect(): the box's sides
     // -------------------------------------------------------------------------
