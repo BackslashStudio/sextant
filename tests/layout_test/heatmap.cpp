@@ -318,8 +318,8 @@ namespace lt {
         const std::vector<double> cells(4 * 6, 0.5);
         const double pad = sextant::kAutoScalePad;
 
-        // origin is validated at ingest: every reader tests
-        // == "lower", so a typo used to mean "upper" silently.
+        // origin is validated at ingest: every reader tests == "lower", so an
+        // unchecked typo would mean "upper" silently.
         {
             auto fig = sextant::Figure::create();
             auto ax = fig->axes();
