@@ -475,6 +475,39 @@ namespace lt {
             }
         }
 
+        // While one is alive, GL records the framebuffers and renderbuffers it makes
+        // and reports every framebuffer incomplete.
+        struct IncompleteGl {
+            static inline std::vector<GLuint> framebuffers, renderbuffers;
+            static inline PFNGLGENFRAMEBUFFERSPROC gen_fb = nullptr;
+            static inline PFNGLGENRENDERBUFFERSPROC gen_rb = nullptr;
+            static inline PFNGLCHECKFRAMEBUFFERSTATUSPROC check_status = nullptr;
+
+            IncompleteGl() {
+                framebuffers.clear();
+                renderbuffers.clear();
+                gen_fb = glGenFramebuffers;
+                gen_rb = glGenRenderbuffers;
+                check_status = glCheckFramebufferStatus;
+                glGenFramebuffers = [](GLsizei n, GLuint* ids) {
+                    gen_fb(n, ids);
+                    framebuffers.insert(framebuffers.end(), ids, ids + n);
+                };
+                glGenRenderbuffers = [](GLsizei n, GLuint* ids) {
+                    gen_rb(n, ids);
+                    renderbuffers.insert(renderbuffers.end(), ids, ids + n);
+                };
+                glCheckFramebufferStatus = [](GLenum) -> GLenum { return GL_FRAMEBUFFER_UNSUPPORTED; };
+            }
+            ~IncompleteGl() {
+                glGenFramebuffers = gen_fb;
+                glGenRenderbuffers = gen_rb;
+                glCheckFramebufferStatus = check_status;
+            }
+            IncompleteGl(const IncompleteGl&) = delete;
+            IncompleteGl& operator=(const IncompleteGl&) = delete;
+        };
+
         long long file_size(const std::string& p) {
             std::error_code ec;
             const auto n = std::filesystem::file_size(p, ec);
@@ -519,6 +552,38 @@ namespace lt {
             fbo.bind();
             check(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
                   "headless: an FboReadback on it is a complete framebuffer");
+            {
+                const auto bound = [](GLenum which) {
+                    GLint name = 0;
+                    glGetIntegerv(which, &name);
+                    return static_cast<GLuint>(name);
+                };
+                // Different draw and read targets, so each must be put back.
+                const GLuint draw = bound(GL_DRAW_FRAMEBUFFER_BINDING);
+                FboReadback other(16, 16, 1);
+                other.bind();
+                const GLuint read = bound(GL_READ_FRAMEBUFFER_BINDING);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+
+                bool threw = false;
+                {
+                    const IncompleteGl gl;
+                    try {
+                        FboReadback failed(32, 24, 1);
+                    } catch (const std::runtime_error&) {
+                        threw = true;
+                    }
+                }
+                const auto& fbs = IncompleteGl::framebuffers;
+                const auto& rbs = IncompleteGl::renderbuffers;
+                check(threw && fbs.size() == 1 && rbs.size() == 2
+                      && std::ranges::none_of(fbs, [](GLuint id) { return glIsFramebuffer(id) == GL_TRUE; })
+                      && std::ranges::none_of(rbs, [](GLuint id) { return glIsRenderbuffer(id) == GL_TRUE; }),
+                      "headless: an FboReadback that throws as incomplete deletes what it made");
+                check(draw != read && bound(GL_DRAW_FRAMEBUFFER_BINDING) == draw
+                      && bound(GL_READ_FRAMEBUFFER_BINDING) == read,
+                      "headless: and puts back the caller's draw and read framebuffers");
+            }
             fbo.unbind();
         }
         check(live_window_count() == base,

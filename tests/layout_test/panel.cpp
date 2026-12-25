@@ -7,6 +7,7 @@
 #include "style_file.h"
 #include "plot_data_view.h"
 #include "renderer/surface_tri.h"
+#include <clocale>
 
 namespace lt {
     // The Cosmetic panel in a null-backend ImGui frame: a 3D slot must seed the
@@ -1289,6 +1290,162 @@ namespace lt {
               "Norm: adjacent and constant extreme fields seed usable boundaries");
     }
 
+    // The Bounds box of a boundary norm, driven by keys in the real Data window.
+    static void test_panel_bounds_box() {
+        using namespace sextant;
+        std::vector<double> bounds;
+        for (int i = 0; i < 500; ++i) bounds.push_back(1000.0 + i / 3.0);
+        auto fig = Figure::create();
+        auto ax = fig->add_subplot(1, 1, 1);
+        const double data[]{1000, 1050, 1100, 1150};
+        ax->heatmap(data, {0, 1}, {0, 1}, 2, 2, {.norm = ColorNorm::boundaries(bounds)});
+        auto& fi = detail::FigureAccess::impl(*fig);
+        FigureWindowState st;
+        ImGuiContext* ctx = ImGui::CreateContext();
+        ImGui::SetCurrentContext(ctx);
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(560, 900);
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.Fonts->AddFontDefault();
+        auto frame = [&] {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(520, 860));
+            draw_data_window(*fi.host_frame(), fi.edit_box, st);
+            ImGui::Render();
+        };
+        // Activates the box with its text selected; its text, empty if it was not found.
+        auto open = [&]() -> std::string {
+            frame();
+            frame();
+            for (int i = 0; i < ctx->Tables.GetBufSize(); ++i) {
+                const ImGuiID id = ImHashStr("##nbounds", 0, ImHashStr("hn", 0, ctx->Tables.GetByIndex(i)->ID));
+                ImGui::ActivateItemByID(id);
+                frame();
+                if (ImGui::GetActiveID() != id) continue;
+                frame();   // ImGui routes Enter to the box from the next frame on
+                const auto* input = ImGui::GetInputTextState(id);
+                return input ? input->TextA.Data : "";
+            }
+            return {};
+        };
+        auto key = [&](ImGuiKey k) {
+            io.AddKeyEvent(k, true);
+            frame();
+            io.AddKeyEvent(k, false);
+            frame();
+        };
+        auto now = [&] {
+            fi.apply_edits_and_publish();
+            return ax->heatmap_options(0).norm.bounds;
+        };
+        auto set = [&](const std::vector<double>& b) {
+            ax->set_heatmap_options(0, {.norm = ColorNorm::boundaries(b)});
+            fi.apply_edits_and_publish();
+        };
+        auto type = [&](const char* text) {
+            io.AddInputCharactersUTF8(text);
+            frame();
+        };
+        // The active box's text, empty if none is active.
+        auto text = [&]() -> std::string {
+            const ImGuiID id = ImGui::GetActiveID();
+            const auto* input = id ? ImGui::GetInputTextState(id) : nullptr;
+            return input ? input->TextA.Data : "";
+        };
+        // Presses Enter; true if it reached the box, which then closes.
+        auto enter = [&] {
+            const bool active = ImGui::GetActiveID() != 0;
+            key(ImGuiKey_Enter);
+            return active && ImGui::GetActiveID() == 0;
+        };
+        // Replaces the text of a box that shows `from`; the bounds after Enter,
+        // empty if the text did not reach the box.
+        auto retype = [&](const std::vector<double>& from, const char* typed) -> std::vector<double> {
+            set(from);
+            open();
+            type(typed);
+            const bool reached = text() == typed;
+            return enter() && reached ? now() : std::vector<double>{};
+        };
+
+        const std::vector<double> fine{0.123456789012, 1.0 / 3.0, 1234567.875};
+        set(fine);
+        check(!open().empty() && enter() && !fi.edit_box.has_journal() && now() == fine,
+              "Norm: Enter in an untouched Bounds box does not round the boundaries");
+
+        set(bounds);
+        const std::string shown = open();
+        check(std::count(shown.begin(), shown.end(), ',') == 499,
+              "Norm: the Bounds box shows every boundary of a long list");
+        check(enter() && !fi.edit_box.has_journal() && now() == bounds,
+              "Norm: Enter in an untouched Bounds box changes nothing");
+
+        open();
+        key(ImGuiKey_End);
+        type(", 2000.5");
+        auto longer = bounds;
+        longer.push_back(2000.5);
+        check(enter() && now() == longer, "Norm: a boundary typed at the end keeps the others exactly");
+
+        const std::vector<double> plain{1, 2, 3};
+        check(retype(plain, "0.1 0.25,1e3") == std::vector<double>{0.1, 0.25, 1000},
+              "Norm: typed bounds apply on Enter");
+        check(retype(plain, "3, 2, 1") == plain, "Norm: a list that isn't increasing is not applied");
+        check(retype(plain, "+-1, 0, 1") == plain && retype(plain, "++1, 2, 4") == plain
+              && retype(plain, "0x1p0, 0x1p2") == plain,
+              "Norm: nor is one with a double sign or a hexadecimal number");
+
+        // Typing alone commits nothing, nor does leaving the box without Enter.
+        set(plain);
+        open();
+        type("4, 5, 6");
+        check(text() == "4, 5, 6" && now() == plain, "Norm: typed bounds wait for Enter");
+        key(ImGuiKey_Escape);
+        check(ImGui::GetActiveID() == 0 && now() == plain, "Norm: Escape drops them");
+        open();
+        type("4, 5, 6");
+        const bool typed = text() == "4, 5, 6";
+        ImGui::ClearActiveID();
+        frame();
+        frame();
+        check(typed && now() == plain, "Norm: and so does losing the focus");
+
+        // The program sets other bounds while the untouched box is active.
+        set(fine);
+        const std::string before = open();
+        set(plain);
+        frame();
+        check(!before.empty() && text() == before && enter() && now() == plain,
+              "Norm: Enter in an untouched box does not bring back bounds the program replaced");
+
+        set({0.0, 1.0});
+        open();
+        enter();
+        set({-0.0, 1.0});
+        check(open() == "-0, 1", "Norm: the box tells -0 from 0");
+        enter();
+
+        // A comma as the locale's decimal point.
+        const std::string locale = std::setlocale(LC_NUMERIC, nullptr);
+        bool comma = false;
+        for (const char* name : {"de_DE.UTF-8", "de-DE", "en_DK.UTF-8"})
+            if (!comma && std::setlocale(LC_NUMERIC, name)) comma = *std::localeconv()->decimal_point == ',';
+        if (comma) {
+            set({1.5, 8});
+            const std::string shown_comma = open();
+            key(ImGuiKey_End);
+            type(", 9.5");
+            check(shown_comma == "1.5, 8" && enter() && now() == std::vector<double>{1.5, 8, 9.5},
+                  "Norm: bounds keep '.' as the decimal point in every locale");
+        } else {
+            std::printf("  (no locale with a decimal comma here: not checked)\n");
+        }
+        std::setlocale(LC_NUMERIC, locale.c_str());
+        ImGui::DestroyContext(ctx);
+    }
+
     static void test_isosurface_replay() {
         using namespace sextant;
         RenderSnapshot3D sequential;
@@ -1756,6 +1913,7 @@ namespace lt {
         test_partial_style_merge();
         test_plane_placement_merge();
         test_panel_norm_bounds();
+        test_panel_bounds_box();
         test_isosurface_replay();
         test_isosurface_tet_table();
         test_isosurface_tet_input();

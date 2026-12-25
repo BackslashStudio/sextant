@@ -13,9 +13,12 @@
 #include "../plot_data_view.h"
 #include "../renderer/marker_shape.h"
 #include "../renderer/surface_tri.h"
+#include "../yaml_describe.h"
 #include <imgui.h>
 #include <imgui_internal.h>  // GetActiveID/GetInputTextState — not stable public API
 #include <algorithm>
+#include <cstdint>
+#include <bit>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -25,6 +28,7 @@
 #include <numeric>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace sextant {
     std::vector<double> seed_norm_bounds(double lo, double hi) {
@@ -964,32 +968,58 @@ namespace sextant {
             if (!p.err.empty()) errorbar_style(o.errorbar, *o.color, has_cap(p.err), has_box(p.err), push);
         }
 
-        // A boundary list as the panel's text: "%.6g" values, comma-separated.
-        std::string bounds_text(const std::vector<double>& b) {
-            std::string s;
-            char buf[32];
-            for (std::size_t i = 0; i < b.size(); ++i) {
-                std::snprintf(buf, sizeof(buf), i ? ", %.6g" : "%.6g", b[i]);
-                s += buf;
+        // A boundary list as the panel's text: comma-separated, each value with
+        // the fewest digits that read back exactly. The last list's text is kept,
+        // since the panel asks every frame and a list may have 16384 values.
+        const std::string& bounds_text(const std::vector<double>& b) {
+            thread_local std::vector<double> last;
+            thread_local std::string text;
+            // By bits: 0.0 == -0.0, but their texts differ.
+            const auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
+            if (!std::ranges::equal(b, last, {}, bits, bits)) {
+                std::string s;
+                for (std::size_t i = 0; i < b.size(); ++i) {
+                    if (i) s += ", ";
+                    s += yaml::detail::format_fp(b[i]);
+                }
+                text = std::move(s);
+                last = b;
             }
-            return s;
+            return text;
         }
 
         // The text back to a list: numbers separated by commas or spaces;
         // nothing when a token isn't a number.
-        std::optional<std::vector<double>> parse_bounds(const char* text) {
+        std::optional<std::vector<double>> parse_bounds(const std::string& text) {
+            constexpr const char* kSeparators = " ,\t";
             std::vector<double> out;
-            const char* p = text;
-            for (;;) {
-                while (*p == ' ' || *p == ',' || *p == '\t') ++p;
-                if (!*p) break;
-                char* end = nullptr;
-                const double v = std::strtod(p, &end);
-                if (end == p) return std::nullopt;
+            for (std::size_t at = text.find_first_not_of(kSeparators); at != std::string::npos;) {
+                const std::size_t end = std::min(text.find_first_of(kSeparators, at), text.size());
+                double v = 0.0;
+                if (!yaml::detail::parse_fp(text.substr(at, end - at), v)) return std::nullopt;
                 out.push_back(v);
-                p = end;
+                at = text.find_first_not_of(kSeparators, end);
             }
             return out;
+        }
+
+        // A text field over a string of any length. True on Enter, and only if
+        // the text differs from what the field held when it was activated.
+        bool input_text_edited(const char* id, std::string& text) {
+            const auto resize = [](ImGuiInputTextCallbackData* data) {
+                if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+                    auto& s = *static_cast<std::string*>(data->UserData);
+                    s.resize(static_cast<std::size_t>(data->BufTextLen));
+                    data->Buf = s.data();
+                }
+                return 0;
+            };
+            if (!ImGui::InputText(id, text.data(), text.size() + 1,
+                                  ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize,
+                                  resize, &text))
+                return false;
+            const ImGuiInputTextState* s = ImGui::GetInputTextState(ImGui::GetItemID());
+            return !s || text != s->TextToRevertTo.Data;
         }
 
         // The colour norm, inside a field table after vmin/vmax: its kind, a
@@ -1027,11 +1057,10 @@ namespace sextant {
             if (o.norm.kind == ColorNorm::Kind::Boundaries) {
                 field_row("Bounds");
                 // Re-seeded every frame; the active field keeps its own buffer.
-                char buf[2048];
-                std::snprintf(buf, sizeof(buf), "%s", bounds_text(o.norm.bounds).c_str());
+                std::string text = bounds_text(o.norm.bounds);
                 ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::InputText("##nbounds", buf, sizeof(buf), ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    const auto b = parse_bounds(buf);
+                if (input_text_edited("##nbounds", text)) {
+                    const auto b = parse_bounds(text);
                     if (b && norm_bounds_ok(*b)) {
                         o.norm.bounds = *b;
                         push();

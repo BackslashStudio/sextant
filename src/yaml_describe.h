@@ -31,6 +31,7 @@
 #include "yaml_io.h"
 
 #include <charconv>
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -94,7 +95,11 @@ namespace sextant::yaml {
                 std::snprintf(buf, sizeof buf, "%.*g", p, static_cast<double>(x));
                 if (static_cast<Fp>(std::strtod(buf, nullptr)) == x) break;
             }
-            return buf;
+            // printf and strtod use the locale's decimal point.
+            std::string s = buf;
+            const std::string_view point = std::localeconv()->decimal_point;
+            if (const auto at = s.find(point); at != std::string::npos) s.replace(at, point.size(), ".");
+            return s;
 #endif
         }
 
@@ -120,7 +125,7 @@ namespace sextant::yaml {
             const char* b = s.data();
             const char* e = b + s.size();
             if (*b == '+') ++b;
-            if (b == e) return false;
+            if (b == e || (b != s.data() && (*b == '+' || *b == '-'))) return false;
 #if defined(__cpp_lib_to_chars)
             Fp v{};
             const auto r = std::from_chars(b, e, v);
@@ -128,10 +133,16 @@ namespace sextant::yaml {
             out = v;
             return true;
 #else
-            if (*b == ' ' || *b == '\t') return false;
+            // As from_chars: no leading space, no hexadecimal, '.' in every locale.
+            std::string t(b, e);
+            if (t[0] == ' ' || t[0] == '\t' || t.find_first_of("xX") != std::string::npos) return false;
+            if (const std::string point = std::localeconv()->decimal_point; point != ".") {
+                if (t.find(point) != std::string::npos) return false;
+                if (const auto at = t.find('.'); at != std::string::npos) t.replace(at, 1, point);
+            }
             char* end = nullptr;
-            const double v = std::strtod(b, &end);
-            if (end != e) return false;
+            const double v = std::strtod(t.c_str(), &end);
+            if (end != t.c_str() + t.size()) return false;
             out = static_cast<Fp>(v);
             return true;
 #endif
@@ -151,8 +162,6 @@ namespace sextant::yaml {
         // Check the decimal digits too: a fraction such as 2.0000000000000001
         // rounds to an integer in double. No int can need that many significant digits.
         inline bool parse_zorder(const std::string& s, int& out) {
-            // parse_fp strips a leading '+', then strtod would accept a second sign.
-            if (s.size() >= 2 && (s[0] == '+' || s[0] == '-') && (s[1] == '+' || s[1] == '-')) return false;
             double v;
             if (!parse_fp(s, v) || !std::isfinite(v) || std::trunc(v) != v
                 || v < std::numeric_limits<int>::min() || v > std::numeric_limits<int>::max()) return false;

@@ -31,6 +31,8 @@ public:
     int supersample()   const { return supersample_; }
 
 private:
+    void destroy();   // deletes the GL objects made so far
+
     int          width_       = 0;
     int          height_      = 0;
     int          supersample_ = 1;

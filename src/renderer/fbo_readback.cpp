@@ -31,15 +31,22 @@ FboReadback::FboReadback(int width, int height, int supersample)
 
     const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     caller.restore();
-    if (!complete)
+    if (!complete) {
+        destroy(); // a throwing constructor never reaches the destructor
         throw std::runtime_error("FboReadback: framebuffer incomplete");
+    }
 }
 
 FboReadback::~FboReadback() {
     unbind(); // a draw can throw before the normal unbind
+    destroy();
+}
+
+void FboReadback::destroy() {
     if (depth_rb_) glDeleteRenderbuffers(1, &depth_rb_);
     if (color_rb_) glDeleteRenderbuffers(1, &color_rb_);
     if (fbo_)      glDeleteFramebuffers(1, &fbo_);
+    depth_rb_ = color_rb_ = fbo_ = 0;
 }
 
 void FboReadback::bind() {
