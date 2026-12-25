@@ -34,6 +34,7 @@ For how these are used, see the [API guide](api.md) and [3D plots](3d.md).
   [BoxAspect](#boxaspect) · [Aspect3D](#aspect3d) · [Box3DStyle](#box3dstyle) ·
   [Plane2DOptions](#plane2doptions) · [Bar3DOptions](#bar3doptions) ·
   [SurfaceOptions](#surfaceoptions) · [SurfaceTriOptions](#surfacetrioptions) ·
+  [IsosurfaceOptions](#isosurfaceoptions) · [VolumeOptions](#volumeoptions) · [VolumeOpacity](#volumeopacity) ·
   [Scatter3DOptions](#scatter3doptions) · [Line3DOptions](#line3doptions) ·
   [Quiver3DOptions](#quiver3doptions) · [ErrorBar3D](#errorbar3d) · [ErrorBar3DOptions](#errorbar3doptions)
 - [Enums](#enums)
@@ -134,6 +135,10 @@ Each call returns the options, so calls chain:
 The most specific rule wins (a group over an axes over the figure), and of two equally
 specific ones the later. A rule for an axes not in the figure is ignored and reported. With
 no OpenGL context every group is written as vector (`SvgSaveReport::raster_fallback`).
+
+A visible `volume()` has no vector form. The export throws `std::invalid_argument` if its
+group is vector, and `std::runtime_error` if no image can be drawn; neither touches the
+file. `vectorize().raster_res(ax, zorder, dpi)` keeps just that group an image.
 
 ### SvgSaveReport
 
@@ -278,13 +283,13 @@ In `<sextant/derived.h>`; the binning of `sextant::hist()`.
 | `name` | `std::string` | empty | Titles the colorbar |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
 | `zorder` | `int` | `0` | As `LineOptions::zorder` |
-| `origin` | `std::string` | `"lower"` | `"lower"` draws row 0 at the bottom, `"upper"` at the top; anything else throws |
+| `origin` | `std::string` | `"lower"` | `"lower"` draws y index 0 at the bottom, `"upper"` at the top; anything else throws, and so does `"upper"` on a `heatmap_rec()` |
 | `contours` | `std::vector<double>` | empty | Contour levels in data units |
 | `contour_color` | `Color` | `Black` | |
 | `contour_linewidth` | `float` | `1` | |
 | `contour_labels` | `bool` | `false` | Write each level on its line |
 | `contour_fontsize` | `float` | `10` | |
-| `hint_labels` | `std::vector<std::string>` | empty | Row-major, `row * cols + col` |
+| `hint_labels` | `std::vector<std::string>` | empty | Per cell, indexed `i * ny + j` as the data; for `imshow()`, `row * cols + col` |
 
 ### ImageOptions
 
@@ -300,7 +305,7 @@ For `imshow_rgb()`. The image carries its own colours: no colormap, colorbar or 
 
 ### HeatmapRecOptions
 
-For `heatmap_rec()`: `HeatmapOptions` without `origin` (row 0 is at the first y edge).
+For `heatmap_rec()`: `HeatmapOptions` without `origin` (y index 0 is at the first y edge).
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -312,7 +317,7 @@ For `heatmap_rec()`: `HeatmapOptions` without `origin` (row 0 is at the first y 
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
 | `zorder` | `int` | `0` | As `LineOptions::zorder` |
 | `contours`, `contour_color`, `contour_linewidth`, `contour_labels`, `contour_fontsize` | | | As `HeatmapOptions`; traced between cell centres |
-| `hint_labels` | `std::vector<std::string>` | empty | Row-major, `row * cols + col` |
+| `hint_labels` | `std::vector<std::string>` | empty | Per cell, indexed `i * ny + j` as the data |
 
 ### HeatmapTriOptions
 
@@ -374,7 +379,8 @@ In `<sextant/derived.h>`; for `sextant::hist2d()`.
 How values map onto a colormap, as matplotlib's norms. A `norm` field on the
 heatmap kinds, `ContourOptions`, `Hist2dOptions`, `ScatterZOptions`,
 `QuiverOptions`, and the colour-mapped 3D kinds: `SurfaceOptions`, `SurfaceTriOptions`,
-`Scatter3DOptions`, `Line3DOptions` and `Quiver3DOptions`.
+`IsosurfaceOptions`, `VolumeOptions`, `Scatter3DOptions`, `Line3DOptions` and
+`Quiver3DOptions`.
 
 | Member | Meaning |
 |---|---|
@@ -801,8 +807,8 @@ What a callback registered with `Figure::connect()` receives. One flat record; t
 | `width`, `height` | `int` | `Resize` | The new plot area |
 | `pick_kind` | `PickKind` | `Pick` | What was hit |
 | `pick_object` | `ObjectId` | `Pick` | The object's id (0 = none); `find_object()` on the axes or plane gives its kind and index |
-| `pick_index` | `int` | `Pick` | Point, bar, marker or vertex; a surface sample; the flat cell index of a heatmap or `bar3d`; a fill's segment *i* (between its points *i* and *i* + 1); a `heatmap_tri`'s triangle; a contour's level or a filled contour's band; a pie's slice; a stack's layer; a `bar_stack`'s flat index (layer * bars + bar) |
-| `pick_row`, `pick_col` | `int` | `Pick` | For heatmap, `bar3d` and surface grids, and a `bar_stack`'s layer and bar, else -1 |
+| `pick_index` | `int` | `Pick` | Point, bar, marker or vertex; a surface sample; the flat cell index of a heatmap (`i * ny + j`) or `bar3d` (`i * nv + j`); a fill's segment *i* (between its points *i* and *i* + 1); a `heatmap_tri`'s triangle; a contour's level or a filled contour's band; a pie's slice; a stack's layer; a `bar_stack`'s flat index (layer * bars + bar); an isosurface's level index; a volume's flat sample index `(i * ny + j) * nz + k` (-1 if it does not fit an `int`) |
+| `pick_row`, `pick_col` | `int` | `Pick` | The first and second index on a grid: x and y for a heatmap, u and v for a `bar3d` or a surface; a `bar_stack`'s layer and bar; else -1 |
 | `pick_rows`, `pick_cols` | `int` | `Pick` | The size of that grid as drawn: nx, ny for a heatmap; layers, bars for a `bar_stack`; nu, nv for a `bar3d` or a surface; else 0 |
 | `pick_plane` | `ObjectId` | `Pick` | The plane's id for an object on a `Plane2D`, else 0; `Axes3D::plane_index()` gives its index in `plane_at()` |
 | `pick_twin` | `int` | `Pick` | In a cell with twins, the axes to ask `find_object()`: 0 the axes' own, 1 its `twinx()`, 2 its `twiny()` |
@@ -937,6 +943,51 @@ Passed to `Axes3D::plane()`.
 | `hint_labels` | `std::vector<std::string>` | empty | Per vertex |
 | `zorder` | `int` | `0` | As `Plane2DOptions::zorder`, for this object |
 
+### IsosurfaceOptions
+
+For `isosurface()` and `isosurface_tet()`.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `color` | `std::optional<Color>` | unset | One colour for every level, unless `colormap`; unset = the next cycle colour |
+| `colormap` | `bool` | `false` | Colour each level by its value |
+| `cmap` | `Colormap` | `Viridis` | |
+| `vmin`, `vmax` | `float` | `0`, `0` | Equal = the field's finite range (under `log()`, from the smallest value above 0) |
+| `norm` | `ColorNorm` | `linear()` | See [ColorNorm](#colornorm); with `colormap`. A level with no colour is not drawn |
+| `colorbar` | `bool` | `false` | Only with `colormap` |
+| `name` | `std::string` | empty | Colorbar title when colour-mapped, else legend key |
+| `show_legend` | `bool` | `true` | |
+| `visible` | `bool` | `true` | As `LineOptions::visible` |
+| `alpha` | `float` | `1` | |
+| `shading` | `float` | `0.45` | Smooth, from the field's gradient, both sides lit; 0 = unshaded |
+| `zorder` | `int` | `0` | As `Plane2DOptions::zorder`, for this object |
+
+### VolumeOptions
+
+For `volume()`. A volume has no legend key and takes no colour from the cycle.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `cmap` | `Colormap` | `Viridis` | |
+| `vmin`, `vmax` | `float` | `0`, `0` | Equal = the field's finite range (under `log()`, from the smallest value above 0) |
+| `norm` | `ColorNorm` | `linear()` | See [ColorNorm](#colornorm). A value with no colour is transparent |
+| `opacity` | `std::vector<VolumeOpacity>` | empty | The opacity curve: up to 16384 points, strictly increasing in `value`; straight between points along the colorbar, flat past the ends. Empty = a ramp from 0 at `vmin` to 0.3 at `vmax` |
+| `opacity_depth` | `float` | `0.1` | The thickness an opacity refers to, as a fraction (> 0) of the volume's longest drawn side: at 0.1, an alpha of 0.3 means a slab a tenth of the volume thick hides 30% of what is behind it |
+| `alpha` | `float` | `1` | Multiplies the curve |
+| `colorbar` | `bool` | `false` | |
+| `name` | `std::string` | empty | Colorbar title |
+| `visible` | `bool` | `true` | As `LineOptions::visible` |
+| `zorder` | `int` | `0` | As `Plane2DOptions::zorder`, for this object |
+
+### VolumeOpacity
+
+One point of `VolumeOptions::opacity`.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `value` | `double` | `0` | In data units; finite |
+| `alpha` | `float` | `0` | 0 to 1; 1 is solid at any thickness |
+
 ### Scatter3DOptions
 
 | Field | Type | Default | Meaning |
@@ -1056,7 +1107,7 @@ Pixel sizes here are measured at the box centre.
 | `ThetaZero` | `E`, `N`, `W`, `S`, `NE`, `NW`, `SW`, `SE` |
 | `ArrowHead` | `None`, `Open`, `Filled`, `Bar` |
 | `EventKind` | `Close`, `MouseDown`, `MouseUp`, `MouseMove`, `Scroll`, `KeyDown`, `KeyUp`, `Resize`, `Pick` |
-| `PickKind` | `None`, `Line`, `Scatter`, `ScatterZ`, `Bar`, `Heatmap`, `Bar3D`, `Surface`, `SurfaceTri`, `Scatter3D`, `Line3D`, `Quiver`, `Fill`, `Poly`, `Circle`, `Wedge`, `HeatmapTri`, `Contour`, `Quiver3D`, `Pie`, `Stack`, `BarStack` |
+| `PickKind` | `None`, `Line`, `Scatter`, `ScatterZ`, `Bar`, `Heatmap`, `Bar3D`, `Surface`, `SurfaceTri`, `Scatter3D`, `Line3D`, `Quiver`, `Fill`, `Poly`, `Circle`, `Wedge`, `HeatmapTri`, `Contour`, `Quiver3D`, `Pie`, `Stack`, `BarStack`, `Isosurface`, `IsosurfaceTet`, `Volume` |
 | `EventConsumed` | `None`, `Select`, `Navigate`, `GridDrag` |
 | `PanelTheme` | `Dark`, `Light`, `Classic` |
 | `Figure::StyleDetail` | `Style` (the looks), `State` (adds titles, limits, tick positions and labels, the suptitle, the figure size) |
@@ -1089,9 +1140,9 @@ field is a `std::vector` unless noted.
 | `QuiverData` | `x`, `y`, `u`, `v`, `c` (empty = a flat colour) |
 | `AxLineData` | `value`, `slope` (`double`), `mode` (`AxLineMode`), `x`, `y`, `x2`, `y2` (`Pos`); the unused ones 0 |
 | `AxSpanData` | `lo`, `hi` (`double`) |
-| `HeatmapData` | `data` (row-major), `rows`, `cols` (`int`), `xrange`, `yrange` (`Range`), `channels` (`int`: 1, or 3 / 4 for an `imshow_rgb()` image, `data` then `rows * cols * channels`), `x_edges`, `y_edges` (a `heatmap_rec()`'s, else empty). Values come back rounded to `float` |
+| `HeatmapData` | `data` (x slowest, `data[i * ny + j]`, for images too), `nx`, `ny` (`int`), `xrange`, `yrange` (`Range`), `channels` (`int`: 1, or 3 / 4 for an `imshow_rgb()` image, `data` then `nx * ny * channels`), `x_edges`, `y_edges` (a `heatmap_rec()`'s, else empty). Values come back rounded to `float` |
 | `HeatmapTriData` | `x`, `y`, `values`, `tri` (`std::uint32_t`; the derived triangulation if one was) |
-| `ContourData` | `x`, `y`, `z` (row-major), `levels` (as drawn; empty when set re-resolves them), `filled` (`bool`) |
+| `ContourData` | `x`, `y`, `z` (x slowest, `z[i * y.size() + j]`), `levels` (as drawn; empty when set re-resolves them), `filled` (`bool`) |
 | `PolyData` | `x`, `y` (in the options' `space`) |
 | `CircleData` | `cx`, `cy`, `r` (`Pos`) |
 | `WedgeData` | `cx`, `cy`, `r` (`Pos`), `theta1`, `theta2`, `inner` (`double`) |
@@ -1099,6 +1150,9 @@ field is a `std::vector` unless noted.
 | `Bar3DData` | `orient` (`PlaneOrientation`), `u`, `v`, `heights`, `bottoms` (empty = every bar on `bottom`) |
 | `SurfaceData` | `orient`, `u`, `v`, `heights` |
 | `SurfaceTriData` | `x`, `y`, `z`, `tri` (`std::uint32_t`; the derived triangulation if one was), `colors` (empty = flat) |
+| `IsosurfaceData` | `x`, `y`, `z`, `values` (`values[(i * ny + j) * nz + k]`), `levels` |
+| `IsosurfaceTetData` | `x`, `y`, `z`, `values` (one per point), `tets` (`std::uint32_t`, four per tetrahedron; the derived ones if any were), `levels` |
+| `VolumeData` | `x`, `y`, `z`, `values` (as `IsosurfaceData`) |
 | `Scatter3DData` | `x`, `y`, `z`, `colors` (empty = flat), `sizes` |
 | `Line3DData` | `x`, `y`, `z`, `colors` (empty = flat) |
 | `Quiver3DData` | `x`, `y`, `z`, `u`, `v`, `w`, `c` (empty = a flat colour) |

@@ -107,7 +107,7 @@ list series in call order. `set_zorder(id, z)` and `zorder(id)` change and read 
 later (see [objects and ids](#objects-and-ids)).
 
 ```cpp
-ax->heatmap(field, rows, cols, {0.0, 1.0}, {0.0, 1.0});
+ax->heatmap(field, {0.0, 1.0}, {0.0, 1.0}, nx, ny);
 ax->line(x, y, {.zorder = -1});     // under the heatmap, though plotted after it
 ```
 
@@ -304,8 +304,8 @@ adds nothing.
 ### heatmap and imshow
 
 ```cpp
-Axes& heatmap(std::span<const double> data, int rows, int cols,
-              Range xrange, Range yrange, HeatmapOptions opts = {});
+Axes& heatmap(std::span<const double> data, Range xrange, Range yrange,
+              int nx, int ny, HeatmapOptions opts = {});
 
 // <sextant/derived.h>, free functions:
 Axes&    imshow(Axes& ax, std::span<const double> data, int rows, int cols,
@@ -315,8 +315,8 @@ Plane2D& imshow(Plane2D& plane, std::span<const double> data, int rows, int cols
 ```
 
 ```cpp
-// Where the data lives in your own coordinates: a 90x140 grid over 400..700 nm.
-ax->heatmap(field, 90, 140, {400.0, 700.0}, {-1.0, 1.0},
+// Where the data lives in your own coordinates: 140 cells over 400..700 nm, 90 in y.
+ax->heatmap(field, {400.0, 700.0}, {-1.0, 1.0}, 140, 90,
             {.cmap = sextant::Colormap::Inferno, .vmin = 0.0f, .vmax = 1.0f,
              .colorbar = true, .name = "intensity"})
    .set_xtitle("wavelength (nm)");
@@ -327,14 +327,20 @@ sextant::imshow(*ax, field, rows, cols, {.colorbar = true});
 
 ![a heatmap over a real extent](images/docs/heatmap.png)
 
-`data` is **row-major**, `rows * cols` values, indexed `row * cols + col`. Values
-are stored in single precision.
+`data` holds `nx * ny` values with **x slowest**: `data[i * ny + j]` is the cell at x
+index *i* and y index *j*. `hint_labels` are indexed the same way. Every sample grid
+(`heatmap_rec`, `contour`, and in 3D `surface`, `bar3d`, `isosurface` and `volume`) is
+laid out like this. Values are stored in single precision.
 
 `xrange` and `yrange` say where the image sits in data space. They are the
 **outer edges** of the mesh, not cell centres, so a cell is `(hi - lo) / count`
 across and a tick at 3 falls on the boundary between two cells. The mesh is
-uniform; there is no per-cell coordinate vector. `imshow()` is the case
-`{0, cols}` by `{0, rows}`: one unit per cell, a heatmap for read-back and picks.
+uniform; there is no per-cell coordinate vector.
+
+`imshow()` takes a matrix as an image is stored: **row-major**, `rows * cols` values
+(and `hint_labels`) indexed `row * cols + col`, drawn over `{0, cols}` by `{0, rows}`,
+one unit per cell. After the call it is a heatmap with `nx = cols` and `ny = rows`:
+`heatmap_data()`, `set_heatmap_data()` and picks have x slowest.
 
 A reversed range (`lo > hi`) mirrors that axis. A degenerate (`lo == hi`) or
 non-finite one throws.
@@ -343,12 +349,11 @@ Automatic limits never pad a heatmap: the image meets the frame edge, as
 matplotlib's `imshow` does. Other data on the same axes is padded as usual, and
 where it reaches past the image only its own side gets the room.
 
-`origin` decides which end row 0 draws at: `"lower"` (default) puts it at the
-bottom, `"upper"` at the top; any other value throws. The buffer layout does not
+`origin` decides which end y index 0 (row 0 of an `imshow()`) draws at: `"lower"`
+(default) puts it at the bottom, `"upper"` at the top; any other value throws. The buffer layout does not
 change either way.
 
-Hovering a cell reports its **row and column** and value, which under a real
-extent are deliberately not the numbers on the axes.
+Hovering a cell reports the x and y of its **centre** and its value.
 
 On a **log or symlog axis** each cell is placed through the scale, so cells that
 are even in data are uneven on screen ([`heatmap_rec`](#heatmap_rec) with log-spaced
@@ -380,7 +385,8 @@ default), `origin` (`"upper"` by default, as matplotlib's `imshow`), `visible`,
 
 An image counts as a heatmap: `heatmap_count()`, `heatmap_data(i)` (with
 `HeatmapData::channels` 3 or 4), `set_heatmap_data(i, …)` (the channel count cannot
-change), visibility, `remove()` and picks work as for heatmaps. It has no colorbar
+change), visibility, `remove()` and picks work as for heatmaps, with **x slowest**:
+channel *c* of a pixel is `data[(i * ny + j) * channels + c]`. It has no colorbar
 and no contours; hover shows the pixel's colour. `Plane2D` has it too.
 
 ### heatmap_rec
@@ -388,19 +394,19 @@ and no contours; hover shows the pixel's colour. `Plane2D` has it too.
 Cells of any size, as matplotlib's `pcolormesh`:
 
 ```cpp
-Axes& heatmap_rec(std::span<const double> data, int rows, int cols,
+Axes& heatmap_rec(std::span<const double> data,
                   std::span<const double> x_edges, std::span<const double> y_edges,
                   HeatmapRecOptions opts = {});
 ```
 
 ```cpp
 std::vector<double> xe = {1, 10, 100, 1000}, ye = {0, 1, 3, 6};   // 3 x 3 cells
-ax->heatmap_rec(values, 3, 3, xe, ye, {.colorbar = true})
+ax->heatmap_rec(values, xe, ye, {.colorbar = true})
    .set_xscale(sextant::Scale::Log);                                // even cells on screen
 ```
 
-Column *j* spans `x_edges[j]..x_edges[j+1]` and row *i* `y_edges[i]..y_edges[i+1]`,
-so there are `cols + 1` and `rows + 1` edges, and row 0 is at the first y edge.
+`data[i * ny + j]` spans `x_edges[i]..x_edges[i+1]` and `y_edges[j]..y_edges[j+1]`: the
+edge counts give `nx + 1` and `ny + 1`, and y index 0 is at the first y edge.
 Edges are finite and strictly increasing or decreasing; log-spaced edges give even
 cells on a log axis. `HeatmapRecOptions` is `HeatmapOptions` without `origin`:
 colormap, `vmin` / `vmax`, `norm`, colorbar, name, `visible`, `zorder`,
@@ -410,7 +416,8 @@ cell centres.
 It counts as a heatmap: `heatmap_data(i)` returns its edges in
 `HeatmapData::x_edges` / `y_edges` (empty for the other kinds), and
 `set_heatmap_data(i, HeatmapData)` takes new ones; the span form of
-`set_heatmap_data()` throws for it. A wrong edge count, unordered or non-finite
+`set_heatmap_data()` throws for it, and so does an `origin` other than `"lower"` in
+`set_heatmap_options()`. A wrong edge count, unordered or non-finite
 edges, or too little data throw `std::invalid_argument`. `Plane2D` has it too.
 
 ### heatmap_tri
@@ -467,7 +474,7 @@ sextant::hist2d(*ax, px, py, {.xbins = 40, .ybins = 30, .cmin = 1.0,   // empty 
 
 As matplotlib's `hist2d`: counts the points in each bin and adds a heatmap, or a
 `heatmap_rec` when `x_edges` / `y_edges` are given, so it reads back, picks and
-removes as one (row 0 is the lowest y bin). `Hist2dOptions` sets the bin counts and
+removes as one (x slowest, y index 0 the lowest y bin). `Hist2dOptions` sets the bin counts and
 ranges (unset: the points' extent), `density`, `cmin` / `cmax` (bins below / above
 are empty), the colormap, norm, `vmin` / `vmax` (unset: the bins' extent; under log,
 the smallest count above 0) and colorbar. Bins are numpy's: half-open, the last one
@@ -756,7 +763,7 @@ is the series' own (a bar's edge colour); for `scatter_z` it is black.
 A heatmap can trace iso-lines through itself.
 
 ```cpp
-ax->heatmap(field, n, n, {-3.0, 3.0}, {-3.0, 3.0}, {
+ax->heatmap(field, {-3.0, 3.0}, {-3.0, 3.0}, n, n, {
         .cmap = sextant::Colormap::Coolwarm, .vmin = -8.0f, .vmax = 8.0f,
         .colorbar = true,
         .contours = {-6, -4, -2, 0, 2, 4, 6},
@@ -793,8 +800,8 @@ ax->contour(xs, ys, z, {.nlevels = 10, .filled = true,             // contourf
 ```
 
 As matplotlib's `contour` with 1D x and y, and with `filled = true` its
-`contourf`: `z` is row-major, one value per grid point (`z[i * x.size() + j]` at `(x[j], y[i])`), NaN allowed (its squares
-are left out). x and y are finite and strictly monotone. `ContourOptions` sets
+`contourf`, except that `z` has **x slowest**: `z[i * y.size() + j]` at `(x[i], y[j])`,
+the transpose of matplotlib's `Z`. NaN is allowed (its squares are left out). x and y are finite and strictly monotone. `ContourOptions` sets
 `levels` (or `nlevels` nice values over z's range, 7 by default), the colormap,
 `norm`, `vmin` / `vmax`, `line_color` (one colour for every line), `linewidth`,
 `labels` and `fontsize`, colorbar, name, `visible` and `zorder`.
@@ -865,7 +872,7 @@ A `ColorNorm norm` on `HeatmapOptions`, `HeatmapRecOptions`, `HeatmapTriOptions`
 | `ColorNorm::boundaries(b)` | `BoundaryNorm` | One colour per band `[b[i], b[i+1])` (the last closed), spread over the whole map; vmin / vmax unused |
 
 ```cpp
-ax->heatmap(anomaly, rows, cols, {0, 360}, {-90, 90},
+ax->heatmap(anomaly, {0, 360}, {-90, 90}, nx, ny,
             {.cmap = sextant::Colormap::RdBu, .vmin = -2.0f, .vmax = 6.0f,
              .norm = sextant::ColorNorm::two_slope(0.0f), .colorbar = true});
 ```
@@ -1147,7 +1154,7 @@ auto fig = sextant::Figure::create({.width = 1000, .height = 620,
 fig->add_subplot(2, 3, {1, 3})->line(x, y);   // the whole top row
 sextant::hist(*fig->add_subplot(4), n, 30);   // the grid shape is known by now
 fig->add_subplot(5)->bar(bx, bh);
-fig->add_subplot(6)->heatmap(f, 40, 40, {-2, 2}, {-2, 2});
+fig->add_subplot(6)->heatmap(f, {-2, 2}, {-2, 2}, 40, 40);
 ```
 
 ![a subplot grid with a spanning cell](images/docs/subplots.png)
@@ -1191,7 +1198,7 @@ and 3D subplots sit side by side:
 
 ```cpp
 fig->add_subplot(1, 2, 1)
-    ->heatmap(cells, 60, 60, {-3.0, 3.0}, {-3.0, 3.0})
+    ->heatmap(cells, {-3.0, 3.0}, {-3.0, 3.0}, 60, 60)
     .set_title("add_subplot: heatmap");
 
 fig->add_subplot3d(1, 2, 2)
@@ -1332,7 +1339,9 @@ stay vector: no seams between thousands of triangles in an SVG editor. The
 `SvgExportOptions` builders choose per figure, per axes or per zorder group (the
 most specific rule wins): `vectorize()` writes polygons instead, and `raster_res()`
 sets an image's dpi. If no OpenGL context can be made, the whole file is written as
-vector and `SvgSaveReport::raster_fallback` is `true`. A plane's heatmap in a vector
+vector and `SvgSaveReport::raster_fallback` is `true`. A visible
+[`volume`](3d.md#volume) has no vector form: vectorizing its group, or having no OpenGL
+context, throws and leaves the file alone. A plane's heatmap in a vector
 group is one image too, warped to its on-screen shape (`plane_image = Warped`, the
 default) or unwarped under one transform (`Affine`, easier to edit).
 
@@ -1452,7 +1461,7 @@ the limits and camera *your program set* (automatic where it set none), and a
 still returns to that camera.
 
 **Hints** work over any subplot and read out the values under the cursor: `x` and
-`y`, plus `z` for `scatter_z`, row, column and value for a heatmap, and the
+`y`, plus `z` for `scatter_z`, the cell centre and value for a heatmap, and the
 offsets of a series with error bars. Give each point extra hover text with
 `hint_labels`, index-aligned with your data:
 
@@ -1647,16 +1656,17 @@ event carries:
 
 - `pick_kind`: `Line`, `Scatter`, `ScatterZ`, `Bar`, `Heatmap`, `HeatmapTri`,
   `Contour`, `Quiver`, `Fill`, `Stack`, `BarStack`, `Poly`, `Circle`, `Wedge`, `Pie`; `Bar3D`, `Surface`,
-  `SurfaceTri`, `Scatter3D`, `Line3D`, `Quiver3D`.
+  `SurfaceTri`, `Scatter3D`, `Line3D`, `Quiver3D`, `Isosurface`, `IsosurfaceTet`, `Volume`.
 - `pick_object`: the object's [`ObjectId`](#objects-and-ids) (0 = none).
   `find_object(id)` on the axes, or on the `Plane2D`, gives its kind and its index
   within the kind (the `i` of `line_data(i)` and friends), or nothing if it has been
   removed since. An id stays valid when other objects are removed.
 - `pick_index`: the point, bar, marker or vertex; the flat cell index of a heatmap
-  or `bar3d`; a fill's segment *i*, between its points *i* and *i* + 1; a triangle
+  (`i * ny + j`) or `bar3d`; an isosurface's level; a volume's flat sample index
+  (`(i * ny + j) * nz + k`, or -1 if it does not fit an `int`); a fill's segment *i*, between its points *i* and *i* + 1; a triangle
   heatmap's triangle; a contour's level, or a filled contour's band; a pie's slice; a
   stack's layer; a bar stack's flat index (layer × bars + bar). `pick_row` /
-  `pick_col` for the grids, and a bar stack's layer and bar; `pick_rows` / `pick_cols`
+  `pick_col` for the grids (a heatmap's x and y index), and a bar stack's layer and bar; `pick_rows` / `pick_cols`
   the grid's size as drawn (nx, ny for a heatmap; layers, bars; nu, nv for a `bar3d`
   or a surface), else 0.
 - `pick_plane`: the plane's `ObjectId` for an object on a `Plane2D` (0 otherwise);
@@ -1731,7 +1741,8 @@ bars, pass them along: `set_line_data(i, data, err)` (see
 | `Figure::poll_events()` | Pumps window events once and delivers every figure's queued events; see macOS below |
 | `dispatch_events()` | Delivers this figure's queued events |
 
-The waits deliver [events](#events-and-picking) on the waiting thread.
+The waits deliver [events](#events-and-picking) on the waiting thread, and with them the
+window's [messages](#errors), such as a failed File → Save.
 
 **The rules:**
 
@@ -1830,7 +1841,8 @@ struct named after the kind (`LineData`, `ScatterData`, `ScatterZData`,
 `BarData`, `HeatmapData`, `HeatmapTriData`, `ContourData`, `FillData`, `StackData`,
 `BarStackData`, `QuiverData`, `AxLineData`, `AxSpanData`, `PolyData`, `CircleData`,
 `WedgeData`, `PieData`; in 3D `Bar3DData`, `SurfaceData`, `SurfaceTriData`,
-`Scatter3DData`, `Line3DData`, `Quiver3DData`), with fields named after the plotting
+`IsosurfaceData`, `IsosurfaceTetData`, `VolumeData`, `Scatter3DData`, `Line3DData`,
+`Quiver3DData`), with fields named after the plotting
 call's arguments. `bar_data` covers `hist()` too (bin centres and heights), and `heatmap_data` covers `imshow()`, `imshow_rgb()`, `heatmap_rec()`
 and `hist2d()`. Texts and annotations read back the same way:
 `text_count()`, `text_data(i)` (`TextData`; in 3D `Text3DData`) and
@@ -1871,7 +1883,8 @@ opts)` replaces them, checked as the plotting call checks them
 an unset `color` keeps the object's, and its `hint_labels` are kept. There are both
 for `line`, `scatter`, `scatter_z`, `bar`, `heatmap` (with `heatmap_rec()` and the
 images), `heatmap_tri` and `contour` on `Axes` and `Plane2D`, and `surface`,
-`surface_tri`, `scatter3d` and `line3d` on `Axes3D`:
+`surface_tri`, `isosurface`, `isosurface_tet`, `volume`, `scatter3d` and `line3d` on
+`Axes3D`:
 
 ```cpp
 auto o = ax->line_options(0);
@@ -1888,7 +1901,7 @@ draw a misleading plot is an exception rather than a best guess.
 
 | Thrown | When |
 |---|---|
-| `std::invalid_argument` | Mismatched lengths (`x`/`y`, `x`/`y`/`z`, `x`/`height`). An error-bar span that is not one entry per point. Heatmap `rows`/`cols` not positive, data too small, or a degenerate or non-finite range; an `origin` other than `"lower"`/`"upper"`. A non-finite contour level. A non-finite text or annotation coordinate. `fill()`, `stack()`, `bar_stack()` and `quiver()` spans of different lengths. Options passed to `set_*_options()` that the plotting call would refuse. A style file that is not YAML, not a sextant style file, or of a newer format version. A non-finite `axline()` / `axspan()` value, `from` or `to`. `set_xlim()` / `set_ylim()` with an end <= 0 on a log axis. A tick format without exactly one numeric conversion. `sharex()` / `sharey()` with an axes of another figure; `twinx()` on a twin; a negative or non-finite aspect ratio or pick radius. An invalid subplot index, a different grid shape, a cell already taken, a shape-less `add_subplot()` before any shape. Invalid grid weights. A non-positive size or dpi. An unknown `savefig` extension. A bad colour name or hex string. An empty event callback. In 3D, see [3d.md](3d.md#errors) |
+| `std::invalid_argument` | Mismatched lengths (`x`/`y`, `x`/`y`/`z`, `x`/`height`). An error-bar span that is not one entry per point. Heatmap `nx`/`ny` (an image's `rows`/`cols`) not positive, data too small, or a degenerate or non-finite range; an `origin` other than `"lower"`/`"upper"`, or other than `"lower"` on a `heatmap_rec()`. A non-finite contour level. A non-finite text or annotation coordinate. `fill()`, `stack()`, `bar_stack()` and `quiver()` spans of different lengths. Options passed to `set_*_options()` that the plotting call would refuse. A style file that is not YAML, not a sextant style file, or of a newer format version. A non-finite `axline()` / `axspan()` value, `from` or `to`. `set_xlim()` / `set_ylim()` with an end <= 0 on a log axis. A tick format without exactly one numeric conversion. `sharex()` / `sharey()` with an axes of another figure; `twinx()` on a twin; a negative or non-finite aspect ratio or pick radius. An invalid subplot index, a different grid shape, a cell already taken, a shape-less `add_subplot()` before any shape. Invalid grid weights. A non-positive size or dpi. An unknown `savefig` extension. A bad colour name or hex string. An empty event callback. In 3D, see [3d.md](3d.md#errors) |
 | `std::out_of_range` | A read-back or `set_*_data()` index past the count |
 | `std::logic_error` | `refresh()` before `show()` or after the window closed; `poll_events()` off the main thread on macOS |
 | `std::runtime_error` | The window or OpenGL context could not be created |
@@ -1905,8 +1918,11 @@ auto previous = sextant::Figure::set_message_handler([](std::string_view msg) {
 });
 ```
 
-The handler may be called on any thread, and on several at once; sextant holds
-none of its locks while calling it, so it may block or call back into sextant.
+The handler runs on the thread making the call that raised the message, inside that
+call, and possibly on several threads at once. It never runs on a window's thread:
+what a window reports by itself (a failed File → Save) is queued and delivered where
+its [events](#events-and-picking) are, or by `close()`. sextant holds none of its locks
+while calling it, so it may block or call back into sextant.
 An empty handler restores the default; an exception it throws is ignored.
 
 ---

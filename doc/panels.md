@@ -227,12 +227,14 @@ their points. An inserted point copies its neighbour's error bar.
 
 ### Matrices
 
-A heatmap's table is its grid, rows by columns. A frozen header row and column
+A heatmap's table is its grid: a row per x index, a column per y index, so the table is
+the picture on its side. A frozen header row and column
 carry `+` and `x` for whole columns and rows. An insert copies its predecessor
 so the picture does not jump; a removal closes the gap. With one row or column
-left, the `x` is greyed out and a tooltip explains.
+left, the `x` is greyed out and a tooltip explains. The grid of a `heatmap_rec()` keeps
+its size, which its edges fix.
 
-A note above the grid says which end of the screen row 0 is drawn at, and, for a
+A note above the grid says which end of the screen column 0 (y index 0) is drawn at, and, for a
 heatmap with an extent, the extent and the cell size it implies.
 
 A very wide matrix (more than about 500 columns) gets a **First column** spinner that
@@ -285,6 +287,17 @@ whole), facing, offset and alpha. Its 2D objects follow as
 `P0 line 0` and so on, edited exactly as in a 2D cell. A mesh tab shows its
 **Topology** (face count and the vertex indices of each face) read-only;
 re-meshing is a data change, not an edit.
+
+An **isosurface** tab lists the grid (or the tetrahedra), the value range and the
+triangles drawn per level, then its appearance and its **Levels**: a slider each over
+the field's range, *Remove* beside it, and *Add level*. Right-click a slider to type an
+exact value. A level cannot be dragged past its neighbours.
+
+A **volume** tab lists the grid and the value range, then its appearance and the
+**Opacity** curve, drawn over a histogram of the field along the colorbar. Drag a point
+to move it, double-click to add one, and right-click one to type its value and alpha or
+remove it. *Reset* returns to the automatic ramp. The field's values are not shown as a
+table.
 
 ![Orbiting, then editing a surface's colormap and a bar3d height](images/panels/scene.gif)
 

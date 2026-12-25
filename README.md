@@ -8,7 +8,7 @@
 <p align="center"><b>Plotting for C++ that never gets in the way.</b></p>
 
 <p align="center">
-  <a href="https://github.com/BackslashStudio/sextant/actions/runs/50606618720"><img src="https://img.shields.io/badge/CI-passing%20(v1.4.1)-brightgreen" alt="CI"></a>
+  <a href="https://github.com/BackslashStudio/sextant/actions/runs/51815880661"><img src="https://img.shields.io/badge/CI-passing%20(v1.4.2)-brightgreen" alt="CI"></a>
   <a href="https://github.com/BackslashStudio/sextant/releases/latest"><img src="https://img.shields.io/github/v/release/BackslashStudio/sextant" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/C%2B%2B-20-blue" alt="C++20">
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows | Linux | macOS">
@@ -140,7 +140,7 @@ auto ax3 = fig->add_subplot3d(1, 2, 2);          // beside a 2D cell in the same
 ax3->surface(sextant::PlaneOrientation::XY, x, y, heights,
              {.colormap = true, .colorbar = true});
 ax3->plane(sextant::PlaneOrientation::XY, -10.0) // a 2D plane inside the scene
-   ->heatmap(field, rows, cols, {-3, 3}, {-3, 3});
+   ->heatmap(field, {-3, 3}, {-3, 3}, nx, ny);
 ```
 
 |               |                                                                                              |
@@ -148,6 +148,8 @@ ax3->plane(sextant::PlaneOrientation::XY, -10.0) // a 2D plane inside the scene
 | `bar3d`       | Bars on a grid, standing along any axis, stackable with per-bar bases.                       |
 | `surface`     | A sheet over a grid, flat or colour-mapped by height, with an optional wireframe.            |
 | `surface_tri` | A sheet on a triangle mesh: give the triangles, or let sextant triangulate scattered points. |
+| `isosurface`  | The surfaces where a sampled 3D field equals given levels, on a grid or scattered points.    |
+| `volume`      | A 3D field as a translucent medium, with an opacity curve over its values.                   |
 | `scatter3d`   | Markers in space, flat or colour-mapped, with depth shading.                                 |
 | `line3d`      | A path through space, flat or colour-mapped along its length, open or closed.                |
 | `quiver3d`    | An arrow per point in space, flat or colour-mapped.                                          |
@@ -275,7 +277,7 @@ while (!fig->wait_closed(1.0 / 60)) {   // until the window is closed
 - **SVG: `fig->savefig("out.svg")`.** Vector, with each 3D group one embedded
   image by default (`SvgExportOptions::vectorize()` writes it as polygons). Works
   headless: a 2D SVG needs no OpenGL context at all, and a 3D one is written all
-  vector when no context can be made.
+  vector when no context can be made (a `volume` has no vector form and needs one).
 - **In memory: `render_png()`, `render_svg()`, `render_rgba()`.** The same bytes
   the files would hold, or the raw RGBA pixels, for a web server, a GUI or a test.
 - **No display needed on Linux.** PNG export runs in containers, CI and SSH
