@@ -475,19 +475,24 @@ namespace lt {
             }
         }
 
-        // While one is alive, GL records the framebuffers and renderbuffers it makes
-        // and reports every framebuffer incomplete.
+        // While one is alive, GL records the framebuffers, renderbuffers and textures
+        // it makes and reports every framebuffer incomplete, after the first `complete` checks.
         struct IncompleteGl {
-            static inline std::vector<GLuint> framebuffers, renderbuffers;
+            static inline int complete_left = 0;
+            static inline std::vector<GLuint> framebuffers, renderbuffers, textures;
             static inline PFNGLGENFRAMEBUFFERSPROC gen_fb = nullptr;
             static inline PFNGLGENRENDERBUFFERSPROC gen_rb = nullptr;
+            static inline PFNGLGENTEXTURESPROC gen_tex = nullptr;
             static inline PFNGLCHECKFRAMEBUFFERSTATUSPROC check_status = nullptr;
 
-            IncompleteGl() {
+            explicit IncompleteGl(int complete = 0) {
+                complete_left = complete;
                 framebuffers.clear();
                 renderbuffers.clear();
+                textures.clear();
                 gen_fb = glGenFramebuffers;
                 gen_rb = glGenRenderbuffers;
+                gen_tex = glGenTextures;
                 check_status = glCheckFramebufferStatus;
                 glGenFramebuffers = [](GLsizei n, GLuint* ids) {
                     gen_fb(n, ids);
@@ -497,11 +502,18 @@ namespace lt {
                     gen_rb(n, ids);
                     renderbuffers.insert(renderbuffers.end(), ids, ids + n);
                 };
-                glCheckFramebufferStatus = [](GLenum) -> GLenum { return GL_FRAMEBUFFER_UNSUPPORTED; };
+                glGenTextures = [](GLsizei n, GLuint* ids) {
+                    gen_tex(n, ids);
+                    textures.insert(textures.end(), ids, ids + n);
+                };
+                glCheckFramebufferStatus = [](GLenum target) -> GLenum {
+                    return complete_left-- > 0 ? check_status(target) : GL_FRAMEBUFFER_UNSUPPORTED;
+                };
             }
             ~IncompleteGl() {
                 glGenFramebuffers = gen_fb;
                 glGenRenderbuffers = gen_rb;
+                glGenTextures = gen_tex;
                 glCheckFramebufferStatus = check_status;
             }
             IncompleteGl(const IncompleteGl&) = delete;
@@ -583,6 +595,85 @@ namespace lt {
                 check(draw != read && bound(GL_DRAW_FRAMEBUFFER_BINDING) == draw
                       && bound(GL_READ_FRAMEBUFFER_BINDING) == read,
                       "headless: and puts back the caller's draw and read framebuffers");
+
+                // Every way to make a target, with a renderbuffer of the caller's bound.
+                GLuint host = 0;
+                glGenRenderbuffers(1, &host);
+                const auto callers = [&] {
+                    return bound(GL_RENDERBUFFER_BINDING) == host && bound(GL_DRAW_FRAMEBUFFER_BINDING) == draw
+                           && bound(GL_READ_FRAMEBUFFER_BINDING) == read;
+                };
+                const auto kept = [&](const auto& make) {
+                    glBindRenderbuffer(GL_RENDERBUFFER, host);
+                    make();
+                    return callers();
+                };
+                const auto incomplete = [&](const auto& make) {
+                    const IncompleteGl gl;
+                    bool failed = false;
+                    const bool same = kept([&] {
+                        try {
+                            make();
+                        } catch (const std::runtime_error&) {
+                            failed = true;
+                        }
+                    });
+                    return failed && same;
+                };
+                check(kept([] { FboReadback made(32, 24, 1); })
+                      && incomplete([] { FboReadback made(32, 24, 1); }),
+                      "headless: an FboReadback, complete or not, keeps the caller's renderbuffer bound");
+                PlotFbo plot;
+                check(kept([&] { plot.ensure_size(32, 24, 1); }) && kept([&] { plot.ensure_size(40, 24, 2); }),
+                      "headless: so does a PlotFbo, made and resized");
+                check(incomplete([] { PlotFbo made; made.ensure_size(32, 24, 1); }),
+                      "headless: and one that throws as incomplete");
+                check(kept([&] {
+                          try {
+                              const PlotFbo::Bound drawing(plot);
+                              throw std::runtime_error("drawing failed");
+                          } catch (const std::runtime_error&) {}
+                      }),
+                      "headless: and one whose drawing throws, while it is still alive");
+                while (glGetError() != GL_NO_ERROR) {}
+                check(incomplete([&] { plot.bind(); plot.ensure_size(48, 24, 1); })
+                      && glGetError() == GL_NO_ERROR,
+                      "headless: and one resized while bound, which then throws");
+
+                // The render target fails, then the resolve target does.
+                for (const int complete : {0, 1}) {
+                    PlotFbo retried;
+                    const auto fails = [&] {
+                        glBindRenderbuffer(GL_RENDERBUFFER, host);
+                        const IncompleteGl gl(complete);
+                        try {
+                            retried.ensure_size(32, 24, 2);
+                        } catch (const std::runtime_error&) {
+                            const std::size_t made = static_cast<std::size_t>(complete) + 1;
+                            return callers() && IncompleteGl::framebuffers.size() == made
+                                   && IncompleteGl::textures.size() == made
+                                   && std::ranges::none_of(IncompleteGl::textures,
+                                                           [](GLuint id) { return glIsTexture(id) == GL_TRUE; })
+                                   && std::ranges::none_of(IncompleteGl::framebuffers,
+                                                           [](GLuint id) { return glIsFramebuffer(id) == GL_TRUE; })
+                                   && std::ranges::none_of(IncompleteGl::renderbuffers,
+                                                           [](GLuint id) { return glIsRenderbuffer(id) == GL_TRUE; })
+                                   && retried.color_texture() == 0;
+                        }
+                        return false;
+                    };
+                    const std::string which = complete ? "resolve" : "render";
+                    const bool first = fails(), again = fails();
+                    check(first && again, "headless: a PlotFbo whose " + which
+                          + " target is incomplete keeps nothing and fails again at the same size");
+                    retried.ensure_size(32, 24, 2);
+                    retried.bind();
+                    check(retried.width() == 32 && retried.color_texture() != 0
+                          && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
+                          "headless: and is made at that size once the driver allows it (" + which + ")");
+                    retried.unbind();
+                }
+                glDeleteRenderbuffers(1, &host);
             }
             fbo.unbind();
         }

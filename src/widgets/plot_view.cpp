@@ -121,12 +121,13 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
 
     // What is drawn, for hit-testing: the cells render_frame() lays out.
     const std::vector<AxesLayout> layout = axes_layouts(fl);
-    plot_fbo.bind();
-    data.polar().set_nav_active(polar_drag_);
-    data.set_volume_supersample(plot_fbo.supersample());
-    render_frame(dev, data, fsnap, render_w, render_h, pixel_ratio, nullptr, &fl, pv.events);
-    data.polar().set_nav_active(false);
-    plot_fbo.unbind();
+    {
+        const PlotFbo::Bound bound(plot_fbo);
+        data.polar().set_nav_active(polar_drag_);
+        data.set_volume_supersample(plot_fbo.supersample());
+        render_frame(dev, data, fsnap, render_w, render_h, pixel_ratio, nullptr, &fl, pv.events);
+        data.polar().set_nav_active(false);
+    }
 
     // What only a drawn frame knows, for the other components: the live size,
     // the measurements and the resolved auto limits.
@@ -297,13 +298,12 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
                                    &pv.hint_index, fsnap.pick_radius);
             }
             if (hint) {
-                plot_fbo.bind();
+                const PlotFbo::Bound bound(plot_fbo);
                 glViewport(0, 0, plot_fbo.render_width(), plot_fbo.render_height());
                 dev.begin_nvg_frame(render_w, render_h, pixel_ratio);
                 dev.renderer().draw_hint(render_w, render_h, hint->anchor_x, hint->anchor_y,
                                          hint->text);
                 dev.end_nvg_frame();
-                plot_fbo.unbind();
             }
         }
     }

@@ -16,6 +16,9 @@ namespace lt {
         PFNGLTEXIMAGE2DPROC real_tex_image_2d = nullptr;
         PFNGLRENDERBUFFERSTORAGEPROC real_renderbuffer_storage = nullptr;
         PFNGLBUFFERDATAPROC real_buffer_data = nullptr;
+        // For the scratch framebuffer, which a check that replaces these must not see.
+        PFNGLGENFRAMEBUFFERSPROC real_gen_framebuffers = nullptr;
+        PFNGLCHECKFRAMEBUFFERSTATUSPROC real_check_status = nullptr;
         std::atomic<int> g_textures{0}, g_renderbuffers{0}, g_buffers{0};
 
         std::vector<unsigned char> noise(std::size_t n) {
@@ -111,7 +114,7 @@ namespace lt {
             const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
 
             GLuint fbo = 0;
-            glGenFramebuffers(1, &fbo);
+            real_gen_framebuffers(1, &fbo);
             glBindFramebuffer(GL_FRAMEBUFFER, fbo);
             if (depth) {
                 glFramebufferRenderbuffer(GL_FRAMEBUFFER,
@@ -123,7 +126,7 @@ namespace lt {
                 glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
                                           static_cast<GLuint>(rb));
             }
-            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+            if (real_check_status(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
                 glDisable(GL_SCISSOR_TEST);
                 glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
                 glDepthMask(GL_TRUE);
@@ -166,6 +169,8 @@ namespace lt {
             real_tex_image_2d = glad_glTexImage2D;
             real_renderbuffer_storage = glad_glRenderbufferStorage;
             real_buffer_data = glad_glBufferData;
+            real_gen_framebuffers = glad_glGenFramebuffers;
+            real_check_status = glad_glCheckFramebufferStatus;
         }
         glad_glTexImage2D = poisoned_tex_image_2d;
         glad_glRenderbufferStorage = poisoned_renderbuffer_storage;

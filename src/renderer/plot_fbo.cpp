@@ -73,6 +73,7 @@ void PlotFbo::ensure_size(int width, int height, int supersample) {
     height = std::max(1, height);
     const int ss = std::clamp(supersample, 1, kMaxSupersample);
     if (width == width_ && height == height_ && ss == supersample_ && fbo_ != 0) return;
+    unbind(); // or `caller` would save the framebuffer deleted below
     SavedTarget caller;
     caller.save();
     destroy();
@@ -104,8 +105,10 @@ void PlotFbo::ensure_size(int width, int height, int supersample) {
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
                               GL_RENDERBUFFER, depth_rb_);
 
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        destroy(); // so the next call tries again
         throw std::runtime_error("PlotFbo: framebuffer incomplete");
+    }
 
     // Display-size resolve target, only when there is something to resolve.
     if (supersample_ > 1) {
@@ -123,8 +126,10 @@ void PlotFbo::ensure_size(int width, int height, int supersample) {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                                GL_TEXTURE_2D, resolved_tex_, 0);
         // No depth/stencil needed for the resolve pass.
-        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            destroy();
             throw std::runtime_error("PlotFbo: resolve framebuffer incomplete");
+        }
     }
 
     glBindTexture(GL_TEXTURE_2D, 0);
