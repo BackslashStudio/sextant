@@ -56,11 +56,12 @@ struct Axes::Impl {
     ColorbarOptions colorbar_opts;
     AxesStyle     axes_style;
 
-    // Axis limits (auto = not yet set by user)
+    // Axis limits (auto = follow the data)
     double xmin = 0, xmax = 1;
     double ymin = 0, ymax = 1;
     bool   xlim_auto = true;
     bool   ylim_auto = true;
+    double xmargin = kAutoScalePad, ymargin = kAutoScalePad;
     LimitStamps limit_stamps;
     StyleStamps style_stamps;
 
@@ -74,7 +75,7 @@ struct Axes::Impl {
     std::uint64_t owner = 0;
 
     // sharex()/sharey(). A group owns one axis' value domain:
-    // its limits (lo, hi, auto), their LimitStamps part and its scale. Every
+    // its limits (lo, hi, auto), their stamp, its margin and scale. Every
     // member holds the same copy of those fields, so readers stay per-axes;
     // whatever writes them on one member copies them to the rest
     // (sync_shared_x/y()). Members leave in ~Axes(); cla() keeps membership.
@@ -189,6 +190,7 @@ struct Axes::Impl {
         s.axes_style = axes_style;
         s.xmin = xmin; s.xmax = xmax; s.ymin = ymin; s.ymax = ymax;
         s.xlim_auto = xlim_auto; s.ylim_auto = ylim_auto;
+        s.xmargin = xmargin; s.ymargin = ymargin;
         s.limit_stamps = limit_stamps;
         s.style_stamps = style_stamps;
         s.xscale = xscale; s.yscale = yscale;

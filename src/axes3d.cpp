@@ -770,6 +770,24 @@ namespace sextant {
         return *this;
     }
 
+    Axes3D& Axes3D::set_xlim_auto() {
+        d->xlim_auto = true;
+        d->limit_stamps.x = next_snapshot_generation();
+        return *this;
+    }
+
+    Axes3D& Axes3D::set_ylim_auto() {
+        d->ylim_auto = true;
+        d->limit_stamps.y = next_snapshot_generation();
+        return *this;
+    }
+
+    Axes3D& Axes3D::set_zlim_auto() {
+        d->zlim_auto = true;
+        d->limit_stamps.z = next_snapshot_generation();
+        return *this;
+    }
+
     namespace {
         // As 2D's set_scale(): set limits the new scale can't place go back to
         // automatic, and the limit and tick lanes take fresh stamps.

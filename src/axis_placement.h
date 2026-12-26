@@ -26,6 +26,13 @@ namespace sextant {
         AxisPlacement a;
         if (pin) {
             a.pos = std::clamp(*pin, std::min(lo, hi), std::max(lo, hi));
+            // An automatic end is mapped back from scale space, which can
+            // round it just past the pin that set it.
+            if (!s.linear()) {
+                const double eps = 1e-12 * std::fabs(s.fwd(hi) - s.fwd(lo));
+                for (const double end : {lo, hi})
+                    if (std::fabs(s.fwd(a.pos) - s.fwd(end)) <= eps) a.pos = end;
+            }
         } else {
             switch (p) {
                 case AxisPosition::Mid:

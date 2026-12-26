@@ -7,7 +7,10 @@
 #include "coord_transform3d.h"
 #include "plot_objects.h"
 #include "polar_geometry.h"
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -38,6 +41,22 @@ namespace sextant {
         const std::optional<double>& pin = x ? m.axes_style.origin_x : m.axes_style.origin_y;
         const AxisScale& s = x ? m.xscale : m.yscale;
         if (pin && s.valid(*pin)) g.pins.add(s.fwd(*pin));
+    }
+
+    // pad_axis() in scale space, mapped back to data units. A margin that takes
+    // an end, or the span in scale space, out of a double's range is dropped.
+    inline void pad_scaled(const AutoAxis& a, const AxisScale& s, double margin, double& lo, double& hi) {
+        for (const double m : {margin, 0.0}) {
+            pad_axis(a, m, lo, hi);
+            const bool span_fits = std::isfinite(hi - lo);
+            lo = s.inv(lo);
+            hi = s.inv(hi);
+            if (span_fits && std::isfinite(lo) && std::isfinite(hi) && limits_fit(s, lo, hi)) return;
+        }
+        // Data at a double's limit: its log can round to an exponent past it.
+        constexpr double top = std::numeric_limits<double>::max();
+        lo = std::clamp(lo, -top, top);
+        hi = std::clamp(hi, -top, top);
     }
 
     // Automatic limits are worked out in each axis' scale space (settled,
@@ -77,16 +96,8 @@ namespace sextant {
             };
             widen(gx, in_scale(st.origin_x, xs), xauto, b.x.loose);
             widen(gy, in_scale(st.origin_y, ys), yauto, b.y.loose);
-            if (xauto) {
-                pad_axis(b.x, kAutoScalePad, r.xmin, r.xmax);
-                r.xmin = xs.inv(r.xmin);
-                r.xmax = xs.inv(r.xmax);
-            }
-            if (yauto) {
-                pad_axis(b.y, kAutoScalePad, r.ymin, r.ymax);
-                r.ymin = ys.inv(r.ymin);
-                r.ymax = ys.inv(r.ymax);
-            }
+            if (xauto) pad_scaled(b.x, xs, snap.xmargin, r.xmin, r.xmax);
+            if (yauto) pad_scaled(b.y, ys, snap.ymargin, r.ymin, r.ymax);
         }
         return r;
     }
@@ -205,8 +216,8 @@ namespace sextant {
             }
             return {xmin, xmax, ymin, ymax, zmin, zmax};
         }
-        // No data: the declared limits, widened to a pin on an automatic axis
-        // and padded, in scale space.
+        // No data: automatic axes start from their defaults. Only a pin
+        // widens and pads them, in scale space.
         struct PinnedAxis {
             bool automatic;
             const std::optional<double>* pin;
@@ -222,15 +233,9 @@ namespace sextant {
         for (const PinnedAxis& a: ax) {
             if (!a.automatic) continue;
             const AxisScale& sc = *a.scale;
-            // Declared 0..1 the scale can't place: one unit of scale space
-            // from 0 (1..base on log).
-            if (!limits_fit(sc, *a.lo, *a.hi)) {
-                *a.lo = sc.inv(0.0);
-                *a.hi = sc.inv(1.0);
-            }
-            // Fixed limits are never widened or padded (the pin is clamped
-            // instead); an axes with no data keeps its declared limits unless
-            // the pin is on this axis.
+            // The snapshot may still hold the last manual endpoints.
+            *a.lo = sc.kind == Scale::Log ? 1.0 : 0.0;
+            *a.hi = sc.kind == Scale::Log ? sc.base : 1.0;
             if (!a.pin->has_value() || !sc.valid(**a.pin)) continue;
             double lo = sc.fwd(*a.lo), hi = sc.fwd(*a.hi);
             widen_for_origin(std::optional<double>(sc.fwd(**a.pin)), true, lo, hi);

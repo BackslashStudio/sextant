@@ -1257,6 +1257,9 @@ struct AxesAspect {
     bool operator==(const AxesAspect&) const = default;
 };
 
+// Default padding at each end of an automatic axis, as a fraction of its span.
+inline constexpr double kAutoScalePad = 0.05;
+
 // Everything the render thread needs from Axes::Impl: decoration and limits
 // copied, plot data shared via CowVec. Built by Axes::Impl::build_snapshot().
 struct RenderSnapshot {
@@ -1302,13 +1305,14 @@ struct RenderSnapshot {
 
     double xmin = 0, xmax = 1, ymin = 0, ymax = 1;
     bool   xlim_auto = true, ylim_auto = true;
+    double xmargin = kAutoScalePad, ymargin = kAutoScalePad;
     LimitStamps limit_stamps;
     StyleStamps style_stamps;
 
     // Axes::set_xscale()/set_yscale(); a plane's sheet keeps Linear.
     AxisScale xscale, yscale;
     // Axes::sharex()/sharey(): the share group's id, 0 = not shared. Members
-    // hold the same limits, limit stamp and scale (copy_shared_x/y()).
+    // hold the same limits, stamp, margin and scale (copy_shared_x/y()).
     unsigned long long xshare = 0, yshare = 0;
     // Axes::set_xtick_format()/set_ytick_format(); empty = the scale's default.
     std::string xtick_format, ytick_format;
@@ -1382,12 +1386,14 @@ template <class D, class S>
 void copy_shared_x(D& d, const S& s) {
     d.xmin = s.xmin; d.xmax = s.xmax; d.xlim_auto = s.xlim_auto;
     d.limit_stamps.x = s.limit_stamps.x;
+    d.xmargin = s.xmargin;
     d.xscale = s.xscale;
 }
 template <class D, class S>
 void copy_shared_y(D& d, const S& s) {
     d.ymin = s.ymin; d.ymax = s.ymax; d.ylim_auto = s.ylim_auto;
     d.limit_stamps.y = s.limit_stamps.y;
+    d.ymargin = s.ymargin;
     d.yscale = s.yscale;
 }
 

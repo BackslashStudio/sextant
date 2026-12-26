@@ -673,6 +673,9 @@ namespace lt {
     void test_scale3d_minor();
     void test_scale3d_format();
 
+    // axis_options.cpp
+    void test_axis_options();
+
     // share.cpp
     void test_share();
 

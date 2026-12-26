@@ -186,9 +186,6 @@ namespace sextant {
         double xmin, xmax, ymin, ymax;
     };
 
-    // Padding around automatic limits, as a fraction of the range.
-    inline constexpr double kAutoScalePad = 0.05;
-
     // An unpadded interval on one axis; empty until something is added.
     struct AxisSpan {
         double lo = std::numeric_limits<double>::max();
@@ -233,7 +230,7 @@ namespace sextant {
         settle_axis(a);
         AxisSpan whole = a.loose;
         whole.add(a.tight);
-        const double d = (whole.hi - whole.lo) * pad;
+        const double d = pad == 0.0 ? 0.0 : (whole.hi - whole.lo) * pad;  // the span may be infinite
         AxisSpan out;
         if (!a.loose.empty()) out = {a.loose.lo - d, a.loose.hi + d};
         out.add(a.tight);
@@ -643,14 +640,14 @@ namespace sextant {
         }
         if (lo >= hi) return {};
         const double step = nice_step((hi - lo) / target);
-        if (!(step > 0.0)) return {};
+        if (!(step > 0.0) || !std::isfinite(step)) return {};
         const double first = std::ceil(lo / step) * step;
         std::vector<Tick> ticks;
         // `first + k * step`, not `v += step`: accumulation drifts and prints e.g.
         // "-2.77556e-17" instead of "0".
         for (int k = 0; ; ++k) {
             double v = first + k * step;
-            if (v > hi + step * 1e-6) break;
+            if (!std::isfinite(v) || v > hi + step * 1e-6) break;
             if (v < lo - step * 1e-6) continue;
             // Snap near-zero (within 1e-6 steps) to exactly 0, which also avoids
             // printing "-0".

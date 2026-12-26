@@ -189,6 +189,8 @@ namespace sextant {
             std::vector<double> out;
             const double k0 = std::ceil(lo / ms - 1e-9), k1 = std::floor(hi / ms + 1e-9);
             if (k1 - k0 > 10000.0) return {};
+            // Past 2^53 a double no longer advances by 1: the loop would not end.
+            if (std::max(std::fabs(k0), std::fabs(k1)) >= 9007199254740992.0) return {};
             for (double k = k0; k <= k1; k += 1.0) {
                 const double r = std::fmod(k, static_cast<double>(ndivs));
                 if (r == 0.0) continue; // a major

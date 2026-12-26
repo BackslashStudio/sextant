@@ -184,6 +184,8 @@ namespace sextant {
 
         // Throw unless both are finite and lo != hi (lo > hi turns r inward).
         PolarAxes& set_rlim(double lo, double hi);
+        // Follow the data again, keeping the turn, direction and sector.
+        PolarAxes& set_rlim_auto();
         // One end, the other kept at its current value (rlim()).
         PolarAxes& set_rmin(double lo);
         PolarAxes& set_rmax(double hi);

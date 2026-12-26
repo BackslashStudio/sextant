@@ -309,6 +309,18 @@ namespace sextant {
 
         Axes& set_ylim(double lo, double hi);
 
+        // Follow the data again on this axis, for the whole share group.
+        Axes& set_xlim_auto();
+
+        Axes& set_ylim_auto();
+
+        // Automatic padding at each end, as a fraction of the span in scale
+        // space (default 0.05). Heatmap extents stay unpadded. Throws
+        // std::invalid_argument if the margin is negative or not finite.
+        Axes& set_xmargin(double margin);
+
+        Axes& set_ymargin(double margin);
+
         // The axis' scale (see Scale); the limits stay in data units. Throws
         // std::invalid_argument for options the scale cannot use. Switching to Log
         // drops set limits that reach 0 or below back to automatic. On a log axis, set_xlim()/set_ylim() throw for an end <= 0.
@@ -318,7 +330,7 @@ namespace sextant {
 
         // Share this axes' x (y) axis with `other`'s, as matplotlib's sharex():
         // the two, and every axes either already shares it with, then hold one
-        // set of x limits and one x scale. This side takes `other`'s. A
+        // set of x limits, margin and scale. This side takes `other`'s. A
         // set_xlim(), set_xscale(), pan or zoom on any of them moves them all,
         // and automatic limits cover all their data. Tick positions, formats and
         // titles stay per axes. Inner tick labels hide by themselves (see
@@ -430,8 +442,9 @@ namespace sextant {
         // plotted keep theirs.
         Axes& set_color_cycle(std::vector<Color> colors);
 
-        // Clear all plot objects and reset limits and the color cycle. A shared
-        // axis stays shared and keeps the group's limits and scale.
+        // Clear all plot objects and reset limits, margins and the color cycle.
+        // A shared axis stays shared and keeps the group's limits and scale,
+        // but its margin resets for the whole group.
         Axes& cla();
 
         // ----------------------------------------------------------------

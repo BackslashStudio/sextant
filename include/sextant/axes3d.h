@@ -1235,6 +1235,13 @@ namespace sextant {
 
         Axes3D& set_zlim(double lo, double hi);
 
+        // Follow the data again on just this axis.
+        Axes3D& set_xlim_auto();
+
+        Axes3D& set_ylim_auto();
+
+        Axes3D& set_zlim_auto();
+
         // The axis' scale, as Axes::set_xscale(): the limits stay in data units,
         // options the scale cannot use throw std::invalid_argument, switching to
         // Log drops set limits that reach 0 or below back to automatic, and on

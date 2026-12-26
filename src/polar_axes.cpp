@@ -333,6 +333,11 @@ PolarAxes& PolarAxes::set_rlim(double lo, double hi) {
     d->stamps.view = next_snapshot_generation();
     return *this;
 }
+PolarAxes& PolarAxes::set_rlim_auto() {
+    d->view.rauto = true;
+    d->stamps.view = next_snapshot_generation();
+    return *this;
+}
 PolarAxes& PolarAxes::set_rmin(double lo) { return set_rlim(lo, rlim().hi); }
 PolarAxes& PolarAxes::set_rmax(double hi) { return set_rlim(rlim().lo, hi); }
 Range PolarAxes::rlim() const { return polar_rlim(d->build_snapshot()); }

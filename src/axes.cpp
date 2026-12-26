@@ -260,6 +260,11 @@ void set_scale(AxisScale& slot, double lo, double hi, bool& lim_auto,
     tick_stamp = next_snapshot_generation();
 }
 
+void check_margin(double margin, const char* who) {
+    if (!std::isfinite(margin) || margin < 0.0)
+        throw std::invalid_argument(std::string(who) + ": margin must be finite and >= 0");
+}
+
 void check_heatmap_ranges(Range xrange, Range yrange, const std::string& w) {
     // Reject degenerate ranges here once; reversed ranges mirror the image.
     for (const Range& r : { xrange, yrange }) {
@@ -1092,6 +1097,30 @@ Axes& Axes::set_ylim(double lo, double hi) {
     d->sync_shared_y();
     return *this;
 }
+Axes& Axes::set_xlim_auto() {
+    d->xlim_auto = true;
+    d->limit_stamps.x = next_snapshot_generation();
+    d->sync_shared_x();
+    return *this;
+}
+Axes& Axes::set_ylim_auto() {
+    d->ylim_auto = true;
+    d->limit_stamps.y = next_snapshot_generation();
+    d->sync_shared_y();
+    return *this;
+}
+Axes& Axes::set_xmargin(double margin) {
+    check_margin(margin, "set_xmargin");
+    d->xmargin = margin;
+    d->sync_shared_x();
+    return *this;
+}
+Axes& Axes::set_ymargin(double margin) {
+    check_margin(margin, "set_ymargin");
+    d->ymargin = margin;
+    d->sync_shared_y();
+    return *this;
+}
 Axes& Axes::set_xscale(Scale scale, ScaleOptions opts) {
     // The scale is the group's, and so is its ticks stamp (stamp_ticks()).
     set_scale(d->xscale, d->xmin, d->xmax, d->xlim_auto, d->limit_stamps.x,
@@ -1197,6 +1226,9 @@ Axes& Axes::cla() {
     d->twin_defaults();
     d->adopt_shared_x();
     d->adopt_shared_y();
+    // Unlike the limits and scale, the margins reset for the whole group.
+    if (d->xshare) set_xmargin(kAutoScalePad);
+    if (d->yshare) set_ymargin(kAutoScalePad);
     // A shared axis keeps one ticks stamp with its group: a new one for all,
     // so a panel scale made before the reset lands on no member.
     if (d->xshare) d->stamp_ticks(true);
