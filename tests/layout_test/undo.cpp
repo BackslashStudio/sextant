@@ -93,7 +93,11 @@ namespace lt {
             e.grid_opts = g;
             e.legend_enabled = true;
             e.xticks_override = std::vector<Tick>{ {0.5, "half"} };
-            e.plot_styles.push_back({0, -1, width(6.0f)});
+            LineOptions styled = width(6.0f);
+            styled.errorbar.whisker_from_box = true;
+            styled.errorbar.box_line = 3;
+            styled.errorbar.box_line_color = Color::Black;
+            e.plot_styles.push_back({0, -1, styled});
             e.plot_ops.push_back(PlotCellEdit{PlotKind::Line, 0, 1, 2, 9.0});
             e.plot_ops.push_back(PlotRowEdit{PlotRowEdit::Op::Insert, PlotKind::Line, 0, 1});
             e.plot_ops.push_back(PlotRowEdit{PlotRowEdit::Op::Remove, PlotKind::Scatter, 0, 0});
@@ -156,6 +160,11 @@ namespace lt {
               "2D: titles, limits, ticks, suptitle and ratios are back");
 
         sc.fi->apply_edits(redo);
+        const auto restored = sc.snap()->axes[0].snap2d()->lines[0].opts.errorbar;
+        const auto& undone = r2.lines[0].opts.errorbar;
+        check(!undone.whisker_from_box && undone.box_line == 0 && !undone.box_line_color &&
+              restored.whisker_from_box && restored.box_line == 3 && restored.box_line_color,
+              "2D: undo and redo restore all box stroke options");
         check(svg(sc.snap()) == edited, "2D: the inverse's inverse re-does the edits");
 
         // Through the journal: after a publish the live axes draw the same.

@@ -264,6 +264,19 @@ namespace sextant {
         // Box fill opacity as a fraction of `color`'s alpha; 0 = outline only.
         // The whole error bar also takes the series' `alpha`.
         float box_alpha = 0.25f;
+
+        // By default a whisker crosses the box. If true, start each side at
+        // the box edge and omit the stem and cap if the end is not beyond it.
+        bool whisker_from_box = false;
+
+        // Stroke across the box at the point, in pixels (0 = off). Spans the
+        // full width even for a flat box. Perpendicular to the cap axis (y
+        // wins a tie); without caps, use the box axis, again preferring y.
+        // Independent of linewidth. Non-finite or negative throws std::invalid_argument.
+        float box_line = 0.0f;
+
+        // Unset = the error bar's color. Also multiplied by the series' alpha.
+        std::optional<Color> box_line_color;
     };
 
     // No markers: add Axes::scatter() on the same data for a marked series.

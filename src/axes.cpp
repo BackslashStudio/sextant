@@ -339,6 +339,7 @@ void sort_contour_levels(std::vector<double>& levels, const std::string& w) {
 void Axes::Impl::ingest_line(std::span<const double> x, std::span<const double> y,
                              const ErrorBar& eb, LineOptions opts, const char* who) {
     read_back::check_markersize(opts.markersize, who);
+    read_back::check_box_line(opts.errorbar, who);
     if (x.size() != y.size())
         throw std::invalid_argument(std::string(who) + ": x and y must have the same length");
     ErrorBarStore err = take_error_bars(eb, x.size(), who);
@@ -359,6 +360,7 @@ void Axes::Impl::ingest_scatter(std::span<const double> x, std::span<const doubl
     if (x.size() != y.size())
         throw std::invalid_argument(std::string(who) + ": x and y must have the same length");
     read_back::check_sizes(opts.sizes, x.size(), who);
+    read_back::check_box_line(opts.errorbar, who);
     ErrorBarStore err = take_error_bars(eb, x.size(), who);
     warn_math(mathtext, who, opts.name);
     cycle->resolve(opts.color);
@@ -381,6 +383,7 @@ void Axes::Impl::ingest_scatter_z(std::span<const double> x, std::span<const dou
     if (x.size() != y.size() || x.size() != z.size())
         throw std::invalid_argument(std::string(who) + ": x, y, and z must have the same length");
     check_norm(opts.norm, opts.vmin, opts.vmax, who);
+    read_back::check_box_line(opts.errorbar, who);
     ErrorBarStore err = take_error_bars(eb, x.size(), who);
     warn_math(mathtext, who, opts.name);
     read_back::check_sizes(opts.sizes, x.size(), who);
@@ -412,6 +415,7 @@ void Axes::Impl::ingest_bar(std::span<const double> x, std::span<const double> h
 // Take the per-bar columns out of the options and keep them as data.
 void Axes::Impl::push_bars(std::vector<double> centers, std::vector<double> heights, double width,
                            ErrorBarStore err, BarOptions opts, const char* who) {
+    read_back::check_box_line(opts.errorbar, who);
     read_back::check_bar_columns(opts, centers.size(), who);
     auto bottom = read_back::take_bottom(std::exchange(opts.bottom, {}), centers.size(), who);
     auto widths = std::exchange(opts.widths, {});
@@ -1897,12 +1901,14 @@ Axes& Axes::set_bar_errorbar(std::size_t i, const ErrorBar& err) {
 void Axes::Impl::set_line_options(std::size_t i, LineOptions o, const char* who) {
     LinePlot& p = read_back::at(lines, i, who);
     read_back::check_markersize(o.markersize, who);
+    read_back::check_box_line(o.errorbar, who);
     warn_math(mathtext, who, o.name);
     read_back::replace_opts(p, std::move(o));
 }
 
 void Axes::Impl::set_scatter_options(std::size_t i, ScatterOptions o, const char* who) {
     ScatterPlot& p = read_back::at(scatters, i, who);
+    read_back::check_box_line(o.errorbar, who);
     read_back::check_sizes(o.sizes, p.x.size(), who);
     warn_math(mathtext, who, o.name);
     p.sizes = std::move(o.sizes);
@@ -1912,6 +1918,7 @@ void Axes::Impl::set_scatter_options(std::size_t i, ScatterOptions o, const char
 
 void Axes::Impl::set_scatter_z_options(std::size_t i, ScatterZOptions o, const char* who) {
     ScatterZPlot& p = read_back::at(scatter_z, i, who);
+    read_back::check_box_line(o.errorbar, who);
     check_norm(o.norm, o.vmin, o.vmax, who);
     read_back::check_sizes(o.sizes, p.x.size(), who);
     warn_math(mathtext, who, o.name);
@@ -1924,6 +1931,7 @@ void Axes::Impl::set_scatter_z_options(std::size_t i, ScatterZOptions o, const c
 // hist()'s bin width alike); the optional columns replace the stored data.
 void Axes::Impl::set_bar_options(std::size_t i, BarOptions o, const char* who) {
     BarPlot& p = read_back::at(bars, i, who);
+    read_back::check_box_line(o.errorbar, who);
     read_back::check_bar_columns(o, p.centers.size(), who);
     auto bottom = read_back::take_bottom(std::exchange(o.bottom, {}), p.centers.size(), who);
     warn_math(mathtext, who, o.name);

@@ -1,6 +1,13 @@
 #pragma once
+#include "plot_objects.h"
 #include <sextant/style.h>
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <initializer_list>
+#include <utility>
+#include <vector>
 
 namespace sextant {
 
@@ -50,6 +57,82 @@ void whisker_segments(double cx, double cy, double lo_end, double hi_end,
     };
     cap(lo_end);
     cap(hi_end);
+}
+
+// Emit 2D error bars in pixels (GL and SVG) or in a plane's scale space.
+// Project the ends separately: data offsets need not be symmetric on screen.
+// `ux` and `uy` are frame units per pixel. The cross stroke is independent of
+// the outline so even a box with coincident quartiles can show its median, and
+// comes after every point's other shapes, so that no box covers a line.
+template <class T, class ProjectX, class ProjectY, class Seg, class Box, class Cross>
+void error_bar_shapes(const CowVec<double>& xs, const CowVec<double>& ys,
+                      const ErrorBarStore& err, const ErrorBarOptions& style,
+                      ProjectX px, ProjectY py, T ux, T uy, Seg seg, Box box, Cross cross)
+{
+    const bool has_box = err.has_x_box() || err.has_y_box();
+    const bool split = has_box && style.whisker_from_box;
+    const bool vertical = err.has_y_cap() || (!err.has_x_cap() && err.has_y_box());
+    const T half = T{0.5} * std::max(style.boxwidth, 0.0f);
+    const std::size_t n = std::min(xs.size(), ys.size());
+    std::vector<std::array<T, 4>> lines;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double x = xs[i], y = ys[i];
+        const T cx = px(x), cy = py(y);
+        if (!std::isfinite(cx) || !std::isfinite(cy)) continue;
+
+        T x0 = cx - half * ux, x1 = cx + half * ux;
+        T y0 = cy - half * uy, y1 = cy + half * uy;
+        if (err.has_x_box()) {
+            const ErrOffsets e = err.x_box(i);
+            x0 = px(x - e.lo);
+            x1 = px(x + e.hi);
+            if (x0 > x1) std::swap(x0, x1);
+        }
+        if (err.has_y_box()) {
+            const ErrOffsets e = err.y_box(i);
+            y0 = py(y - e.lo);
+            y1 = py(y + e.hi);
+            if (y0 > y1) std::swap(y0, y1);
+        }
+
+        auto whisker = [&](bool along_y, T lo, T hi) {
+            const T along = along_y ? uy : ux, across = along_y ? ux : uy;
+            if (!split) {
+                whisker_segments(cx, cy, lo, hi, along_y, along, across, style.capsize, style.capstyle, seg);
+                return;
+            }
+            // Use the projected interval, not the data direction: either axis
+            // may be reversed. Starting a new stem at the edge also limits an
+            // arrowhead to the length outside the box.
+            const T a = along_y ? y0 : x0, b = along_y ? y1 : x1;
+            // An end on an edge that is a pixel width away can round past it; an
+            // edge from data goes through the end's own projection.
+            const bool from_data = along_y ? err.has_y_box() : err.has_x_box();
+            const T slack = from_data ? T{0} : std::fabs(along) * T(1e-3);
+            for (T end : {lo, hi}) {
+                if (end >= a - slack && end <= b + slack) continue;
+                const T edge = end < a ? a : b;
+                whisker_segments(along_y ? cx : edge, along_y ? edge : cy, edge, end,
+                                 along_y, along, across, style.capsize, style.capstyle, seg);
+            }
+        };
+        if (style.linewidth > 0.0f) {
+            if (err.has_y_cap()) {
+                const ErrOffsets e = err.y_cap(i);
+                whisker(true, py(y - e.lo), py(y + e.hi));
+            }
+            if (err.has_x_cap()) {
+                const ErrOffsets e = err.x_cap(i);
+                whisker(false, px(x - e.lo), px(x + e.hi));
+            }
+            if (has_box && x0 != x1 && y0 != y1) box(x0, y0, x1, y1);
+        }
+        if (has_box && style.box_line > 0.0f) {
+            if (vertical && x0 != x1) lines.push_back({x0, cy, x1, cy});
+            if (!vertical && y0 != y1) lines.push_back({cx, y0, cx, y1});
+        }
+    }
+    for (const auto& [ax, ay, bx, by] : lines) cross(ax, ay, bx, by);
 }
 
 } // namespace sextant

@@ -364,6 +364,8 @@ namespace lt {
         const Camera3D cam{};
         const auto lw = write(lo);
         const auto cw = write(cam);
+        check(lw.contains("errorbar.whisker_from_box") && lw.contains("errorbar.box_line") &&
+              lw.contains("errorbar.box_line_color"), "describe: the error box stroke fields are nested leaves");
         check(lw.contains("errorbar.capsize") && cw.contains("target.z") && !cw.contains("target"),
               "describe: nested structs flatten to dotted paths");
         const auto sw = write(AxesStyle{});

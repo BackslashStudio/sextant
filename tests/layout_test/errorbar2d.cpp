@@ -162,6 +162,45 @@ namespace lt {
               threw([&] { plane->bar(x, y, {.x_box_hi = e2}); }),
               "api: Plane2D takes the same ErrorBar on the same terms");
 
+        for (float bad : {-1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+            ErrorBarOptions eb;
+            eb.box_line = bad;
+            check(threw([&] { ax->line(x, y, {.errorbar = eb}); }) &&
+                  threw([&] { ax->scatter(x, y, {.errorbar = eb}); }) &&
+                  threw([&] { ax->scatter_z(x, y, z, {.errorbar = eb}); }) &&
+                  threw([&] { plane->bar(x, y, {.errorbar = eb}); }),
+                  "api: box_line must be finite and nonnegative on every kind");
+            check(threw([&] { plane->set_line_options(0, {.errorbar = eb}); }) &&
+                  threw([&] { ax->set_scatter_options(0, {.errorbar = eb}); }) &&
+                  threw([&] { ax->set_scatter_z_options(0, {.errorbar = eb}); }) &&
+                  threw([&] { ax->set_bar_options(0, {.errorbar = eb}); }) &&
+                  near(ax->scatter_options(0).errorbar.box_line, 0),
+                  "api: options setters reject a bad box_line before replacing the style");
+        }
+
+        RenderSnapshot keys;
+        ScatterPlot boxes;
+        boxes.x = x;
+        boxes.y = y;
+        boxes.opts.name = "sample";
+        boxes.opts.color = Color::Red;
+        boxes.opts.marker = MarkerStyle::None;
+        boxes.opts.errorbar.color = Color::Black;
+        boxes.err.y_box_lo = e3;
+        keys.scatters.push_back(boxes);
+        const auto entries = collect_legend_entries(keys);
+        check(entries.size() == 1 && entries[0].kind == LegendKind::Bar && entries[0].edge.a > 0.0f
+              && near(entries[0].edge.r, 0.0) && near(entries[0].color.a, 0.25 * boxes.opts.alpha, 1e-6),
+              "legend: a named markerless scatter with box data has a box in the error bar's colors");
+        keys.scatters[0].opts.errorbar.color = Color{0, 0, 0, 0};
+        keys.scatters[0].opts.errorbar.box_line = 3;
+        keys.scatters[0].opts.errorbar.box_line_color = Color{1, 0, 0, 1};
+        const auto line_key = collect_legend_entries(keys);
+        check(line_key.size() == 1 && near(line_key[0].edge.r, 1) && line_key[0].edge.a > 0 && near(line_key[0].color.a, 0),
+              "legend: when only the box lines show, the key is outlined in their color");
+        keys.scatters[0].opts.show_legend = false;
+        check(collect_legend_entries(keys).empty(), "legend: a box key respects show_legend");
+
         // Through the public API: an empty ErrorBar equals the plain overload, and
         // real data reaches the writer.
         {
@@ -316,7 +355,8 @@ namespace lt {
         const float top = tr.to_py(7.0), bottom = tr.to_py(3.0);
         const float half = 12.0f, len = static_cast<float>(kArrowLengthRatio * 24.0);
 
-        auto load = [&](const char* name, std::function<void(std::function < bool(float, float) >)> body) {
+        auto load = [&](const char* name, std::function<void(std::function < bool(float, float) >)> body,
+                        bool red = false) {
             int w = 0, h = 0, comp = 0;
             unsigned char* px = stbi_load((std::string(name) + ".png").c_str(), &w, &h, &comp, 4);
             check(px != nullptr && w == W && h == H, std::string("rendered: ") + name + ".png decoded");
@@ -325,6 +365,7 @@ namespace lt {
                 const int ix = static_cast<int>(x), iy = static_cast<int>(y);
                 if (ix < 0 || iy < 0 || ix >= w || iy >= h) return false;
                 const unsigned char* p = px + (iy * w + ix) * 4;
+                if (red) return p[0] > 200 && p[1] < 60 && p[2] < 60;
                 return p[1] > 100 && p[0] < 90 && p[2] < 90;
             });
             stbi_image_free(px);
@@ -386,8 +427,190 @@ namespace lt {
                   "boxwidth across -- and no whisker");
         }
 
+        // A markerless scatter, with the point inside an asymmetric box. Reuse the
+        // data generation while changing only the style, then zoom and reverse.
+        {
+            GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
+            RenderDevice dev;
+            DataRenderer data;
+            FigureSnapshot fs = one_axes({});
+            auto& s = *fs.axes[0].snap2d();
+            s.lines.clear();
+            auto& sp = s.scatters.emplace_back();
+            sp.x = std::vector<double>{5};
+            sp.y = std::vector<double>{5};
+            sp.opts.marker = MarkerStyle::None;
+            sp.opts.alpha = 1;
+            sp.err.x_box_lo = std::vector<double>{-1};
+            sp.err.y_box_lo = std::vector<double>{1};
+            sp.err.y_box_hi = std::vector<double>{1.5};
+            sp.err.y_cap_lo = std::vector<double>{2};
+            sp.err.y_cap_hi = std::vector<double>{1}; // inside the box
+            auto& eb = sp.opts.errorbar;
+            eb.color = Color{0, 0.6f, 0, 1};
+            eb.linewidth = 3;
+            eb.box_alpha = 0;
+            auto render = [&](const std::string& stem) {
+                ++fs.generation;
+                export_figure_png(dev, data, fs, stem + ".png", W, H, 1);
+                export_figure_svg(fs, stem + ".svg", W, H);
+                return read_file(stem + ".svg");
+            };
+            const auto orig = svg_lines(render("eb_default"), "rgb(0,153,0)");
+            check(orig.size() == 3 && has_seg(orig, cx, bottom, cx, tr.to_py(6), 0.01),
+                  "box: the default SVG stem still crosses the box");
+            load("eb_default", [&](auto green) {
+                check(green(cx, tr.to_py(4.5)) && !green(tr.to_px(4.5), cy),
+                      "box: the default PNG has a continuous stem and no cross line");
+            });
+            eb.whisker_from_box = true;
+            render("eb_stems");
+            load("eb_stems", [&](auto green) {
+                check(!green(cx, tr.to_py(4.5)) && green(cx, tr.to_py(3.5)),
+                      "box: changing only whisker_from_box updates the cached stems");
+            });
+            eb.box_line = 4;
+            eb.box_line_color = Color{1, 0, 0, 1};
+            for (const char* name : {"eb_split", "eb_zoom"}) {
+                const auto t = compute_figure_layout(fs, W, H).cells[0].tr;
+                const auto svg = render(name);
+                const auto stems = svg_lines(svg, "rgb(0,153,0)"), lines = svg_lines(svg, "rgb(255,0,0)");
+                check(stems.size() == 2 && has_seg(stems, t.to_px(5), t.to_py(3), t.to_px(5), t.to_py(4), 0.01),
+                      "box: SVG clips at the edge and omits the interior stem and cap");
+                check(lines.size() == 1 && has_seg(lines, t.to_px(4), t.to_py(5), t.to_px(6), t.to_py(5), 0.01),
+                      "box: SVG cross line spans the data width at either zoom");
+                load(name, [&](auto green) {
+                    check(green(t.to_px(5), t.to_py(3.5)) && !green(t.to_px(5), t.to_py(4.5)) &&
+                          !green(t.to_px(5), t.to_py(6)), "box: PNG has no whisker inside the box");
+                });
+                load(name, [&](auto red) {
+                    check(red(t.to_px(4.1), t.to_py(5)) && red(t.to_px(5.9), t.to_py(5)) &&
+                          !red(t.to_px(6.1), t.to_py(5)), "box: PNG cross line follows both edges at either zoom");
+                }, true);
+                s.xmin = s.ymin = 8;
+                s.xmax = s.ymax = 2;
+                s.yscale.kind = Scale::Log;
+            }
+            ++fs.data_generation;
+            sp.err = {};
+            sp.err.x_cap_lo = std::vector<double>{2};
+            sp.err.x_box_lo = std::vector<double>{0};
+            sp.err.y_box_lo = std::vector<double>{1};
+            eb.box_line_color.reset();
+            const auto t = compute_figure_layout(fs, W, H).cells[0].tr;
+            const auto flat = svg_lines(render("eb_collapsed"), "rgb(0,153,0)");
+            check(has_seg(flat, t.to_px(5), t.to_py(4), t.to_px(5), t.to_py(6), 0.01),
+                  "box: a horizontal plot's collapsed box keeps its vertical line in the bar color");
+            load("eb_collapsed", [&](auto green) {
+                check(green(t.to_px(5), t.to_py(4.5)) && green(t.to_px(5), t.to_py(5.5)),
+                      "box: the collapsed box's line also reaches the PNG");
+            });
+            ++fs.data_generation;
+            sp.err.x_box_lo = std::vector<double>{1};
+            sp.err.y_cap_lo = std::vector<double>{1}; // exactly on the edges
+            eb.box_line_color = Color{1, 0, 0, 1};
+            const auto both = render("eb_both");
+            const auto horizontal = svg_lines(both, "rgb(0,153,0)");
+            check(horizontal.size() == 4 && has_seg(horizontal, t.to_px(3), t.to_py(5), t.to_px(4), t.to_py(5), 0.01)
+                  && has_seg(horizontal, t.to_px(6), t.to_py(5), t.to_px(7), t.to_py(5), 0.01)
+                  && has_seg(svg_lines(both, "rgb(255,0,0)"), t.to_px(4), t.to_py(5), t.to_px(6), t.to_py(5), 0.01),
+                  "box: both axes clip, caps on the edges vanish, and y wins the direction tie");
+            eb.box_line_color = Color{std::numeric_limits<float>::quiet_NaN(), 0, 1, 1};
+            check(svg_lines(render("eb_nan"), "rgb(0,0,255)").size() == 1, "box: a NaN colour channel is 0 in the SVG");
+            eb.box_line_color = Color{1, 0, 0, 1};
+            // The second box covers the first point; its line stays on top.
+            ++fs.data_generation;
+            sp.x = std::vector<double>{5, 5};
+            sp.y = std::vector<double>{4.5, 5.5};
+            sp.err = {};
+            sp.err.x_box_lo = std::vector<double>{1, 1};
+            sp.err.y_box_lo = std::vector<double>{1.5, 1.5};
+            eb.box_alpha = 1;
+            const auto over = render("eb_overlap");
+            check(svg_lines(over, "rgb(255,0,0)").size() == 2 && over.rfind("<rect") < over.find("rgb(255,0,0)"),
+                  "box: SVG draws every box before the lines");
+            load("eb_overlap", [&](auto red) {
+                check(red(t.to_px(4.5), t.to_py(4.5)) && red(t.to_px(4.5), t.to_py(5.5)),
+                      "box: an overlapping box hides no line in the PNG");
+            }, true);
+            eb.box_alpha = 0;
+            ++fs.data_generation;
+            sp.x = std::vector<double>{nan};
+            const auto missing = render("eb_nan");
+            s.scatters.clear();
+            render("eb_control");
+            check(missing.find("rgb(0,153,0)") == std::string::npos && missing.find("rgb(255,0,0)") == std::string::npos &&
+                  same_picture("eb_nan.png", "eb_control.png"), "box: a NaN point leaves both outputs blank");
+        }
+
+        // 3 - 0.125 is 115 px, exactly half a boxwidth left of the point, but the
+        // edge rounds to just above it.
+        {
+            ErrorBarStore err;
+            err.x_cap_lo = std::vector<double>{0.125};
+            err.x_cap_hi = std::vector<double>{0};
+            err.y_box_lo = std::vector<double>{1};
+            ErrorBarOptions style;
+            style.boxwidth = 10;
+            style.whisker_from_box = true;
+            CoordTransform t{};
+            t.xmin = t.ymin = 0;
+            t.xmax = t.ymax = 10;
+            t.px = t.py = 0;
+            t.pw = t.ph = 400;
+            auto count = [&] {
+                int segs = 0;
+                error_bar_shapes(CowVec<double>(std::vector<double>{3}), CowVec<double>(std::vector<double>{5}), err, style,
+                                 [&](double x) { return t.to_px(x); }, [&](double y) { return t.to_py(y); }, 1.0f, 1.0f,
+                                 [&](auto...) { ++segs; }, [](auto...) {}, [](auto...) {});
+                return segs;
+            };
+            check(count() == 0, "box: an end that rounds just past the edge draws no cap");
+            err = {};
+            err.y_box_lo = std::vector<double>{0};
+            err.y_cap_lo = std::vector<double>{0.00001};
+            check(count() == 4, "box: an end a fraction of a pixel outside a box from data keeps its cap");
+        }
+
         // A plane draws the same shapes through its own units.
         {
+            PlaneSnapshot sheet;
+            sheet.orient = PlaneOrientation::XY;
+            auto& sp = sheet.sheet.scatters.emplace_back();
+            sp.x = std::vector<double>{-5};
+            sp.y = std::vector<double>{2};
+            sp.opts.marker = MarkerStyle::None;
+            sp.opts.alpha = 0.5f;
+            sp.err.x_cap_lo = std::vector<double>{3};
+            sp.err.x_box_lo = std::vector<double>{1};
+            sp.err.y_box_lo = std::vector<double>{0.5};
+            sp.opts.errorbar.whisker_from_box = true;
+            sp.opts.errorbar.capsize = 0;
+            sp.opts.errorbar.box_line = 4;
+            sp.opts.errorbar.box_line_color = Color{1, 0, 0, 0.5f};
+            std::vector<Seg2> stems, lines;
+            for (const auto& seg : plane_geometry(sheet).segs) {
+                auto& dest = near(seg.width_px, 4) && near(seg.color.a, 0.25) ? lines : stems;
+                dest.push_back({seg.a.x, seg.a.y, seg.b.x, seg.b.y});
+            }
+            check(stems.size() == 6 && has_seg(stems, -8, 2, -6, 2) && has_seg(stems, -4, 2, -2, 2) &&
+                  lines.size() == 1 && has_seg(lines, -5, 1.5, -5, 2.5),
+                  "plane: horizontal whiskers stop at both edges; the vertical line has its own width and alpha");
+
+            // boxwidth 10 on a 400 px raster over 100 units: half the box is 1.25.
+            sp.err = {};
+            sp.err.x_box_lo = std::vector<double>{1};
+            sp.err.y_cap_lo = std::vector<double>{1};
+            sp.opts.errorbar.boxwidth = 10;
+            PlaneRaster pr;
+            pr.w = pr.h = 400;
+            pr.tr.xmin = pr.tr.ymin = -50;
+            pr.tr.xmax = pr.tr.ymax = 50;
+            pr.tr.px = pr.tr.py = 0;
+            pr.tr.pw = pr.tr.ph = 400;
+            check(plane_geometry(sheet, &pr).segs.size() == 5,
+                  "plane: a linear plane's pixel lengths are its raster's, as in the PNG");
+
             auto plane_segs = [](CapStyle style) {
                 PlaneSnapshot p;
                 p.orient = PlaneOrientation::XY;

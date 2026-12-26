@@ -1470,21 +1470,6 @@ void main() {
                        });
         }
 
-        // One whisker in pixels (whisker_segments()). `lo`/`hi` equal to the point's
-        // coordinate mean nothing on that side.
-        void build_whisker(float cx, float cy, float lo, float hi,
-                           const ErrorBarOptions& style, bool vertical,
-                           std::vector<float>& out) {
-            const float hw = std::max(style.linewidth, 0.0f) * 0.5f;
-            if (hw <= 0.0f) return;
-            whisker_segments(cx, cy, lo, hi, vertical, 1.0, 1.0, style.capsize, style.capstyle,
-                             [&](double x0, double y0, double x1, double y1) {
-                                 push_px_segment(static_cast<float>(x0), static_cast<float>(y0),
-                                                 static_cast<float>(x1), static_cast<float>(y1),
-                                                 hw, out);
-                             });
-        }
-
         // The box outline: four inset bars (overlapping corners are invisible).
         void build_box_outline(float x0, float y0, float x1, float y1,
                                float linewidth, std::vector<float>& out) {
@@ -1499,59 +1484,25 @@ void main() {
         }
 
         // Error-bar geometry for any kind: anchor points plus ErrorBarStore. `ys` is the
-        // y the bar hangs off (a bar's height, not its baseline). Two buffers: box
-        // interiors, and everything else.
+        // y the bar hangs off (a bar's height, not its baseline).
         void build_error_bars(const CowVec<double>& xs, const CowVec<double>& ys,
                               const ErrorBarStore& err, const ErrorBarOptions& style,
-                              const CoordTransform& tr,
-                              std::vector<float>& fill, std::vector<float>& stroke) {
-            const std::size_t n = std::min(xs.size(), ys.size());
-            const float halfbox = std::max(style.boxwidth, 0.0f) * 0.5f;
-            const bool filled = style.box_alpha > 0.0f;
-
-            // An absent side is the point's own coordinate, computed identically.
-            auto end_px = [&](double p, double off) { return tr.to_px(p + off); };
-            auto end_py = [&](double p, double off) { return tr.to_py(p + off); };
-
-            for (std::size_t i = 0; i < n; ++i) {
-                const float cx = tr.to_px(xs[i]);
-                const float cy = tr.to_py(ys[i]);
-                if (!std::isfinite(cx) || !std::isfinite(cy)) continue;
-
-                if (err.has_y_cap()) {
-                    const ErrOffsets o = err.y_cap(i);
-                    build_whisker(cx, cy, end_py(ys[i], -o.lo), end_py(ys[i], o.hi),
-                                  style, true, stroke);
-                }
-                if (err.has_x_cap()) {
-                    const ErrOffsets o = err.x_cap(i);
-                    build_whisker(cx, cy, end_px(xs[i], -o.lo), end_px(xs[i], o.hi),
-                                  style, false, stroke);
-                }
-
-                // Box spans directions with box data; others use `boxwidth` pixels.
-                if (!err.has_y_box() && !err.has_x_box()) continue;
-                float bx0, bx1, by0, by1;
-                if (err.has_x_box()) {
-                    const ErrOffsets o = err.x_box(i);
-                    bx0 = end_px(xs[i], -o.lo);
-                    bx1 = end_px(xs[i], o.hi);
-                } else {
-                    bx0 = cx - halfbox;
-                    bx1 = cx + halfbox;
-                }
-                if (err.has_y_box()) {
-                    const ErrOffsets o = err.y_box(i);
-                    by0 = end_py(ys[i], -o.lo);
-                    by1 = end_py(ys[i], o.hi);
-                } else {
-                    by0 = cy - halfbox;
-                    by1 = cy + halfbox;
-                }
-                if (bx0 == bx1 || by0 == by1) continue; // zero extent: no box
-                if (filled) push_px_rect(bx0, by0, bx1, by1, fill);
-                build_box_outline(bx0, by0, bx1, by1, style.linewidth, stroke);
-            }
+                              const CoordTransform& tr, std::vector<float>& fill,
+                              std::vector<float>& stroke, std::vector<float>& lines) {
+            auto seg = [&](double x0, double y0, double x1, double y1) {
+                push_px_segment(static_cast<float>(x0), static_cast<float>(y0),
+                                static_cast<float>(x1), static_cast<float>(y1),
+                                style.linewidth * 0.5f, stroke);
+            };
+            auto box = [&](float x0, float y0, float x1, float y1) {
+                if (style.box_alpha > 0.0f) push_px_rect(x0, y0, x1, y1, fill);
+                build_box_outline(x0, y0, x1, y1, style.linewidth, stroke);
+            };
+            auto cross = [&](float x0, float y0, float x1, float y1) {
+                push_px_segment(x0, y0, x1, y1, style.box_line * 0.5f, lines);
+            };
+            error_bar_shapes(xs, ys, err, style, [&](double x) { return tr.to_px(x); },
+                             [&](double y) { return tr.to_py(y); }, 1.0f, 1.0f, seg, box, cross);
         }
     } // namespace
 
@@ -2171,7 +2122,7 @@ void main() {
         drop(fill_cache_, &FillCache::vbo);
         drop(quiver_cache_, &QuiverCache::vbo);
         for (auto* m: {&line_err_cache_, &bar_err_cache_, &scatter_err_cache_, &scatterz_err_cache_})
-            drop(*m, &ErrCache::fill_vbo, &ErrCache::stroke_vbo);
+            drop(*m, &ErrCache::fill_vbo, &ErrCache::stroke_vbo, &ErrCache::line_vbo);
         drop(bar3d_cache_, &Bar3DCache::vbo, &Bar3DCache::edge_vbo, &Bar3DCache::index_ebo);
         drop(surface_cache_, &SurfaceCache::vbo, &SurfaceCache::edge_vbo, &SurfaceCache::index_ebo);
         drop(surface_tri_cache_, &SurfaceTriCache::vbo, &SurfaceTriCache::edge_vbo, &SurfaceTriCache::index_ebo);
@@ -3526,15 +3477,15 @@ void main() {
         glUniform2fv(line_u_.offset, 1, k_identity_offset);
         glBindVertexArray(line_vao_);
 
-        std::vector<float> fill_scratch, stroke_scratch;
+        std::vector<float> fill_scratch, stroke_scratch, line_scratch;
 
         // One plot object: rebuild pixel geometry when inputs change, then draw
-        // both halves. `anchors()` gives the points the bars hang off, as x and y
+        // each part. `anchors()` gives the points the bars hang off, as x and y
         // columns; `horizontal` is a bar's orientation (false for the rest).
         auto emit = [&](auto& cache, const auto& plot, int index, auto anchors,
                         bool horizontal, const Color& fallback) {
             const ErrorBarOptions& style = plot.opts.errorbar;
-            if (style.linewidth <= 0.0f) return;
+            if (style.linewidth <= 0.0f && style.box_line <= 0.0f) return;
 
             const CacheKey key{axes_index_, plane_index_, index};
             ErrCache& e = cache[key];
@@ -3545,15 +3496,18 @@ void main() {
                             && e.capstyle == static_cast<int>(style.capstyle)
                             && e.boxwidth == style.boxwidth
                             && e.box_alpha == style.box_alpha
+                            && e.whisker_from_box == style.whisker_from_box
+                            && e.box_line == style.box_line
                             && e.pixel_ratio == pixel_ratio_
                             && e.horizontal == horizontal
                             && same_view(e.tr, tr);
             if (!ok) {
                 fill_scratch.clear();
                 stroke_scratch.clear();
+                line_scratch.clear();
                 const auto [xs, ys] = anchors();
                 build_error_bars(xs, ys, plot.err, style, tr,
-                                 fill_scratch, stroke_scratch);
+                                 fill_scratch, stroke_scratch, line_scratch);
 
                 auto upload = [](unsigned int& vbo, int& verts,
                                  const std::vector<float>& src) {
@@ -3567,6 +3521,7 @@ void main() {
                 };
                 upload(e.fill_vbo, e.fill_verts, fill_scratch);
                 upload(e.stroke_vbo, e.stroke_verts, stroke_scratch);
+                upload(e.line_vbo, e.line_verts, line_scratch);
 
                 e.generation = data_generation_;
                 e.tr = tr;
@@ -3575,16 +3530,19 @@ void main() {
                 e.capstyle = static_cast<int>(style.capstyle);
                 e.boxwidth = style.boxwidth;
                 e.box_alpha = style.box_alpha;
+                e.whisker_from_box = style.whisker_from_box;
+                e.box_line = style.box_line;
                 e.pixel_ratio = pixel_ratio_;
                 e.horizontal = horizontal;
             }
 
             // Faded by the series' `alpha`.
-            Color c = style.color.value_or(fallback);
-            c.a *= std::clamp(plot.opts.alpha, 0.0f, 1.0f);
+            const Color ink = style.color.value_or(fallback);
+            const float fade = std::clamp(plot.opts.alpha, 0.0f, 1.0f);
 
             // Re-point the VAO attribute (see draw_bars).
-            auto draw = [&](unsigned int vbo, int verts, float alpha) {
+            auto draw = [&](unsigned int vbo, int verts, Color c, float opacity) {
+                const float alpha = c.a * fade * opacity;
                 if (vbo == 0 || verts <= 0 || alpha <= 0.0f) return;
                 glBindBuffer(GL_ARRAY_BUFFER, vbo);
                 glEnableVertexAttribArray(0);
@@ -3593,8 +3551,9 @@ void main() {
                 glDrawArrays(GL_TRIANGLES, 0, verts);
             };
             // Interiors first, so outlines and whiskers draw over them.
-            draw(e.fill_vbo, e.fill_verts, c.a * style.box_alpha);
-            draw(e.stroke_vbo, e.stroke_verts, c.a);
+            draw(e.fill_vbo, e.fill_verts, ink, style.box_alpha);
+            draw(e.stroke_vbo, e.stroke_verts, ink, 1.0f);
+            draw(e.line_vbo, e.line_verts, style.box_line_color.value_or(ink), 1.0f);
         };
 
         const int i = static_cast<int>(ref.index);

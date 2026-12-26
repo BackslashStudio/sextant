@@ -347,6 +347,37 @@ namespace lt {
             if (msgs.size() != 1) std::printf("%s", all.c_str());
         }
 
+        {
+            auto f = Figure::create();
+            auto ax = f->axes();
+            ax->line(V{1, 2}, V{3, 4}, {.errorbar = {.whisker_from_box = true, .box_line = 3,
+                                                    .box_line_color = Color::Black}});
+            const auto yaml = f->style_yaml();
+            const std::string prefix = "sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes\n    plots:\n"
+                                       "      line:\n        - errorbar:\n            ";
+            check(f->apply_style_yaml(prefix + "boxwidth: 14\n").empty(), "error bars: an older style loads");
+            auto eb = ax->line_options(0).errorbar;
+            check(!eb.whisker_from_box && eb.box_line == 0 && !eb.box_line_color && eb.boxwidth == 14,
+                  "error bars: omitted box fields take their defaults");
+            check(f->apply_style_yaml(yaml).empty(), "error bars: the written style loads");
+            eb = ax->line_options(0).errorbar;
+            check(eb.whisker_from_box && eb.box_line == 3 && eb.box_line_color && eb.box_line_color->r == 0,
+                  "error bars: box fields survive a style round trip");
+            for (const char* bad : {"-1", ".inf", ".nan", "bad"}) {
+                const auto issues = f->apply_style_yaml(prefix + "box_line: " + bad + "\n");
+                check(issues.size() == 1 && issues[0].find("errorbar.box_line") != std::string::npos &&
+                      ax->line_options(0).errorbar.box_line == 3, "error bars: report and skip a bad box_line");
+            }
+            check(f->apply_style_yaml(yaml).empty() &&
+                  f->apply_style_yaml(prefix + "whisker_from_box: bad\n            box_line_color: bad\n").size() == 2,
+                  "error bars: both bad box fields are reported");
+            eb = ax->line_options(0).errorbar;
+            check(eb.whisker_from_box && eb.box_line_color && eb.box_line_color->r == 0,
+                  "error bars: a bad whisker_from_box or box_line_color leaves the field");
+            check(f->apply_style_yaml(prefix + "box_line_color: null\n").empty() &&
+                  !ax->line_options(0).errorbar.box_line_color, "error bars: a null box_line_color unsets it");
+        }
+
         // Older files wrote zorder as a double. Skip a bad value, not the rest of the plot.
         {
             auto f = Figure::create();

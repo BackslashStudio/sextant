@@ -263,7 +263,7 @@ namespace sextant {
             double px_u, px_v;
         };
 
-        // One series' error bars: box first, then whiskers (whisker_segments()), as in
+        // One series' error bars: fills first, then strokes, as in
         // 2D. `alpha` is the series'. Laid out in scale space (the builders' us/vs),
         // as 2D lays them out in pixels: an end goes through the scale (one <= 0 on
         // log reaches below any view, as in 2D), the caps' pixel sizes are even.
@@ -271,45 +271,25 @@ namespace sextant {
                         const CowVec<double>& xs, const CowVec<double>& ys,
                         const ErrorBarStore& err, const ErrorBarOptions& style,
                         const Color& fallback, float alpha, const ErrScale& sc) {
-            if (err.empty() || style.linewidth <= 0.0f) return;
-            const Color c = with_alpha(style.color.value_or(fallback), alpha);
-            const std::size_t n = std::min(xs.size(), ys.size());
-            const double half_box = 0.5 * style.boxwidth;
-            const AxisScale &us = strokes.us, &vs = strokes.vs;
+            if (err.empty() || (style.linewidth <= 0.0f && style.box_line <= 0.0f)) return;
+            const Color ink = style.color.value_or(fallback);
+            const Color c = with_alpha(ink, alpha);
+            const Color line = with_alpha(style.box_line_color.value_or(ink), alpha);
             auto seg = [&](double u0, double v0, double u1, double v1) {
                 strokes.seg_s(u0, v0, u1, v1, c, style.linewidth);
             };
 
-            for (std::size_t i = 0; i < n; ++i) {
-                const double x = us.fwd(xs[i]), y = vs.fwd(ys[i]);
-                if (!std::isfinite(x) || !std::isfinite(y)) continue;
-                if (err.has_y_box() || err.has_x_box()) {
-                    // Box data where given, else the pixel-derived fallback width (2D rule).
-                    const ErrOffsets ex = err.x_box(i), ey = err.y_box(i);
-                    const double bx0 = err.has_x_box() ? us.fwd(xs[i] - ex.lo) : x - sc.px_u * half_box;
-                    const double bx1 = err.has_x_box() ? us.fwd(xs[i] + ex.hi) : x + sc.px_u * half_box;
-                    const double by0 = err.has_y_box() ? vs.fwd(ys[i] - ey.lo) : y - sc.px_v * half_box;
-                    const double by1 = err.has_y_box() ? vs.fwd(ys[i] + ey.hi) : y + sc.px_v * half_box;
-                    if (bx0 != bx1 && by0 != by1) {
-                        const double u0 = std::min(bx0, bx1), u1 = std::max(bx0, bx1);
-                        const double v0 = std::min(by0, by1), v1 = std::max(by0, by1);
-                        Color fill = c;
-                        fill.a *= std::clamp(style.box_alpha, 0.0f, 1.0f);
-                        fills.rect_s(u0, v0, u1, v1, fill);
-                        strokes.rect_outline_s(u0, v0, u1, v1, c, style.linewidth);
-                    }
-                }
-                if (err.has_y_cap()) {
-                    const ErrOffsets e = err.y_cap(i);
-                    whisker_segments(x, y, vs.fwd(ys[i] - e.lo), vs.fwd(ys[i] + e.hi), true,
-                                     sc.px_v, sc.px_u, style.capsize, style.capstyle, seg);
-                }
-                if (err.has_x_cap()) {
-                    const ErrOffsets e = err.x_cap(i);
-                    whisker_segments(x, y, us.fwd(xs[i] - e.lo), us.fwd(xs[i] + e.hi), false,
-                                     sc.px_u, sc.px_v, style.capsize, style.capstyle, seg);
-                }
-            }
+            auto box = [&](double u0, double v0, double u1, double v1) {
+                Color fill = c;
+                fill.a *= std::clamp(style.box_alpha, 0.0f, 1.0f);
+                fills.rect_s(u0, v0, u1, v1, fill);
+                strokes.rect_outline_s(u0, v0, u1, v1, c, style.linewidth);
+            };
+            auto cross = [&](double u0, double v0, double u1, double v1) {
+                strokes.seg_s(u0, v0, u1, v1, line, style.box_line);
+            };
+            error_bar_shapes(xs, ys, err, style, [&](double x) { return strokes.us.fwd(x); },
+                             [&](double y) { return strokes.vs.fwd(y); }, sc.px_u, sc.px_v, seg, box, cross);
         }
     } // namespace
 
@@ -327,26 +307,24 @@ namespace sextant {
         b.us = us;
         b.vs = vs;
 
-        // Error-bar pixel lengths in plane units per pixel, in scale space: on a
-        // non-linear plane the raster's own (its limits over its pixels, as the
-        // PNG draws them); else the plane's extent over 400 px (approximate).
+        // Error-bar pixel lengths in plane units per pixel, in scale space: the
+        // raster's own (its limits over its pixels, as the PNG draws them); without
+        // one, the plane's extent over 400 px (approximate).
         const DataBounds ext = auto_scale(s.all(), 0.0);
         constexpr double kPixelsAcross = 400.0; // a plane, in round numbers
         double px_u = std::max(1e-300, ext.xmax - ext.xmin) / kPixelsAcross;
         double px_v = std::max(1e-300, ext.ymax - ext.ymin) / kPixelsAcross;
-        if (!us.linear() || !vs.linear()) {
-            if (raster && raster->tr.pw > 0.0f && raster->tr.ph > 0.0f) {
-                const CoordTransform& rt = raster->tr;
-                px_u = std::max(1e-300, std::fabs(us.fwd(rt.xmax) - us.fwd(rt.xmin))) / rt.pw;
-                px_v = std::max(1e-300, std::fabs(vs.fwd(rt.ymax) - vs.fwd(rt.ymin))) / rt.ph;
-            } else {
-                DataBounds sext = ext;
-                const AutoBounds ab = auto_bounds(s.all(), us, vs);
-                pad_axis(ab.x, 0.0, sext.xmin, sext.xmax);
-                pad_axis(ab.y, 0.0, sext.ymin, sext.ymax);
-                px_u = std::max(1e-300, sext.xmax - sext.xmin) / kPixelsAcross;
-                px_v = std::max(1e-300, sext.ymax - sext.ymin) / kPixelsAcross;
-            }
+        if (raster && raster->tr.pw > 0.0f && raster->tr.ph > 0.0f) {
+            const CoordTransform& rt = raster->tr;
+            px_u = std::max(1e-300, std::fabs(us.fwd(rt.xmax) - us.fwd(rt.xmin))) / rt.pw;
+            px_v = std::max(1e-300, std::fabs(vs.fwd(rt.ymax) - vs.fwd(rt.ymin))) / rt.ph;
+        } else if (!us.linear() || !vs.linear()) {
+            DataBounds sext = ext;
+            const AutoBounds ab = auto_bounds(s.all(), us, vs);
+            pad_axis(ab.x, 0.0, sext.xmin, sext.xmax);
+            pad_axis(ab.y, 0.0, sext.ymin, sext.ymax);
+            px_u = std::max(1e-300, sext.xmax - sext.xmin) / kPixelsAcross;
+            px_v = std::max(1e-300, sext.ymax - sext.ymin) / kPixelsAcross;
         }
 
         // The transform shapes and spans are laid out in, as the raster path does:

@@ -145,10 +145,13 @@ static void emit_text(std::ostringstream& o, const char* indent, float x, float 
     o << "</g>\n";
 }
 
+// A colour channel within [0, 1]; NaN, which cannot be cast to an int, is 0.
+static float channel(float v) { return v > 0.f ? std::min(v, 1.f) : 0.f; }
+
 // ` fill="..."` for a background rect, plus its opacity when not opaque. Opaque
 // white stays `white` and other opaque colors `#rrggbb`, as the files always had.
 static std::string background_fill(const Color& c) {
-    auto q = [](float v) { return static_cast<int>(std::lround(std::clamp(v, 0.f, 1.f) * 255.f)); };
+    auto q = [](float v) { return static_cast<int>(std::lround(channel(v) * 255.f)); };
     char buf[32];
     if (q(c.r) == 255 && q(c.g) == 255 && q(c.b) == 255) std::snprintf(buf, sizeof(buf), "white");
     else std::snprintf(buf, sizeof(buf), "#%02x%02x%02x", q(c.r), q(c.g), q(c.b));
@@ -168,11 +171,11 @@ static std::string fill_opacity(const Color& c) {
 }
 
 static std::string rgb(const Color& c) {
-    char buf[32];
+    char buf[48];
     std::snprintf(buf, sizeof(buf), "rgb(%d,%d,%d)",
-                  static_cast<int>(std::clamp(c.r, 0.f, 1.f) * 255.f),
-                  static_cast<int>(std::clamp(c.g, 0.f, 1.f) * 255.f),
-                  static_cast<int>(std::clamp(c.b, 0.f, 1.f) * 255.f));
+                  static_cast<int>(channel(c.r) * 255.f),
+                  static_cast<int>(channel(c.g) * 255.f),
+                  static_cast<int>(channel(c.b) * 255.f));
     return buf;
 }
 
@@ -489,72 +492,38 @@ static void emit_lines(std::ostringstream& o, const SvgAxesData& d,
     }
 }
 
-// Error bars for all four kinds: whisker and caps as <line>s from
-// whisker_segments() (shared with the raster path), plus a box <rect>.
-// capsize/boxwidth are total pixel lengths; linewidth is the stroke width.
-static void emit_whisker(std::ostringstream& o, float cx, float cy,
-                         float lo, float hi, bool vertical,
-                         const ErrorBarOptions& style, const std::string& stroke, float opacity)
-{
-    whisker_segments(cx, cy, lo, hi, vertical, 1.0, 1.0, style.capsize, style.capstyle,
-                     [&](double ax, double ay, double bx, double by) {
-        o << "    <line x1=\"" << static_cast<float>(ax) << "\" y1=\"" << static_cast<float>(ay)
-          << "\" x2=\"" << static_cast<float>(bx) << "\" y2=\"" << static_cast<float>(by)
-          << "\" stroke=\"" << stroke << "\" stroke-opacity=\"" << opacity
-          << "\" stroke-width=\"" << style.linewidth << "\"/>\n";
-    });
-}
-
+// Error bars for all four kinds: the same pixel geometry as the raster path.
 static void emit_error_bars_for(std::ostringstream& o, const SvgAxesData& d,
                                 const CowVec<double>& xs, const CowVec<double>& ys,
                                 const ErrorBarStore& err, const ErrorBarOptions& style,
                                 const Color& fallback, float alpha)
 {
-    if (err.empty() || style.linewidth <= 0.0f) return;
+    if (err.empty() || (style.linewidth <= 0.0f && style.box_line <= 0.0f)) return;
     const auto& tr = d.layout.tr;
-    // Faded by the series' `alpha`.
     Color c = style.color.value_or(fallback);
-    c.a *= std::clamp(alpha, 0.0f, 1.0f);
-    const std::string stroke = rgb(c);
-    const float halfbox = std::max(style.boxwidth, 0.0f) * 0.5f;
-    const std::size_t n = std::min(xs.size(), ys.size());
-
-    for (std::size_t i = 0; i < n; ++i) {
-        const float cx = tr.to_px(xs[i]);
-        const float cy = tr.to_py(ys[i]);
-        if (!std::isfinite(cx) || !std::isfinite(cy)) continue;
-        if (err.has_y_cap()) {
-            const ErrOffsets e = err.y_cap(i);
-            emit_whisker(o, cx, cy, tr.to_py(ys[i] + -e.lo), tr.to_py(ys[i] + e.hi),
-                         true, style, stroke, c.a);
-        }
-        if (err.has_x_cap()) {
-            const ErrOffsets e = err.x_cap(i);
-            emit_whisker(o, cx, cy, tr.to_px(xs[i] + -e.lo), tr.to_px(xs[i] + e.hi),
-                         false, style, stroke, c.a);
-        }
-
-        if (!err.has_y_box() && !err.has_x_box()) continue;
-        float bx0, bx1, by0, by1;
-        if (err.has_x_box()) {
-            const ErrOffsets e = err.x_box(i);
-            bx0 = tr.to_px(xs[i] + -e.lo);
-            bx1 = tr.to_px(xs[i] +  e.hi);
-        } else { bx0 = cx - halfbox; bx1 = cx + halfbox; }
-        if (err.has_y_box()) {
-            const ErrOffsets e = err.y_box(i);
-            by0 = tr.to_py(ys[i] + -e.lo);
-            by1 = tr.to_py(ys[i] +  e.hi);
-        } else { by0 = cy - halfbox; by1 = cy + halfbox; }
-        if (bx0 == bx1 || by0 == by1) continue;
-        if (bx0 > bx1) std::swap(bx0, bx1);
-        if (by0 > by1) std::swap(by0, by1);
+    Color line = style.box_line_color.value_or(c);
+    const float fade = std::clamp(alpha, 0.0f, 1.0f);
+    c.a *= fade;
+    line.a *= fade;
+    const std::string stroke = rgb(c), line_stroke = rgb(line);
+    auto segment = [&](const std::string& color, float opacity, float width) {
+        return [&o, &color, opacity, width](double ax, double ay, double bx, double by) {
+            o << "    <line x1=\"" << static_cast<float>(ax) << "\" y1=\"" << static_cast<float>(ay)
+              << "\" x2=\"" << static_cast<float>(bx) << "\" y2=\"" << static_cast<float>(by)
+              << "\" stroke=\"" << color << "\" stroke-opacity=\"" << opacity
+              << "\" stroke-width=\"" << width << "\"/>\n";
+        };
+    };
+    auto box = [&](float bx0, float by0, float bx1, float by1) {
         o << "    <rect x=\"" << bx0 << "\" y=\"" << by0
           << "\" width=\"" << (bx1 - bx0) << "\" height=\"" << (by1 - by0)
           << "\" fill=\"" << stroke << "\" fill-opacity=\"" << (c.a * style.box_alpha)
           << "\" stroke=\"" << stroke << "\" stroke-opacity=\"" << c.a
           << "\" stroke-width=\"" << style.linewidth << "\"/>\n";
-    }
+    };
+    error_bar_shapes(xs, ys, err, style, [&](double x) { return tr.to_px(x); },
+                     [&](double y) { return tr.to_py(y); }, 1.0f, 1.0f,
+                     segment(stroke, c.a, style.linewidth), box, segment(line_stroke, line.a, style.box_line));
 }
 
 // One object's error bars.

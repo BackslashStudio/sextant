@@ -447,12 +447,13 @@ private:
     };
     std::unordered_map<CacheKey, QuiverCache, CacheKeyHash> quiver_cache_;
 
-    // 2D error bars: pixel-space geometry (transform in key). Two buffers (box
-    // interior at box_alpha, the rest opaque); one map per kind, since CacheKey
+    // 2D error bars: pixel-space geometry (transform in key). Separate buffers for
+    // fill, stroke and cross lines; one map per kind, since CacheKey
     // doesn't include the kind.
     struct ErrCache {
         unsigned int       fill_vbo   = 0;   int fill_verts   = 0;
         unsigned int       stroke_vbo = 0;   int stroke_verts = 0;
+        unsigned int       line_vbo   = 0;   int line_verts   = 0;
         unsigned long long generation = 0;
         CoordTransform     tr{};
         float              linewidth = -1.0f;
@@ -460,6 +461,8 @@ private:
         int                capstyle  = -1;
         float              boxwidth  = -1.0f;
         float              box_alpha = -1.0f;
+        bool               whisker_from_box = false;
+        float              box_line = -1.0f;
         float              pixel_ratio = 0.0f;
         bool               horizontal = false; // a bar's orientation (anchors move)
     };

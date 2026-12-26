@@ -814,6 +814,22 @@ namespace sextant {
         e.edge = {0.0f, 0.0f, 0.0f, 0.0f};
     }
 
+    // A markerless scatter can carry a box plot. Key the box with the same
+    // outlined patch as a fill, using the error bar's own color and opacity.
+    static bool box_key(std::vector<LegendEntry>& entries, const auto& plot, Color fallback) {
+        if (plot.opts.marker != MarkerStyle::None || (!plot.err.has_x_box() && !plot.err.has_y_box()))
+            return false;
+        const auto& eb = plot.opts.errorbar;
+        const bool boxed = eb.linewidth > 0.0f && eb.color.value_or(fallback).a > 0.0f;
+        Color edge = eb.color.value_or(fallback);
+        if (!boxed && eb.box_line > 0.0f) edge = eb.box_line_color.value_or(edge); // only the lines show
+        edge.a *= std::clamp(plot.opts.alpha, 0.0f, 1.0f);
+        Color face = edge;
+        face.a *= boxed ? eb.box_alpha : 0.0f;
+        entries.push_back({face, plot.opts.name, LegendKind::Bar, LineStyle::Solid, MarkerStyle::None, edge});
+        return true;
+    }
+
     // One 2D object's key, if it has one.
     static void add_legend_entry(std::vector<LegendEntry>& entries, const RenderSnapshot& snap,
                                  const ObjectRef& r) {
@@ -843,6 +859,7 @@ namespace sextant {
                 case PlotKind::Scatter: {
                     const auto& sp = snap.scatters[r.index];
                     if (keyed(sp.opts)) {
+                        if (box_key(entries, sp, *sp.opts.color)) break;
                         entries.push_back({
                             marker_key_fill(*sp.opts.color, marker_face_alpha(sp.opts)), sp.opts.name,
                             LegendKind::Marker, LineStyle::Solid, sp.opts.marker,
@@ -858,6 +875,7 @@ namespace sextant {
                     // colorbar explains the colors.
                     const auto& zp = snap.scatter_z[r.index];
                     if (keyed(zp.opts)) {
+                        if (box_key(entries, zp, Color::Black)) break;
                         entries.push_back({
                             marker_key_fill(Color::White, marker_face_alpha(zp.opts)), zp.opts.name,
                             LegendKind::Marker,

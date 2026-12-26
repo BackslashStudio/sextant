@@ -432,10 +432,23 @@ void plots_read(const Node& n, const D& cur, int plane, std::vector<PlotStyleEdi
             // An omitted zorder resets to zero; an invalid one leaves the current value alone.
             if constexpr (!std::is_same_v<O, TextStyle>)
                 if (list->seq[i].find("zorder")) fresh.zorder = v[i].opts.zorder;
+            if constexpr (requires { fresh.errorbar.box_line; }) {
+                const Node* eb = list->seq[i].find("errorbar");
+                const ErrorBarOptions& now = v[i].opts.errorbar;
+                if (eb && eb->find("whisker_from_box")) fresh.errorbar.whisker_from_box = now.whisker_from_box;
+                if (eb && eb->find("box_line")) fresh.errorbar.box_line = now.box_line;
+                if (eb && eb->find("box_line_color")) fresh.errorbar.box_line_color = now.box_line_color;
+            }
             if constexpr (std::is_same_v<O, HeatmapOptions>)
                 heatmap_opts_read(list->seq[i], fresh, v[i], is, at_index(here, i));
             else
                 read_opts(list->seq[i], fresh, is, at_index(here, i));
+            if constexpr (requires { fresh.errorbar.box_line; }) {
+                if (!std::isfinite(fresh.errorbar.box_line) || fresh.errorbar.box_line < 0.0f) {
+                    is.add(at_index(here, i) + ".errorbar.box_line: expected a finite number >= 0");
+                    fresh.errorbar.box_line = v[i].opts.errorbar.box_line;
+                }
+            }
             PlotStyleEdit pe;
             pe.plot_index = static_cast<int>(i);
             pe.plane_index = plane;

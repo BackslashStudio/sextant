@@ -855,6 +855,24 @@ namespace sextant {
                     if (drag_float("##ebbw", &eb.boxwidth, 0.0f, 100.0f, 0.1f, "%.1f px")) push();
                     field_row("Box alpha");
                     if (drag_float("##ebba", &eb.box_alpha, 0.0f, 1.0f, 0.005f, "%.2f")) push();
+                    if constexpr (!k3d) {
+                        if (has_cap) {
+                            field_row("From box");
+                            if (ImGui::Checkbox("##ebfrombox", &eb.whisker_from_box)) push();
+                        }
+                        field_row("Box line");
+                        if (drag_float("##ebline", &eb.box_line, 0.0f, 10.0f, 0.05f, "%.2f px")) push();
+                        field_row("Line color");
+                        bool custom = eb.box_line_color.has_value();
+                        if (ImGui::Checkbox("Own##eblineown", &custom)) {
+                            eb.box_line_color = custom ? std::optional<Color>(eb.color.value_or(fallback)) : std::nullopt;
+                            push();
+                        }
+                        if (eb.box_line_color) {
+                            ImGui::SameLine();
+                            if (color_swatch("##eblinecol", *eb.box_line_color)) push();
+                        }
+                    }
                 }
                 end_field_table();
             }

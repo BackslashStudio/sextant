@@ -52,7 +52,8 @@ namespace sextant {
     // style.h
     SEXTANT_DESCRIBE(ColorNorm, F(kind) F(center) F(bounds))
     SEXTANT_DESCRIBE(ErrorBarOptions,
-                     F(color) F(linewidth) F(capsize) F(capstyle) F(boxwidth) F(box_alpha))
+                     F(color) F(linewidth) F(capsize) F(capstyle) F(boxwidth) F(box_alpha)
+                     F(whisker_from_box) F(box_line) F(box_line_color))
     SEXTANT_DESCRIBE(LineOptions,
                      F(color) F(linewidth) F(linestyle) F(name) F(show_legend) F(visible) F(zorder) F(alpha) F(loop) F(marker)
                      F(markersize) F(drawstyle)

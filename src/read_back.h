@@ -192,6 +192,11 @@ namespace sextant::read_back {
                  e.cap_lo[2].get(), e.cap_hi[2].get(), e.box_lo[2].get(), e.box_hi[2].get() };
     }
 
+    inline void check_box_line(const ErrorBarOptions& style, const char* who) {
+        if (!(style.box_line >= 0.0f) || !std::isfinite(style.box_line))
+            throw std::invalid_argument(std::string(who) + ": errorbar.box_line must be finite and >= 0");
+    }
+
     // LineOptions::markersize: finite and >= 0.
     inline void check_markersize(float size, const char* who) {
         if (!(size >= 0.0f) || !std::isfinite(size))
