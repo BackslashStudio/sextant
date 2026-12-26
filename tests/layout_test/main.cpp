@@ -286,6 +286,7 @@ namespace {
         {"bar_widths", test_bar_widths},
         {"bar_orient", test_bar_orientation},
         {"bar_orient", test_bar_orientation_rendered},
+        {"derived", test_derived},
         {"reference_lines", test_reference_lines},
         {"reference_lines", test_reference_lines_rendered},
         {"reference_lines", test_axline_sloped},

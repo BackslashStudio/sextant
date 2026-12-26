@@ -451,13 +451,13 @@ set(SEXTANT_SOURCES
     src/widgets/data_panel.cpp
 )
 
-# Delaunay's error-free transforms need separately rounded intermediates.
+# Delaunay's error-free transforms and the histogram's bin edges need separately rounded intermediates.
 # MSVC defaults to /fp:precise without /fp:contract.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-        set_property(SOURCE src/delaunay.cpp APPEND PROPERTY COMPILE_OPTIONS /clang:-ffp-contract=off)
+        set_property(SOURCE src/delaunay.cpp src/derived.cpp APPEND PROPERTY COMPILE_OPTIONS /clang:-ffp-contract=off)
     else()
-        set_property(SOURCE src/delaunay.cpp APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+        set_property(SOURCE src/delaunay.cpp src/derived.cpp APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
     endif()
 endif()
 
@@ -933,6 +933,7 @@ if(SEXTANT_BUILD_TESTS)
             tests/layout_test/marker_sizes.cpp
             tests/layout_test/line_steps.cpp
             tests/layout_test/bar_orient.cpp
+            tests/layout_test/derived.cpp
             tests/layout_test/bar_widths.cpp
             tests/layout_test/reference_lines.cpp
             tests/layout_test/fill_between.cpp
@@ -950,6 +951,10 @@ if(SEXTANT_BUILD_TESTS)
         # IMGUI_USER_CONFIG too -- sextant::internal carries it.
         target_link_libraries(sextant_layout_test PRIVATE sextant::internal)
         sextant_warnings(sextant_layout_test)
+        if(MSVC)
+            # Per-option visitor and YAML checks exceed the COFF section limit in Debug.
+            set_property(SOURCE tests/layout_test/describe.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+        endif()
 
         # Diagnostic for painter splits: calls paint_order() directly (internal
         # API). Asserts nothing; prints a table.

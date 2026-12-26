@@ -208,7 +208,7 @@ struct Axes::Impl {
     }
 
     // Ingest shared by Axes and Plane2D, so both validate identically. `who`
-    // names the caller in error messages. No hist(): planes don't expose it.
+    // names the caller in error messages.
     void ingest_line(std::span<const double> x, std::span<const double> y,
                      const ErrorBar& err, LineOptions opts, const char* who);
     void ingest_scatter(std::span<const double> x, std::span<const double> y,

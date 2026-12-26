@@ -871,12 +871,11 @@ static void emit_bars(std::ostringstream& o, const SvgAxesData& d, std::span<con
     const auto& tr = d.layout.tr;
     for (const std::size_t k : which) {
         const auto& bp = bars[k];
-        const float uniform_half = static_cast<float>(bp.bar_width * 0.5);
         std::string fill = rgb(*bp.opts.color);
         const Color ec = bar_edge(bp);
         const std::string edge  = rgb(ec);
         for (std::size_t i = 0; i < bp.centers.size(); ++i) {
-            const double half = bp.widths.empty() ? uniform_half : bp.width_at(i) * 0.5;
+            const double half = bp.width_at(i) * 0.5;
             if (!std::isfinite(half)) continue;
             const Color& face = bp.color_at(i);
             if (!bp.colors.empty()) fill = rgb(face);

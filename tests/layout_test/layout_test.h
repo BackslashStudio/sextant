@@ -755,6 +755,7 @@ namespace lt {
     // bar_orient.cpp
     void test_bar_orientation();
     void test_bar_orientation_rendered();
+    void test_derived();
 
     // reference_lines.cpp
     void test_reference_lines();

@@ -332,7 +332,7 @@ namespace lt {
 #define STRUCT(T) check_struct<T>(#T);
         STRUCT(Vec3) STRUCT(BoxAspect) STRUCT(ColorNorm)
         STRUCT(ErrorBarOptions) STRUCT(LineOptions) STRUCT(ScatterOptions) STRUCT(ScatterZOptions)
-        STRUCT(BarOptions) STRUCT(HistOptions) STRUCT(AxLineOptions) STRUCT(AxSpanOptions)
+        STRUCT(BarOptions) STRUCT(HistOptions) STRUCT(EcdfOptions) STRUCT(AxLineOptions) STRUCT(AxSpanOptions)
         STRUCT(FillOptions) STRUCT(QuiverOptions)
         STRUCT(HeatmapOptions) STRUCT(ImageOptions) STRUCT(HeatmapRecOptions) STRUCT(HeatmapTriOptions) STRUCT(Hist2dOptions) STRUCT(ContourOptions)
         STRUCT(GridOptions)

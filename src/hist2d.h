@@ -29,29 +29,38 @@ struct Hist2dBins {
 
 namespace hist2d_impl {
 
+// Shared with the one-dimensional histogram.
+inline void check_edges(std::span<const double> edges, const std::string& field) {
+    if (edges.size() < 2)
+        throw std::invalid_argument(field + " needs at least two edges");
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+        if (!std::isfinite(edges[i]))
+            throw std::invalid_argument(field + " must be finite");
+        if (i > 0 && !(edges[i] > edges[i - 1]))
+            throw std::invalid_argument(field + " must be strictly increasing");
+    }
+}
+
+inline void check_range(Range range, const std::string& field) {
+    if (!std::isfinite(range.lo) || !std::isfinite(range.hi) || !(range.hi > range.lo))
+        throw std::invalid_argument(field + " must be finite with lo < hi");
+}
+
 // One axis's edges: the given ones, checked, or `bins` even ones over the range
 // (given, or the extent of `v`'s finite values `with` a finite partner).
 inline std::vector<double> edges(std::span<const double> v, std::span<const double> partner,
                                  int bins, const std::optional<Range>& range,
                                  const std::vector<double>& given, const std::string& w, const char* axis) {
     if (!given.empty()) {
-        if (given.size() < 2)
-            throw std::invalid_argument(w + ": " + axis + "_edges needs at least two edges");
-        for (std::size_t i = 0; i < given.size(); ++i) {
-            if (!std::isfinite(given[i]))
-                throw std::invalid_argument(w + ": " + axis + "_edges must be finite");
-            if (i > 0 && !(given[i] > given[i - 1]))
-                throw std::invalid_argument(w + ": " + axis + "_edges must be strictly increasing");
-        }
+        check_edges(given, w + ": " + axis + "_edges");
         return given;
     }
     if (bins < 1) throw std::invalid_argument(w + ": " + axis + "bins must be at least 1");
     double lo = 0.0, hi = 1.0;
     if (range) {
+        check_range(*range, w + ": " + axis + "range");
         lo = range->lo;
         hi = range->hi;
-        if (!std::isfinite(lo) || !std::isfinite(hi) || !(hi > lo))
-            throw std::invalid_argument(w + ": " + axis + "range must be finite with lo < hi");
     } else {
         bool any = false;
         for (std::size_t i = 0; i < v.size(); ++i) {

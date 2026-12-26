@@ -1,12 +1,13 @@
 #pragma once
 // The derived layer: plots that work something out from the data (bins, an
-// extent) and then draw it through the public plotting calls of Axes or
-// Plane2D. Each is a free function taking the target first; what it adds is an
-// ordinary object of the core kind it called (a bar, a heatmap) and reads
+// extent) and then draw it through the target's public plotting calls.
+// Each is a free function taking the target first; what it adds is an
+// ordinary object of the core kind it called (a bar, a line, a heatmap) and reads
 // back, picks and is removed as one. Nothing here reaches past the public API.
 #include "axes.h"
 #include "axes3d.h"
 #include "export.h"
+#include "polar_axes.h"
 #include "style.h"
 #include <optional>
 #include <span>
@@ -16,8 +17,23 @@
 namespace sextant {
     // Binning options for hist(); bar drawing is BarOptions.
     struct HistOptions {
+        // Divide by the total weight in range and the bin width (unit area).
+        // With cumulative, sum the mass instead: the last bin is 1. A zero
+        // total gives zero heights in either density mode.
         bool density = false;
-        bool cumulative = false;
+        bool cumulative = false; // running totals, from the lowest bin
+        std::optional<Range> range; // finite lo < hi; unset = data extent
+        // Replaces bins and range. At least two finite, strictly increasing
+        // edges; bins include the left edge, and only the last includes both.
+        std::vector<double> edges;
+        // Empty = unit weights, else one per sample (negative allowed).
+        // A NaN weight skips that sample; infinite weights are invalid.
+        std::vector<double> weights;
+    };
+
+    struct EcdfOptions {
+        std::vector<double> weights; // as HistOptions; total must be nonzero
+        bool complementary = false; // draw 1 - CDF instead
     };
 
     // A 2D histogram (hist2d()), as matplotlib's hist2d.
@@ -56,10 +72,34 @@ namespace sextant {
     // picking and removal. BarOptions::width is a fraction of the bin width;
     // the default argument sets it to 1.0 (bins touch), and passing your own
     // BarOptions restores 0.8. BarOptions::orientation Horizontal lays the bins
-    // along y, and BarOptions::bottom takes one value or one per bin. Empty data
-    // or bins < 1 adds nothing.
+    // along y, and BarOptions::bottom takes one value or one per bin. Explicit
+    // BarOptions::widths override the fraction with absolute thicknesses, even
+    // for unequal bins; neither option changes the density calculation.
+    // Skip non-finite samples and samples outside the bins. No finite samples
+    // or bins < 1 (without edges) adds nothing; finite samples all outside
+    // give zero counts. Invalid edges, range or weights, indistinguishable
+    // edges or unrepresentable bin widths or densities throw
+    // std::invalid_argument before adding anything.
     SEXTANT_API Axes& hist(Axes& ax, std::span<const double> data, int bins = 10,
                            BarOptions bar_opts = {.width = 1.0f}, HistOptions hist_opts = {});
+    SEXTANT_API Plane2D& hist(Plane2D& plane, std::span<const double> data, int bins = 10,
+                              BarOptions bar_opts = {.width = 1.0f}, HistOptions hist_opts = {});
+
+    // Angles in radians, wrapped into one turn starting at the first edge
+    // (default [0, 2*pi)). Give increasing bounds across the seam, e.g.
+    // [3*pi/2, 5*pi/2] for the half turn centred on zero. As in PolarAxes::bar,
+    // only Orientation::Vertical is valid.
+    SEXTANT_API PolarAxes& hist(PolarAxes& ax, std::span<const double> data, int bins = 10,
+                                BarOptions bar_opts = {.width = 1.0f}, HistOptions hist_opts = {});
+
+    // Empirical cumulative distribution as one line, sorted by value. Starts
+    // at 0 (StepsPost) or, for the complement, 1 (StepsPre); overrides drawstyle.
+    // Skip non-finite samples and NaN weights; no samples left adds nothing.
+    // Invalid weights or a zero total throw std::invalid_argument.
+    SEXTANT_API Axes& ecdf(Axes& ax, std::span<const double> data,
+                           LineOptions line_opts = {}, EcdfOptions opts = {});
+    SEXTANT_API Plane2D& ecdf(Plane2D& plane, std::span<const double> data,
+                              LineOptions line_opts = {}, EcdfOptions opts = {});
 
     // A 2D histogram of the points (x[i], y[i]), as matplotlib's hist2d: the
     // count (or density) of each bin, drawn as a heatmap() over even bins, or
