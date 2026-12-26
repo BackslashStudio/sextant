@@ -1,12 +1,14 @@
-// Statistics drawn through the public bar and line calls: bin membership,
+// Statistics drawn through public plotting calls: bin membership,
 // normalisation and the empirical CDF, checked on the objects they add.
 #include "layout_test.h"
 #include "figure_impl.h"
+#include "heatmap_tri_geometry.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -221,6 +223,175 @@ namespace lt {
                   "plane: unequal bars and an ordinary stepped line");
         }
 
+        V hex_counts(const HeatmapTriData& d) {
+            V counts;
+            for (std::size_t i = 0; i < d.values.size(); i += 6) counts.push_back(d.values[i]);
+            return counts;
+        }
+
+        void hex_numbers() {
+            // matplotlib 3.11.2: hexbin(x, y, gridsize=(3, 2), extent=(-3, 3, -2, 2)).get_array()
+            const V x{-3, -2, -1.5, -1, -1, -.5, -.2, .2, .1, .9, 1, 1.1, 2, 2.5, 3, 3, 20, missing, 0};
+            const V y{-2, -1, -.4, 0, 0, 1, 0, 0, .8, -1, 0, 1, 1, 1.8, 2, 2, -2, 2, inf};
+            auto f = Figure::create();
+            auto ax = f->add_subplot(1, 2, 1);
+            HistHexOptions o{.xbins = 3, .ybins = 2, .xrange = Range{-3, 3}, .yrange = Range{-2, 2}};
+            check(&hist_hex(*ax, x, y, o) == ax.get() && ax->heatmap_tri_count() == 1,
+                  "hist_hex: one triangular heatmap on the target");
+            const auto d = ax->heatmap_tri_data(0);
+            const V counts = hex_counts(d);
+            check(close_to(counts, {1, 0, 0, 0, 4, 0, 0, 2, 0, 0, 0, 3, 1, 0, 1, 2, 0, 2}) &&
+                      std::abs(std::accumulate(counts.begin(), counts.end(), 0.) - 16) < 1e-12,
+                  "hist_hex: matplotlib counts, x slowest on each lattice; every finite point in range once");
+            bool flat = d.values.size() == 18 * 6 && d.tri.size() == 18 * 12;
+            for (std::size_t i = 0; flat && i < d.values.size(); ++i)
+                flat = std::abs(d.values[i] - counts[i / 6]) < 1e-12;
+            check(flat && std::abs(d.x[2] + 3.000000006) < 1e-12 && std::abs(d.y[2] + 4./3) < 1e-12 &&
+                      std::abs(d.x[72] + 1.000000002) < 1e-12 && std::abs(d.y[72] + 4./3) < 1e-12,
+                  "hist_hex: six private vertices with the same count, x padding, top and lower right corners");
+            auto pl = f->add_subplot3d(1, 2, 2)->plane(PlaneOrientation::XY, 0);
+            o.cmin = 2;
+            o.cmap = Colormap::Magma;
+            o.colorbar = true;
+            o.name = "counts";
+            o.visible = false;
+            o.zorder = -2;
+            hist_hex(*pl, x, y, o);
+            const auto style = pl->heatmap_tri_options(0);
+            check(pl->heatmap_tri_count() == 1 && close_to(hex_counts(pl->heatmap_tri_data(0)), {4, 2, 3, 2, 2}) &&
+                      near_px(style.vmin, 2) && near_px(style.vmax, 4) && style.cmap == o.cmap && style.colorbar &&
+                      style.name == o.name && !style.visible && style.zorder == -2,
+                  "plane hist_hex: omit below cmin before resolving limits; pass on the heatmap style");
+            o.cmin = 5;
+            hist_hex(*ax, x, y, o);
+            check(ax->heatmap_tri_count() == 1, "hist_hex: nothing survives cmin, no empty mesh added");
+            hist_hex(*ax, V{0, 0, 0, 0, 0}, V{0, .5, 1, 1.5, 2},
+                     {.xbins = 1, .ybins = 2, .xrange = Range{-1, 1}, .norm = ColorNorm::log()});
+            check(close_to(hex_counts(ax->heatmap_tri_data(1)), {1, 1, 1, 0, 0, 0, 1, 1}) &&
+                      near_px(ax->heatmap_tri_options(1).vmin, 1), "hist_hex: round halves to even; log ignores zeros");
+            hist_hex(*ax, V{-.49, -.49, -.51, .51, .49, 1.5, 2.49, 2.51, 1e300}, V(9, 0),
+                     {.xbins = 2, .xrange = Range{0, 2}, .yrange = Range{0, 1}, .norm = ColorNorm::two_slope(5)});
+            check(close_to(hex_counts(ax->heatmap_tri_data(2)), {3, 0, 2, 0, 1, 0, 0, 0}) &&
+                      near_px(ax->heatmap_tri_options(2).vmax, 10),
+                  "hist_hex: edge bins extend past the range; two-slope widens the far side");
+            // (1/4, 1/4) in grid units, allowing for the x padding.
+            hist_hex(*ax, V{-.500000001}, V{.25}, {.xbins = 1, .xrange = Range{-1, 1}, .yrange = Range{0, 1}});
+            check(close_to(hex_counts(ax->heatmap_tri_data(3)), {0, 0, 0, 0, 1}),
+                  "hist_hex: an exact distance tie goes to the offset lattice");
+        }
+
+        void hex_ranges() {
+            auto ax = Figure::create()->add_subplot(1, 1, 1);
+            hist_hex(*ax, V{3, 100, missing}, V{-1, inf, 40}, {.xbins = 4});
+            const auto d = ax->heatmap_tri_data(0);
+            check(d.values.size() == (5 * 3 + 4 * 2) * 6 && std::abs(d.x[2] - 2.499999999) < 1e-12 &&
+                      std::abs(d.y[5] + 1.5 + 1./6) < 1e-12 && std::abs(d.values[42] - 1) < 1e-12,
+                  "hist_hex: default ybins; widen a single finite pair, ignoring unpaired extremes");
+            hist_hex(*ax, {}, {}, {.xbins = 1});
+            const auto empty = ax->heatmap_tri_data(1);
+            check(close_to(hex_counts(empty), {0, 0, 0, 0, 0}) && std::abs(empty.x[2] + 1e-9) < 1e-12 &&
+                      std::abs(empty.y[2] - 1./3) < 1e-12, "hist_hex: no points gives zero counts over the unit square");
+            constexpr int huge = std::numeric_limits<int>::max();
+            check(rejected([&] { hist_hex(*ax, V{1}, {}); }) && rejected([&] { hist_hex(*ax, {}, {}, {.xbins = 0}); }) &&
+                      rejected([&] { hist_hex(*ax, {}, {}, {.ybins = -1}); }) &&
+                      rejected([&] { hist_hex(*ax, {}, {}, {.xbins = huge, .ybins = huge}); }) &&
+                      rejected([&] { hist_hex(*ax, {}, {}, {.xbins = 2048, .ybins = 1024}); }) &&
+                      rejected([&] { hist_hex(*ax, {}, {}, {.xrange = Range{1, 0}}); }) &&
+                      rejected([&] { hist_hex(*ax, {}, {}, {.yrange = Range{0, inf}}); }) &&
+                      rejected([&] { hist_hex(*ax, {}, {}, {.xbins = 2, .xrange = Range{1e16, 1e16 + 4}}); }) &&
+                      rejected([&] { hist_hex(*ax, {}, {}, {.ybins = 1, .yrange = Range{1e16, 1e16 + 4}}); }) &&
+                      rejected([&] { hist_hex(*ax, {}, {}, {.cmin = 1, .norm = ColorNorm::log(), .vmin = 0.0f}); }) &&
+                      rejected([&] { hist_hex(*ax, V{0, 1}, V{0, 109 * std::numeric_limits<double>::denorm_min()},
+                                              {.xbins = 1, .ybins = 20}); }) &&
+                      ax->heatmap_tri_count() == 2, "hist_hex: reject bad lengths, grids, corners and norms before plotting");
+        }
+
+        void hex_extremes() {
+            auto ax = Figure::create()->add_subplot(1, 1, 1);
+            hist_hex(*ax, V{1e9, 1e9, 1e9 + 1}, V{0, 1, .5}, {.xbins = 1, .ybins = 1});
+            const V far = hex_counts(ax->heatmap_tri_data(0));
+            check(std::accumulate(far.begin(), far.end(), 0.) == 3, "hist_hex: far from zero, a point at the upper x limit counts");
+            const V x{0, 0, 1}, y{0, 0, 1};
+            hist_hex(*ax, x, y, {.xbins = 1, .ybins = 1, .norm = ColorNorm::two_slope(5), .vmin = 0.0f});
+            hist2d(*ax, x, y, {.xbins = 2, .ybins = 2, .norm = ColorNorm::two_slope(-5), .vmax = 3.0f});
+            check(near_px(ax->heatmap_tri_options(1).vmin, 0) && near_px(ax->heatmap_tri_options(1).vmax, 10) &&
+                      near_px(ax->heatmap_options(0).vmin, -13) && near_px(ax->heatmap_options(0).vmax, 3),
+                  "hist_hex, hist2d: two-slope widens the unset side when the other is given");
+            hist2d(*ax, x, y, {.xbins = 2, .ybins = 2, .norm = ColorNorm::two_slope(5), .vmin = 6.0f});
+            check(near_px(ax->heatmap_options(1).vmin, 6) && near_px(ax->heatmap_options(1).vmax, 2),
+                  "hist2d: two-slope limits around the centre stay, in reverse order too");
+            check(rejected([&] { hist_hex(*ax, x, y, {.norm = ColorNorm::two_slope(5), .vmin = 5.0f}); }),
+                  "hist_hex: a given limit on the centre still throws");
+            hist_hex(*Figure::create()->add_subplot(1, 1, 1), V{0}, V{0},
+                     {.xbins = 1, .ybins = 1, .norm = ColorNorm::two_slope(1), .vmin = 2.0f});
+            hist2d(*ax, x, y, {.xbins = 2, .ybins = 2, .norm = ColorNorm::two_slope(2), .vmin = 3.0f});
+            check(near_px(ax->heatmap_options(2).vmin, 3) && near_px(ax->heatmap_options(2).vmax, 1),
+                  "hist_hex, hist2d: a given limit above the centre mirrors to a reversed range");
+            hist2d(*ax, V{9e307}, V{0}, {.xbins = 4, .ybins = 1, .xrange = Range{0, 1e308}});
+            check(close_to(ax->heatmap_data(3).data, {0, 0, 0, 1}), "hist2d: even edges over a huge range don't overflow");
+            check(rejected([&] { hist_hex(*ax, {}, {}, {.xbins = 1, .ybins = 1, .xrange = Range{-5e307, 5e307}}); }),
+                  "hist_hex: hexagons spanning more than a double holds throw");
+            hist_hex(*ax, V{1e16 - 4, 1e16 + 4}, V{0, 1}, {.xbins = 1, .ybins = 1, .xrange = Range{1e16, 1e16 + 4}, .yrange = Range{0, 1}});
+            const V edge = hex_counts(ax->heatmap_tri_data(2));
+            check(std::accumulate(edge.begin(), edge.end(), 0.) == 1, "hist_hex: far from zero, the grid spans no more than the range");
+            hist_hex(*ax, V{0}, V{0}, {.xbins = 1, .ybins = 1, .xrange = Range{0, 1e-200}, .yrange = Range{0, 1e-200}});
+            const auto d = ax->heatmap_tri_data(3);
+            HeatmapTriPlot tiny;
+            tiny.x = d.x;
+            tiny.y = d.y;
+            tiny.values = d.values;
+            tiny.tri = d.tri;
+            const auto hit = heatmap_tri_at(tiny, AxisScale{}, AxisScale{}, 1e-202, 1e-202);
+            const auto box = heatmap_tri_bounds(tiny, AxisScale{}, AxisScale{}, nullptr);
+            check(hit && hit->value == 1 && box && box->xmax > 1e-200, "hist_hex: a tiny grid hovers and has bounds on a plane");
+            HeatmapTriPlot sliver;
+            sliver.x = V{1e-300, 1e30, 0};
+            sliver.y = V{0, 1e30, 0};
+            sliver.values = V{1, 1, 1};
+            sliver.tri = std::vector<std::uint32_t>{0, 1, 2};
+            check(heatmap_tri_at(sliver, AxisScale{}, AxisScale{}, 0, 0) &&
+                      heatmap_tri_bounds(sliver, AxisScale{}, AxisScale{}, nullptr),
+                  "heatmap_tri: a side far shorter than the others keeps the triangle");
+            check(!heatmap_tri_at(tiny, AxisScale{}, AxisScale{}, 1e150, 1e150) &&
+                      !heatmap_tri_at(tiny, AxisScale{}, AxisScale{}, 1e-199, 1e-199), "hist_hex: and only over its hexagons");
+        }
+
+        void hex_pixels() {
+            auto f = Figure::create();
+            auto ax = f->add_subplot(1, 1, 1);
+            ax->set_axis_visible(false).grid(false).set_xscale(Scale::Log);
+            const HistHexOptions o{.xbins = 2, .ybins = 2, .xrange = Range{3, 7}, .yrange = Range{3, 7},
+                                   .cmap = Colormap::Gray, .vmin = 0.0f, .vmax = 4.0f};
+            const auto solid = [](const RgbaImage& im, int gray) {
+                if (im.width < 100 || im.height < 100) return false;
+                for (int j = im.height / 4; j < 3 * im.height / 4; ++j)
+                    for (int i = im.width / 4; i < 3 * im.width / 4; ++i) {
+                        const auto* p = &im.pixels[(static_cast<std::size_t>(j) * im.width + i) * 4];
+                        if (p[3] < 250 || svg_probe::max_diff(p, gray, gray, gray) > 3) return false;
+                    }
+                return true;
+            };
+            const auto both = [&](int gray) {
+                return solid(f->render_rgba({}, 400, 400), gray) && solid(svg_image(f->render_svg({}, 400, 400).svg), gray);
+            };
+            auto populated = o;
+            populated.cmin = 1;
+            hist_hex(*ax, V{4, 4, 5}, V{4, 4, 5}, populated);
+            ax->set_xlim(4.7, 3.3).set_ylim(3.1, 4.9);
+            check(both(128), "hist_hex: one flat grey across triangle edges on reversed log x in PNG and SVG");
+            const auto fs = detail::FigureAccess::impl(*f).build_figure_snapshot();
+            const auto tr = compute_figure_layout(fs, 400, 400).cells[0].tr;
+            const auto& s = *fs.axes[0].snap2d();
+            const auto hit = find_pick(s, tr, tr.to_px(4), tr.to_py(4));
+            check(hit && format_pick(s, *hit).find("value=2") != std::string::npos,
+                  "hist_hex: hover gives the hexagon's count");
+            check(!find_pick(s, tr, tr.to_px(3.35), tr.to_py(3.2)), "hist_hex: hover finds nothing over an omitted hexagon");
+            ax->remove(ax->last_object());
+            hist_hex(*ax, {}, {}, o);
+            ax->set_xlim(7, 3).set_ylim(3, 7);
+            check(both(0), "hist_hex: no seams between adjacent zero bins in PNG and SVG");
+        }
+
         void empirical() {
             auto f = Figure::create();
             auto a = f->add_subplot(1, 1, 1);
@@ -253,5 +424,9 @@ namespace lt {
         validation();
         targets();
         empirical();
+        hex_numbers();
+        hex_ranges();
+        hex_extremes();
+        hex_pixels();
     }
 } // namespace lt

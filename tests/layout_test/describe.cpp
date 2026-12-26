@@ -72,6 +72,8 @@ namespace lt {
                 return x ? "+" + num(*x, 17) : "-";
             else if constexpr (std::is_same_v<X, std::optional<float>>)
                 return x ? "+" + num(*x, 9) : "-";
+            else if constexpr (std::is_same_v<X, std::optional<int>>)
+                return x ? "+" + std::to_string(*x) : "-";
             else if constexpr (std::is_same_v<X, std::optional<bool>>)
                 return x ? (*x ? "+true" : "+false") : "-";
             else if constexpr (std::is_same_v<X, std::optional<Range>>)
@@ -124,6 +126,9 @@ namespace lt {
             } else if constexpr (std::is_same_v<X, std::optional<float>>) {
                 if (s == "-") x.reset();
                 else x = std::strtof(s.c_str() + 1, nullptr);
+            } else if constexpr (std::is_same_v<X, std::optional<int>>) {
+                if (s == "-") x.reset();
+                else x = std::stoi(s.substr(1));
             } else if constexpr (std::is_same_v<X, std::optional<bool>>) {
                 if (s == "-") x.reset();
                 else x = s == "+true";
@@ -201,6 +206,7 @@ namespace lt {
                 x = Color{f, 0.375f, 0.625f, 0.75f};
             else if constexpr (std::is_same_v<X, std::optional<double>>) x = 1.5 + k;
             else if constexpr (std::is_same_v<X, std::optional<float>>) x = 2.5f + static_cast<float>(k);
+            else if constexpr (std::is_same_v<X, std::optional<int>>) x = 7 + k;
             else if constexpr (std::is_same_v<X, std::optional<bool>>) x = (k % 2) == 0;
             else if constexpr (std::is_same_v<X, std::optional<Range>>) x = Range{-0.5 - k, 1.0 / 3.0 + k};
             else if constexpr (std::is_same_v<X, std::vector<double>>) {
@@ -334,7 +340,8 @@ namespace lt {
         STRUCT(ErrorBarOptions) STRUCT(LineOptions) STRUCT(ScatterOptions) STRUCT(ScatterZOptions)
         STRUCT(BarOptions) STRUCT(HistOptions) STRUCT(EcdfOptions) STRUCT(AxLineOptions) STRUCT(AxSpanOptions)
         STRUCT(FillOptions) STRUCT(QuiverOptions)
-        STRUCT(HeatmapOptions) STRUCT(ImageOptions) STRUCT(HeatmapRecOptions) STRUCT(HeatmapTriOptions) STRUCT(Hist2dOptions) STRUCT(ContourOptions)
+        STRUCT(HeatmapOptions) STRUCT(ImageOptions) STRUCT(HeatmapRecOptions) STRUCT(HeatmapTriOptions)
+        STRUCT(Hist2dOptions) STRUCT(HistHexOptions) STRUCT(ContourOptions)
         STRUCT(GridOptions)
         STRUCT(PolyOptions) STRUCT(CircleOptions) STRUCT(WedgeOptions) STRUCT(PieOptions)
         STRUCT(Spine) STRUCT(Spines) STRUCT(AxesStyle) STRUCT(LegendOptions) STRUCT(ColorbarOptions) STRUCT(SuptitleOptions)

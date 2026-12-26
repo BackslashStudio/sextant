@@ -134,23 +134,50 @@ inline std::vector<TriPx> heatmap_tri_pixels(const HeatmapTriPlot& p, const Coor
     });
 }
 
+// A power of two bringing hi - lo to about 1, so that products of coordinate
+// differences neither underflow nor overflow; it scales without rounding.
+inline double tri_unit(double lo, double hi) {
+    const double span = hi - lo;
+    return span > 0.0 && std::isfinite(span) ? std::ldexp(1.0, std::min(-std::ilogb(span), 1000)) : 1.0;
+}
+
 // Barycentric weights of (x, y) in `q`, or nothing outside it (edges count as
 // inside) or for a degenerate triangle.
 inline std::optional<std::array<double, 3>> tri_weights(const TriPx& q, double x, double y) {
-    const double x0 = q.x[0], y0 = q.y[0], x1 = q.x[1], y1 = q.y[1], x2 = q.x[2], y2 = q.y[2];
-    const double det = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+    double ax = q.x[0] - q.x[2], ay = q.y[0] - q.y[2], bx = q.x[1] - q.x[2], by = q.y[1] - q.y[2];
+    double px = x - q.x[2], py = y - q.y[2];
+    double det = by * ax - bx * ay;
+    if (!(std::abs(det) > 1e-200 && std::abs(det) < 1e200)) {
+        const auto [lx, hx] = std::minmax({ q.x[0], q.x[1], q.x[2] });
+        const auto [ly, hy] = std::minmax({ q.y[0], q.y[1], q.y[2] });
+        const double ux = tri_unit(lx, hx), uy = tri_unit(ly, hy);
+        const double scaled = (by * uy) * (ax * ux) - (bx * ux) * (ay * uy);
+        // A side far shorter than the others can vanish when scaled.
+        if (scaled != 0.0 || !std::isfinite(det)) {
+            ax *= ux, bx *= ux, px *= ux;
+            ay *= uy, by *= uy, py *= uy;
+            det = scaled;
+        }
+    }
     if (det == 0.0) return std::nullopt;
-    const double a = ((y1 - y2) * (x - x2) + (x2 - x1) * (y - y2)) / det;
-    const double b = ((y2 - y0) * (x - x2) + (x0 - x2) * (y - y2)) / det;
+    const double a = (by * px - bx * py) / det;
+    const double b = (ax * py - ay * px) / det;
     const double c = 1.0 - a - b;
     constexpr double eps = -1e-9;
-    if (a < eps || b < eps || c < eps) return std::nullopt;
+    if (!(a >= eps && b >= eps && c >= eps)) return std::nullopt;  // also NaN, from a far point's overflow
     return std::array<double, 3>{ a, b, c };
+}
+
+// The vertex values `v` weighted by `w`, kept within their range: rounding must
+// not carry a flat triangle past a norm's boundary.
+inline double tri_value(const std::array<double, 3>& w, const std::array<double, 3>& v) {
+    const auto [lo, hi] = std::minmax({ v[0], v[1], v[2] });
+    return std::clamp(w[0] * v[0] + w[1] * v[1] + w[2] * v[2], lo, hi);
 }
 
 // The colormap position under each pixel centre of a W x H block whose top
 // left is pixel (x0, y0): NaN where no triangle covers it, the later triangle
-// where two do (it draws on top).
+// where two do (it draws on top), unless a boundary norm leaves it out there.
 inline std::vector<float> rasterize_heatmap_tri(const HeatmapTriPlot& p, const CoordTransform& tr,
                                                 int x0, int y0, int w, int h) {
     std::vector<float> out(static_cast<std::size_t>(std::max(w, 0)) * static_cast<std::size_t>(std::max(h, 0)),
@@ -166,16 +193,17 @@ inline std::vector<float> rasterize_heatmap_tri(const HeatmapTriPlot& p, const C
         const int i1 = std::min(w - 1, static_cast<int>(std::ceil(hx - 0.5)) - x0);
         const int j0 = std::max(0, static_cast<int>(std::floor(ly - 0.5)) - y0);
         const int j1 = std::min(h - 1, static_cast<int>(std::ceil(hy - 0.5)) - y0);
-        const double t[3] = { heatmap_tri_attr(p.opts, kind, p.values[q.v[0]]),
-                              heatmap_tri_attr(p.opts, kind, p.values[q.v[1]]),
-                              heatmap_tri_attr(p.opts, kind, p.values[q.v[2]]) };
+        const std::array<double, 3> t{ heatmap_tri_attr(p.opts, kind, p.values[q.v[0]]),
+                                       heatmap_tri_attr(p.opts, kind, p.values[q.v[1]]),
+                                       heatmap_tri_attr(p.opts, kind, p.values[q.v[2]]) };
         for (int j = j0; j <= j1; ++j)
             for (int i = i0; i <= i1; ++i) {
                 const auto wts = tri_weights(q, x0 + i + 0.5, y0 + j + 0.5);
                 if (!wts) continue;
+                const double pos = heatmap_tri_pos(p, kind, tri_value(*wts, t));
+                if (std::isnan(pos)) continue;
                 out[static_cast<std::size_t>(j) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i)] =
-                    static_cast<float>(heatmap_tri_pos(p, kind,
-                                                       (*wts)[0] * t[0] + (*wts)[1] * t[1] + (*wts)[2] * t[2]));
+                    static_cast<float>(pos);
             }
     }
     return out;
@@ -205,13 +233,13 @@ inline std::optional<TriHit> heatmap_tri_at(const HeatmapTriPlot& p, const AxisS
         TriHit h;
         h.triangle = it->index;
         int best = 0;
-        for (int k = 0; k < 3; ++k) {
-            h.value += (*wts)[static_cast<std::size_t>(k)] * p.values[it->v[k]];
+        for (int k = 1; k < 3; ++k)
             if ((*wts)[static_cast<std::size_t>(k)] > (*wts)[static_cast<std::size_t>(best)]) best = k;
-        }
+        h.value = tri_value(*wts, { p.values[it->v[0]], p.values[it->v[1]], p.values[it->v[2]] });
         h.nearest = it->v[best];
-        // Under a boundary norm, a point outside the boundaries is not drawn.
-        if (norm_masks(heatmap_tri_norm(p.opts), p.opts.norm, h.value)) return std::nullopt;
+        // Under a boundary norm, a point outside the boundaries is not drawn:
+        // a triangle below may show there.
+        if (norm_masks(heatmap_tri_norm(p.opts), p.opts.norm, h.value)) continue;
         return h;
     }
     return std::nullopt;
@@ -258,7 +286,10 @@ inline std::optional<CoordTransform> heatmap_tri_bounds(const HeatmapTriPlot& p,
         const auto [lx, hx] = std::minmax({t.x[0], t.x[1], t.x[2]});
         const auto [ly, hy] = std::minmax({t.y[0], t.y[1], t.y[2]});
         if (hx <= left || lx >= right || hy <= bottom || ly >= top) continue;
-        if ((t.x[1] - t.x[0]) * (t.y[2] - t.y[0]) == (t.x[2] - t.x[0]) * (t.y[1] - t.y[0])) continue;
+        const auto flat = [&](double ux, double uy) {
+            return (t.x[1] - t.x[0]) * ux * ((t.y[2] - t.y[0]) * uy) == (t.x[2] - t.x[0]) * ux * ((t.y[1] - t.y[0]) * uy);
+        };
+        if (flat(1.0, 1.0) && flat(tri_unit(lx, hx), tri_unit(ly, hy))) continue;
         if (lx >= left && hx <= right && ly >= bottom && hy <= top) {
             grow(lx, ly);
             grow(hx, hy);

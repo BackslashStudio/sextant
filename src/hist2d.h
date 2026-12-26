@@ -13,6 +13,8 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace sextant {
@@ -46,8 +48,25 @@ inline void check_range(Range range, const std::string& field) {
         throw std::invalid_argument(field + " must be finite with lo < hi");
 }
 
-// One axis's edges: the given ones, checked, or `bins` even ones over the range
-// (given, or the extent of `v`'s finite values `with` a finite partner).
+// The rectangular and hexagonal grids use the same finite pairs and fallback extent.
+inline Range bin_range(std::span<const double> v, std::span<const double> partner,
+                       const std::optional<Range>& range, const std::string& field) {
+    if (range) {
+        check_range(*range, field);
+        return *range;
+    }
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        if (!std::isfinite(v[i]) || !std::isfinite(partner[i])) continue;
+        lo = std::min(lo, v[i]);
+        hi = std::max(hi, v[i]);
+    }
+    if (lo > hi) return {0.0, 1.0};
+    if (lo == hi) return {lo - 0.5, hi + 0.5};
+    return {lo, hi};
+}
+
+// One axis's edges: the given ones, checked, or `bins` even ones over the range.
 inline std::vector<double> edges(std::span<const double> v, std::span<const double> partner,
                                  int bins, const std::optional<Range>& range,
                                  const std::vector<double>& given, const std::string& w, const char* axis) {
@@ -56,29 +75,11 @@ inline std::vector<double> edges(std::span<const double> v, std::span<const doub
         return given;
     }
     if (bins < 1) throw std::invalid_argument(w + ": " + axis + "bins must be at least 1");
-    double lo = 0.0, hi = 1.0;
-    if (range) {
-        check_range(*range, w + ": " + axis + "range");
-        lo = range->lo;
-        hi = range->hi;
-    } else {
-        bool any = false;
-        for (std::size_t i = 0; i < v.size(); ++i) {
-            if (!std::isfinite(v[i]) || !std::isfinite(partner[i])) continue;
-            lo = any ? std::min(lo, v[i]) : v[i];
-            hi = any ? std::max(hi, v[i]) : v[i];
-            any = true;
-        }
-        if (!any) {
-            lo = 0.0;
-            hi = 1.0;
-        } else if (lo == hi) {
-            lo -= 0.5;
-            hi += 0.5;
-        }
-    }
+    const auto [lo, hi] = bin_range(v, partner, range, w + ": " + axis + "range");
     std::vector<double> e(static_cast<std::size_t>(bins) + 1);
-    for (int i = 0; i <= bins; ++i) e[static_cast<std::size_t>(i)] = lo + (hi - lo) * i / bins;
+    const bool huge = !std::isfinite((hi - lo) * bins);
+    for (int i = 0; i <= bins; ++i)
+        e[static_cast<std::size_t>(i)] = huge ? std::lerp(lo, hi, static_cast<double>(i) / bins) : lo + (hi - lo) * i / bins;
     e.back() = hi;
     return e;
 }
@@ -88,6 +89,43 @@ inline int bin_of(const std::vector<double>& e, double v) {
     if (!(v >= e.front() && v <= e.back())) return -1;
     if (v == e.back()) return static_cast<int>(e.size()) - 2;
     return static_cast<int>(std::upper_bound(e.begin(), e.end(), v) - e.begin()) - 1;
+}
+
+// Colour limits: the values' extent unless given; log takes the smallest
+// value above 0, and two-slope mirrors an unset side to keep the centre inside
+// (matplotlib's TwoSlopeNorm.autoscale_None).
+template<class Options>
+inline std::pair<float, float> color_limits(std::span<const double> values, const Options& o) {
+    const bool log = o.norm.kind == ColorNorm::Kind::Log;
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (const double v : values) {
+        if (std::isnan(v) || (log && !(v > 0.0))) continue;
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+    }
+    if (!(lo <= hi)) {
+        lo = log ? 1.0 : 0.0;
+        hi = log ? 10.0 : 1.0;
+    }
+    if (o.vmin) lo = *o.vmin;
+    if (o.vmax) hi = *o.vmax;
+    const double c = o.norm.center;
+    // Limits already around the centre stay, in either order.
+    if (o.norm.kind == ColorNorm::Kind::TwoSlope && !(lo < c && c < hi) && !(hi < c && c < lo)) {
+        if (o.vmin && !o.vmax) {
+            hi = 2.0 * c - lo;
+        } else if (o.vmax && !o.vmin) {
+            lo = 2.0 * c - hi;
+        } else if (!o.vmin) {
+            if (lo >= c) lo = 2.0 * c - hi;
+            if (hi <= c) hi = 2.0 * c - lo;
+            if (!(lo < c && c < hi)) {
+                lo = c - 1.0;
+                hi = c + 1.0;
+            }
+        }
+    }
+    return {static_cast<float>(lo), static_cast<float>(hi)};
 }
 
 } // namespace hist2d_impl
@@ -122,31 +160,7 @@ inline Hist2dBins hist2d_bins(std::span<const double> x, std::span<const double>
     for (double& v : b.values)
         if ((o.cmin && v < *o.cmin) || (o.cmax && v > *o.cmax)) v = nan;
 
-    // Colour limits: the values' extent unless given; log takes the smallest
-    // value above 0, and two-slope widens the far side to keep the centre inside
-    // (matplotlib's TwoSlopeNorm.autoscale_None).
-    const bool log = o.norm.kind == ColorNorm::Kind::Log;
-    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
-    for (const double v : b.values) {
-        if (std::isnan(v) || (log && !(v > 0.0))) continue;
-        lo = std::min(lo, v);
-        hi = std::max(hi, v);
-    }
-    if (!(lo <= hi)) {
-        lo = log ? 1.0 : 0.0;
-        hi = log ? 10.0 : 1.0;
-    }
-    if (o.norm.kind == ColorNorm::Kind::TwoSlope && !o.vmin && !o.vmax) {
-        const double c = o.norm.center;
-        if (lo >= c) lo = 2.0 * c - hi;
-        if (hi <= c) hi = 2.0 * c - lo;
-        if (!(lo < c && c < hi)) {
-            lo = c - 1.0;
-            hi = c + 1.0;
-        }
-    }
-    b.vmin = o.vmin ? *o.vmin : static_cast<float>(lo);
-    b.vmax = o.vmax ? *o.vmax : static_cast<float>(hi);
+    std::tie(b.vmin, b.vmax) = hist2d_impl::color_limits(b.values, o);
     return b;
 }
 

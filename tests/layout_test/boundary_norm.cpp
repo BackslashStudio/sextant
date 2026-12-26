@@ -342,6 +342,47 @@ namespace lt {
                   "api: Plane2D checks the same");
         }
 
+        // ---- A flat triangle exactly on the last boundary has no holes.
+        {
+            HeatmapTriPlot flat = square(0.0, 3.0, ColorNorm::boundaries({0, 1, 3}));
+            flat.values = std::vector<double>(flat.values.size(), 3.0);
+            const CoordTransform tr{0.0, 1.0, 0.0, 1.0, 0.0f, 0.0f, 97.0f, 89.0f, 97.0f, 89.0f};
+            const auto t = rasterize_heatmap_tri(flat, tr, 0, 0, 97, 89);
+            check(std::none_of(t.begin(), t.end(), [](float v) { return std::isnan(v); }),
+                  "SVG heatmap_tri: a flat triangle on the last boundary draws every pixel");
+            bool all = true;
+            for (int j = 1; j < 89; ++j)
+                for (int i = 1; i < 97; ++i) {
+                    const auto hit = heatmap_tri_at(flat, AxisScale{}, AxisScale{}, i / 97.0, j / 89.0);
+                    all = all && hit && hit->value == 3.0;
+                }
+            check(all, "heatmap_tri: hover reads a flat triangle's exact value everywhere");
+        }
+
+        // ---- A triangle the boundaries leave out shows the one below it.
+        {
+            HeatmapTriPlot two = square(0.0, 1.0, ColorNorm::boundaries({0, 2}));
+            const std::uint32_t n = static_cast<std::uint32_t>(two.x.size());
+            std::vector<double> x(two.x.begin(), two.x.end()), y(two.y.begin(), two.y.end()), v(n, 1.0);
+            std::vector<std::uint32_t> idx(two.tri.begin(), two.tri.end());
+            const std::size_t nt = idx.size();
+            for (std::uint32_t i = 0; i < n; ++i) {
+                x.push_back(x[i]);
+                y.push_back(y[i]);
+                v.push_back(3.0);
+            }
+            for (std::size_t i = 0; i < nt; ++i) idx.push_back(idx[i] + n);
+            two.x = x;
+            two.y = y;
+            two.values = v;
+            two.tri = idx;
+            const CoordTransform tr{0.0, 1.0, 0.0, 1.0, 0.0f, 0.0f, 40.0f, 40.0f, 40.0f, 40.0f};
+            const auto t = rasterize_heatmap_tri(two, tr, 0, 0, 40, 40);
+            const auto hit = heatmap_tri_at(two, AxisScale{}, AxisScale{}, 0.4, 0.3);
+            check(std::none_of(t.begin(), t.end(), [](float p) { return std::isnan(p); }) && hit && hit->value == 1.0,
+                  "heatmap_tri: a masked triangle hides nothing below it, in the raster and under the cursor");
+        }
+
         // ---- Plane: the heatmap_tri resampling holds band positions.
         {
             const HeatmapPlot g = heatmap_tri_grid(square(0.0, 3.0, ColorNorm::boundaries({0, 1, 2, 3})), 6);

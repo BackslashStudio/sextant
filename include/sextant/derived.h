@@ -66,6 +66,27 @@ namespace sextant {
         int zorder = 0; // see LineOptions::zorder
     };
 
+    // Hexagonal counts (hist_hex()), as matplotlib's hexbin without weights.
+    struct HistHexOptions {
+        int xbins = 100;
+        // Unset = max(1, floor(xbins / sqrt(3))) for approximately regular
+        // hexagons in a square frame. Both bin counts must be positive.
+        std::optional<int> ybins;
+        // Centre ranges in data units, finite with lo < hi. Unset = extent of
+        // the finite pairs, widened by 0.5 each way for a single value, or
+        // [0, 1] without any. Both x ends expand by 1e-9 times the span.
+        std::optional<Range> xrange, yrange;
+        std::optional<double> cmin; // omit counts below this; unset keeps zeros
+
+        Colormap cmap = Colormap::Viridis;
+        ColorNorm norm;
+        std::optional<float> vmin, vmax; // as Hist2dOptions, over retained counts
+        bool colorbar = false;
+        std::string name;    // colorbar label
+        bool visible = true;
+        int zorder = 0;
+    };
+
     // A histogram of `data` in `bins` even bins over its extent (widened by 0.5
     // each way when it is one value), drawn as bar() at the bin centres: the
     // result is a bar for read-back (bar_count(), bar_data() with the counts),
@@ -112,6 +133,24 @@ namespace sextant {
     // vmin/vmax; nothing is added then.
     SEXTANT_API Axes& hist2d(Axes& ax, std::span<const double> x, std::span<const double> y,
                              Hist2dOptions opts = {});
+
+    // Count finite pairs in hexagons in data units. Edge hexagons extend
+    // beyond the ranges; points outside all hexagons are ignored. Adds one
+    // heatmap_tri(), or nothing if cmin removes every hexagon.
+    // heatmap_tri_data() lists the (xbins+1) x (ybins+1) grid first, then
+    // the xbins x ybins grid offset by half a step on both axes, x slowest
+    // in each, omitted bins skipped. Each hexagon has six consecutive vertices
+    // with its count, counter-clockwise from lower right: lower right, upper
+    // right, top, upper left, lower left, bottom. The centre is midway between
+    // the top and bottom. Hover reports the count as the triangle's value.
+    // Throws std::invalid_argument before plotting for unequal lengths, bad
+    // ranges or bin counts, more than 2^22 hexagons before filtering, a grid
+    // spacing or extent that is zero, subnormal or not finite, corners that coincide or
+    // overflow, or a norm that doesn't fit the colour limits.
+    SEXTANT_API Axes& hist_hex(Axes& ax, std::span<const double> x, std::span<const double> y,
+                               HistHexOptions opts = {});
+    SEXTANT_API Plane2D& hist_hex(Plane2D& plane, std::span<const double> x, std::span<const double> y,
+                                  HistHexOptions opts = {});
 
     // heatmap() of row-major rows x cols values over x in [0, cols], y in
     // [0, rows]: unit cells, so tick 3 is the boundary between columns 2 and 3.

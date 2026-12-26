@@ -1,11 +1,14 @@
 // The derived layer (sextant/derived.h): each function works out what to draw
 // and hands it to a public plotting call; nothing here touches Axes::Impl.
 #include "sextant/derived.h"
+#include "color_norm.h"
 #include "hist2d.h"
 #include "image_grid.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <numbers>
@@ -246,6 +249,126 @@ Axes& hist2d(Axes& ax, std::span<const double> x, std::span<const double> y, His
     ro.visible = opts.visible;
     ro.zorder = opts.zorder;
     return ax.heatmap_rec(b.values, b.x_edges, b.y_edges, std::move(ro));
+}
+
+namespace {
+
+// Nearest integer, ties to even as in numpy, independent of the rounding mode.
+int nearest_even(double x, int lower) {
+    const double fraction = x - lower;
+    return lower + (fraction > 0.5 || (fraction == 0.5 && lower % 2 != 0));
+}
+
+struct HexGrid {
+    int nx, ny;
+    double xmin, xmax, ymin, sx, sy;
+
+    // Compare the nearest centre on each lattice before checking membership:
+    // even a point just outside the range can belong to a boundary hexagon.
+    void count(std::vector<double>& counts, double x, double y) const {
+        const double u = (x - xmin) / sx, v = (y - ymin) / sy;
+        // Also excludes non-finite and very distant points before conversion to int.
+        if (!(u >= -1 && u <= nx + 1 && v >= -1 && v <= ny + 1)) return;
+        int i = static_cast<int>(std::floor(u));
+        const int j = static_cast<int>(std::floor(v));
+        const int a = nearest_even(u, i), b = nearest_even(v, j);
+        const auto distance = [](double dx, double dy) { return dx * dx + 3 * (dy * dy); };
+        if (distance(u - a, v - b) < distance(u - i - 0.5, v - j - 0.5)) {
+            if (a >= 0 && a <= nx && b >= 0 && b <= ny)
+                ++counts[static_cast<std::size_t>(a * (ny + 1) + b)];
+            return;
+        }
+        // The padding can round away far from zero, which puts the upper limit
+        // on the last hexagon's edge.
+        if (i == nx && x <= xmax) --i;
+        if (i >= 0 && i < nx && j >= 0 && j < ny) {
+            ++counts[static_cast<std::size_t>((nx + 1) * (ny + 1) + i * ny + j)];
+        }
+    }
+
+    // Use the same arithmetic on either side of each edge, even far from zero.
+    // Grid coordinates are half steps in x and sixths of a step in y.
+    void append(HeatmapTriData& d, int col, int row, double value) const {
+        const auto x = [&](int i) { return xmin + (i * 0.5) * sx; };
+        const auto y = [&](int j) { return ymin + (j / 6.0) * sy; };
+        const double left = x(col - 1), mid = x(col), right = x(col + 1);
+        const double bottom = y(row - 2), low = y(row - 1), high = y(row + 1), top = y(row + 2);
+        if (!(std::isfinite(left) && left < mid && mid < right && std::isfinite(right) &&
+              std::isfinite(bottom) && bottom < low && low < high && high < top && std::isfinite(top)))
+            throw std::invalid_argument("hist_hex: hexagon corners must be finite and distinct");
+        const auto k = static_cast<std::uint32_t>(d.x.size());
+        d.x.insert(d.x.end(), {right, right, mid, left, left, mid});
+        d.y.insert(d.y.end(), {low, high, top, high, low, bottom});
+        d.values.insert(d.values.end(), 6, value);
+        // Two caps and a rectangle, also after a non-linear axis transform.
+        d.tri.insert(d.tri.end(), {k + 1, k + 2, k + 3, k + 4, k + 5, k,
+                                   k, k + 1, k + 3, k, k + 3, k + 4});
+    }
+};
+
+template<class Sheet>
+Sheet& hex_histogram(Sheet& ax, std::span<const double> x, std::span<const double> y, HistHexOptions& o) {
+    if (x.size() != y.size()) throw std::invalid_argument("hist_hex: x and y must be the same length");
+    const int nx = o.xbins, ny = o.ybins.value_or(std::max(1, static_cast<int>(nx / std::numbers::sqrt3)));
+    if (nx < 1 || ny < 1) throw std::invalid_argument("hist_hex: bin counts must be at least 1");
+    // 192 bytes per hexagon before heatmap_tri copies the mesh. Bound the
+    // allocation and all subsequent grid and triangle indices before narrowing.
+    const std::uint64_t cols = static_cast<std::uint64_t>(nx), rows = static_cast<std::uint64_t>(ny);
+    const auto total = (cols + 1) * (rows + 1) + cols * rows;
+    if (total > (1u << 22)) throw std::invalid_argument("hist_hex: too many hexagons");
+    const Range xr = hist2d_impl::bin_range(x, y, o.xrange, "hist_hex: xrange");
+    const Range yr = hist2d_impl::bin_range(y, x, o.yrange, "hist_hex: yrange");
+    const double pad = (xr.hi - xr.lo) * 1e-9;
+    const double x0 = xr.lo - pad, x1 = xr.hi + pad;
+    const HexGrid grid{nx, ny, x0, x1, yr.lo, (x1 - x0) / nx, (yr.hi - yr.lo) / ny};
+    // A subnormal step is rounded too coarsely to reach the end of the range.
+    if (!(grid.sx > 0 && std::isnormal(grid.sx) && grid.sy > 0 && std::isnormal(grid.sy)))
+        throw std::invalid_argument("hist_hex: grid spacing must be finite, positive and not subnormal");
+    // The mesh and the margin around it have to have a width to be drawn.
+    if (!std::isfinite((nx + 2.0) * grid.sx) || !std::isfinite((ny + 2.0) * grid.sy))
+        throw std::invalid_argument("hist_hex: the hexagons span too wide a range");
+    std::vector<double> counts(static_cast<std::size_t>(total));
+    for (std::size_t i = 0; i < x.size(); ++i) grid.count(counts, x[i], y[i]);
+    std::size_t kept = counts.size();
+    if (o.cmin) {
+        for (double& n : counts) {
+            if (n < *o.cmin) {
+                n = std::numeric_limits<double>::quiet_NaN();
+                --kept;
+            }
+        }
+    }
+    const auto [lo, hi] = hist2d_impl::color_limits(counts, o);
+    check_norm(o.norm, lo, hi, "hist_hex");
+    if (!kept) return ax;
+
+    HeatmapTriData d;
+    d.x.reserve(6 * kept);
+    d.y.reserve(6 * kept);
+    d.values.reserve(6 * kept);
+    d.tri.reserve(12 * kept);
+    std::size_t k = 0;
+    for (int offset : {0, 1}) {
+        for (int i = 0; i <= nx - offset; ++i) {
+            for (int j = 0; j <= ny - offset; ++j) {
+                const double n = counts[k++];
+                if (!std::isnan(n)) grid.append(d, 2 * i + offset, 6 * j + 3 * offset, n);
+            }
+        }
+    }
+    return ax.heatmap_tri(d.x, d.y, d.values, d.tri,
+                          {.cmap = o.cmap, .vmin = lo, .vmax = hi, .norm = std::move(o.norm),
+                           .colorbar = o.colorbar, .name = std::move(o.name), .visible = o.visible, .zorder = o.zorder});
+}
+
+} // namespace
+
+Axes& hist_hex(Axes& ax, std::span<const double> x, std::span<const double> y, HistHexOptions opts) {
+    return hex_histogram(ax, x, y, opts);
+}
+
+Plane2D& hist_hex(Plane2D& plane, std::span<const double> x, std::span<const double> y, HistHexOptions opts) {
+    return hex_histogram(plane, x, y, opts);
 }
 
 // heatmap() over the index extent: one unit per cell, origin at (0,0).

@@ -14,7 +14,7 @@
 //
 // Leaf types: bool, int, float, double, std::size_t, std::string, Color,
 // std::optional<Color>, std::optional<double>, std::optional<float>,
-// std::optional<bool>, std::optional<Range>, std::vector<double>, std::vector<bool>,
+// std::optional<int>, std::optional<bool>, std::optional<Range>, std::vector<double>, std::vector<bool>,
 // std::vector<std::string>, std::vector<Color>, std::vector<VolumeOpacity>,
 // std::vector<SvgExportOptions::Rule> (resolve axes against the host's figure), Colormap
 // (named by its name() and from_name(), since registered maps make it
@@ -114,6 +114,9 @@ namespace sextant {
                      F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(name) F(visible) F(zorder) F(hint_labels))
     SEXTANT_DESCRIBE(Hist2dOptions,
                      F(xbins) F(ybins) F(xrange) F(yrange) F(x_edges) F(y_edges) F(density) F(cmin) F(cmax)
+                     F(cmap) F(norm) F(vmin) F(vmax) F(colorbar) F(name) F(visible) F(zorder))
+    SEXTANT_DESCRIBE(HistHexOptions,
+                     F(xbins) F(ybins) F(xrange) F(yrange) F(cmin)
                      F(cmap) F(norm) F(vmin) F(vmax) F(colorbar) F(name) F(visible) F(zorder))
     SEXTANT_DESCRIBE(ContourOptions,
                      F(levels) F(nlevels) F(filled) F(cmap) F(norm) F(vmin) F(vmax) F(line_color) F(linewidth)
