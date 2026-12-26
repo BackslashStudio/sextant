@@ -173,6 +173,8 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
     // Selection and navigation gating, read while the button is the last item.
     PlotNavGate gate;
     const bool in_hovered = ImGui::IsItemHovered();
+    // One frame can hold a move and the press that ends it: that move is no drag.
+    const ImVec2 drag_delta = ImGui::IsItemActivated() ? ImVec2(0.0f, 0.0f) : ImGui::GetIO().MouseDelta;
     {
         const ImGuiIO& io = ImGui::GetIO();
         PlotPointer in;
@@ -341,9 +343,9 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
             bool moved = false;
             nav_in.drag = gate.drag;
 
-            if (gate.drag && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
-                cam = orbit_camera(cam, io.MouseDelta.x * to_plot,
-                                        io.MouseDelta.y * to_plot);
+            if (gate.drag && (drag_delta.x != 0.0f || drag_delta.y != 0.0f)) {
+                cam = orbit_camera(cam, drag_delta.x * to_plot,
+                                        drag_delta.y * to_plot);
                 moved = true;
                 nav_in.moved = true;
             }
@@ -395,7 +397,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
             const CoordTransform& tr = cur->tr;
             const float cx = tr.to_px(0.0), cy = tr.to_py(0.0);
             const float radius = tr.to_px(1.0) - cx;
-            const bool moved = io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f;
+            const bool moved = drag_delta.x != 0.0f || drag_delta.y != 0.0f;
             const auto set_r = [&](double lo, double hi) {
                 if (!(hi - lo > 0.0) || !std::isfinite(lo) || !std::isfinite(hi)) return;
                 // Onto a turn pushed this frame, if any (one PolarView holds both).
@@ -414,7 +416,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
             if (gate.drag && moved && radius > 0.0f) {
                 const float x1 = (io.MousePos.x - image_pos.x) * to_plot;
                 const float y1 = (io.MousePos.y - image_pos.y) * to_plot;
-                const float x0 = x1 - io.MouseDelta.x * to_plot, y0 = y1 - io.MouseDelta.y * to_plot;
+                const float x0 = x1 - drag_delta.x * to_plot, y0 = y1 - drag_delta.y * to_plot;
                 // Screen angles, counterclockwise (y up).
                 const double a0 = std::atan2(cy - y0, x0 - cx), a1 = std::atan2(cy - y1, x1 - cx);
                 double da = (a1 - a0) / kPolarDeg;
@@ -426,7 +428,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
             }
             if (gate.box && moved && radius > 0.0f) {
                 // Dragging outward pulls the data out: r under the cursor follows it.
-                const float dx = io.MouseDelta.x * to_plot, dy = io.MouseDelta.y * to_plot;
+                const float dx = drag_delta.x * to_plot, dy = drag_delta.y * to_plot;
                 const float x1 = (io.MousePos.x - image_pos.x) * to_plot;
                 const float y1 = (io.MousePos.y - image_pos.y) * to_plot;
                 const float ux = x1 - cx, uy = y1 - cy, len = std::hypot(ux, uy);
@@ -468,11 +470,11 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
             };
 
             nav_in.drag = gate.drag;
-            nav_in.moved = gate.drag && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f);
+            nav_in.moved = gate.drag && (drag_delta.x != 0.0f || drag_delta.y != 0.0f);
             nav_in.wheel = gate.wheel && io.MouseWheel != 0.0f;
-            if (gate.drag && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f))
+            if (gate.drag && (drag_delta.x != 0.0f || drag_delta.y != 0.0f))
                 for (const Layer& l : layers)
-                    set_limits(l, pan_limits(*l.tr, io.MouseDelta.x * to_plot, io.MouseDelta.y * to_plot));
+                    set_limits(l, pan_limits(*l.tr, drag_delta.x * to_plot, drag_delta.y * to_plot));
 
             if (gate.wheel && io.MouseWheel != 0.0f) {
                 const float cursor_x = (io.MousePos.x - image_pos.x) * to_plot;

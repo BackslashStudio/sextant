@@ -1448,7 +1448,9 @@ docked beside the plot. It always runs on its own thread.
 **Selecting a subplot.** Click a subplot to select it (it is outlined), or pick it
 in the menu bar. The panels edit the selected subplot, and navigation acts on it.
 
-**Navigating** (Edit → Navigate). In 2D, left-drag pans, the wheel zooms at the
+**Navigating** is on by default. Use `Figure::create({.navigate = false})` to
+start with it off, or toggle it with Edit → Navigate.
+In 2D, left-drag pans, the wheel zooms at the
 cursor, and Shift+drag draws a box to zoom to (a thin box zooms one axis, Esc
 cancels; with an aspect ratio the box keeps the frame's shape). On a log axis pan and
 zoom move whole decades. In 3D, left-drag orbits, the wheel zooms and W/A/S/D/Q/E

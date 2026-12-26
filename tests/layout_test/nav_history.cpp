@@ -370,20 +370,21 @@ namespace lt {
         io.Fonts->AddFontDefault();
         io.AddMousePosEvent(-1000.0f, -1000.0f);
 
-        FigureContext ctx = panel_ctx(fs, box, st);
         ImVec2 origin;
-        auto frame = [&] {
+        auto draw_frame = [&](FigureWindowState& state) {
+            FigureContext ctx = panel_ctx(fs, box, state);
             ImGui::NewFrame();
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
             ImGui::SetNextWindowSize(ImVec2(500.0f, 400.0f));
             ImGui::Begin("Host");
             push_figure_id(ctx.figure_id);
-            st.plot_info = view.draw(ctx, dev, st.plot, PlotViewParams{ .size = ImVec2(420.0f, 300.0f) });
+            state.plot_info = view.draw(ctx, dev, state.plot, PlotViewParams{ .size = ImVec2(420.0f, 300.0f) });
             origin = ImGui::GetItemRectMin();
             ImGui::PopID();
             ImGui::End();
             ImGui::Render();
         };
+        auto frame = [&] { draw_frame(st); };
         // One input change per frame, as ImGui's queue trickles them anyway.
         auto move = [&](float x, float y) { io.AddMousePosEvent(origin.x + x, origin.y + y); frame(); };
         auto button = [&](bool down) { io.AddMouseButtonEvent(0, down); frame(); };
@@ -482,6 +483,46 @@ namespace lt {
         check(home && home->xlim_auto == true && home->ylim_auto == true,
               "box view: a double-click goes Home (here, automatic)");
         check(st.plot.nav.back.size() == 3, "box view: recorded, so Back undoes it");
+
+        // The same drag through each figure's initial window state, before any menu toggle.
+        auto drag = [&](Figure& fig) {
+            FigureWindowState& state = detail::FigureAccess::impl(fig).window_state;
+            draw_frame(state);
+            io.AddMousePosEvent(origin.x + ax, origin.y + ay);
+            draw_frame(state);
+            io.AddMouseButtonEvent(0, true);
+            draw_frame(state);
+            io.AddMousePosEvent(origin.x + bx, origin.y + ay);
+            draw_frame(state);
+            io.AddMouseButtonEvent(0, false);
+            draw_frame(state);
+            return box.load_and_clear();
+        };
+        idle();
+        const auto edits = drag(*Figure::create());
+        check(edits && !edits->per_axes.empty() && edits->per_axes[0].second.xmin
+              && *edits->per_axes[0].second.xmin < tr.xmin,
+              "box view: a rightward drag pans a default figure to smaller x");
+        idle();
+        const auto disabled = drag(*Figure::create({.navigate = false}));
+        check(!disabled || disabled->per_axes.empty(),
+              "box view: the same drag with navigate = false does not pan");
+
+        // A move and the press that ends it, seen by one frame: a click, not a drag.
+        idle();
+        const auto clicked = Figure::create();
+        FigureWindowState& click_state = detail::FigureAccess::impl(*clicked).window_state;
+        draw_frame(click_state);
+        io.AddMousePosEvent(origin.x + ax, origin.y + ay);
+        draw_frame(click_state);
+        io.AddMousePosEvent(origin.x + bx, origin.y + ay);
+        io.AddMouseButtonEvent(0, true);
+        draw_frame(click_state);
+        check(io.MouseDelta.x != 0.0f && ImGui::IsMouseClicked(0), "box view: one frame holds the move and the press");
+        io.AddMouseButtonEvent(0, false);
+        draw_frame(click_state);
+        const auto click_edits = box.load_and_clear();
+        check(!click_edits || click_edits->per_axes.empty(), "box view: moving onto the plot and clicking does not pan");
 
         ImGui::DestroyContext(ictx);
         ImGui::SetCurrentContext(nullptr);

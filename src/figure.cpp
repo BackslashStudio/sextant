@@ -545,6 +545,7 @@ Figure::Figure(FigureOptions opts) : d(std::make_unique<Impl>()) {
     // Process-unique, for ImGui::PushID: two figures' widgets never share ids.
     static std::atomic<std::uint64_t> s_next_figure_id{1};
     d->window_state.figure_id = s_next_figure_id.fetch_add(1, std::memory_order_relaxed);
+    d->window_state.plot.navigate_enabled = opts.navigate;
     if (!std::isfinite(opts.dpi) || opts.dpi <= 0.0f)
         throw std::invalid_argument("Figure: FigureOptions::dpi must be finite and positive");
     if (!std::isfinite(opts.pick_radius) || opts.pick_radius < 0.0f)

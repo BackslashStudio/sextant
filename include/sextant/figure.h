@@ -88,6 +88,9 @@ namespace sextant {
         bool vsync = true;
 
         PanelTheme theme = PanelTheme::Light;
+
+        // Initial state of Edit → Navigate in the window. No effect on exports.
+        bool navigate = true;
     };
 
     // A subplot spanning grid cells `first`..`last` (top-left to bottom-right,

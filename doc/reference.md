@@ -65,6 +65,7 @@ Passed to `Figure::create()`.
 | `supersample` | `int` | `2` | Supersampling for window, PNG and the images of an SVG's 3D scenes, 1..4; 1 disables. Cost is quadratic. No effect on vector output |
 | `vsync` | `bool` | `true` | Cap the render loop at the display refresh rate. Turn off only to measure |
 | `theme` | `PanelTheme` | `Light` | Look of the window's panels (not the plot) |
+| `navigate` | `bool` | `true` | Whether Edit → Navigate starts switched on in the window. No effect on exports |
 
 ### FigureMargins
 
