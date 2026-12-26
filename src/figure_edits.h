@@ -58,6 +58,8 @@ struct PlotRowEdit {
         std::optional<std::string> label;           // its hint label
         std::array<std::optional<double>, 8> err;   // see edits_detail::err_columns()
         std::optional<double> size;                 // its marker size or bar base (`sizes`, `bottom`)
+        std::optional<double> width;
+        std::optional<Color> color;
     };
     std::optional<Restore> restore;
 };
@@ -805,11 +807,14 @@ std::optional<PlotDataOp> apply_plot_data_op(T& t, const PlotCellEdit& e) {
                                           e.element, e.value));
             return std::nullopt;
         case PlotKind::Bar:
-            if (auto* bp = op_target(t.bars, e))
-                return cell_undo(e, t.bars, *bp,
-                                 put_cell(e.column == 0 ? bp->centers
-                                          : e.column == 1 ? bp->heights : bp->bottom,
-                                          e.element, e.value));
+            if (auto* bp = op_target(t.bars, e)) {
+                if (e.column == 3 && (e.value < 0 || std::isinf(e.value))) return std::nullopt;
+                auto& col = e.column == 0 ? bp->centers : e.column == 1 ? bp->heights
+                            : e.column == 3 ? bp->widths : bp->bottom;
+                auto old = put_cell(col, e.element, e.value);
+                if (old) bp->edit_stamp = next_snapshot_generation();
+                return cell_undo(e, t.bars, *bp, old);
+            }
             return std::nullopt;
         case PlotKind::ScatterZ: {
             auto* sp = op_target(t.scatter_z, e);
@@ -963,7 +968,7 @@ template <class T>
 std::optional<PlotDataOp> apply_plot_data_op(T& t, const BarWidthEdit& e) {
     if (e.kind != PlotKind::Bar) return std::nullopt;
     auto* bp = edits_detail::op_target(t.bars, e);
-    if (!bp) return std::nullopt;
+    if (!bp || !bp->widths.empty()) return std::nullopt;
     BarWidthEdit inv = edits_detail::retarget(e, t.bars, *bp);
     inv.width = bp->bar_width;
     bp->bar_width = e.width;
@@ -1112,9 +1117,9 @@ inline std::array<CowVec<double>*, 8> err_columns(ErrorBarStore& e) {
 
 // One point in or out of object `p` of `v`: its required columns `cols` (the
 // first gives the point count) and the optional index-aligned ones
-// (hint_labels, error bars, marker sizes, bar bases, a fill's mask, a quiver's c), which move only
-// where they reach
-// the row; empty ones are left alone. A new point copies its predecessor,
+// (hint_labels, error bars, marker sizes, bar bases, widths and colors, a fill's
+// mask, a quiver's c), which move only where they reach the row; empty ones
+// are left alone. A new point copies its predecessor,
 // except for a blank label, unless `e` restores a removed one.
 template <class Vec, class P, class... Cols>
 std::optional<PlotDataOp> row_op(const PlotRowEdit& e, const Vec& v, P& p, Cols&... cols) {
@@ -1133,6 +1138,12 @@ std::optional<PlotDataOp> row_op(const PlotRowEdit& e, const Vec& v, P& p, Cols&
     if constexpr (requires { p.opts.hint_labels; }) label_col = &p.opts.hint_labels;
     if constexpr (requires { p.err; }) err_data = &p.err;
     auto& labels = *label_col;
+    // Optional values from the neighbour (at row 0 the next one; a size of 0
+    // would hide it).
+    auto copy_neighbor = [&](auto& col) {
+        if (!col.empty() && e.row <= col.size())
+            row_insert_value(col, e.row, col[e.row > 0 ? e.row - 1 : 0]);
+    };
     const auto err = err_columns(*err_data);
     // A scatter's per-point sizes, a bar's bases, a fill's mask or a quiver's c, or a
     // stand-in empty column for other kinds.
@@ -1150,27 +1161,45 @@ std::optional<PlotDataOp> row_op(const PlotRowEdit& e, const Vec& v, P& p, Cols&
         for (std::size_t k = 0; k < err.size(); ++k)
             if (r.err[k]) row_insert_value(*err[k], e.row, *r.err[k]);
         if (r.size) row_insert_value(*sizes, e.row, *r.size);
+        if constexpr (requires { p.widths; }) {
+            // Rows may have changed since the removal: a column is empty or one
+            // per bar, whatever the restored row had.
+            auto restore = [&](auto& col, const auto& value) {
+                if (value && (n == 0 || !col.empty())) row_insert_value(col, e.row, *value);
+                else copy_neighbor(col);
+            };
+            restore(p.widths, r.width);
+            restore(p.colors, r.color);
+        }
     } else if (insert) {
         (row_insert(cols, e.row, true), ...);
         if (!labels.empty()) row_insert(labels, e.row, false);
         for (CowVec<double>* c : err)
             if (!c->empty()) row_insert(*c, e.row, true);
-        // A new point takes its neighbour's size or base (at row 0 the next
-        // one's; a size of 0 would hide it).
-        if (!sizes->empty() && e.row <= sizes->size())
-            row_insert_value(*sizes, e.row, (*sizes)[e.row > 0 ? e.row - 1 : 0]);
+        copy_neighbor(*sizes);
+        if constexpr (requires { p.widths; }) {
+            copy_neighbor(p.widths);
+            copy_neighbor(p.colors);
+        }
     } else {
         PlotRowEdit::Restore r;
         (r.cols.push_back(cols[e.row]), ...);
         r.label = value_at(labels, e.row);
         for (std::size_t k = 0; k < err.size(); ++k) r.err[k] = value_at(*err[k], e.row);
         r.size = value_at(*sizes, e.row);
+        if constexpr (requires { p.widths; }) {
+            r.width = value_at(p.widths, e.row);
+            r.color = value_at(p.colors, e.row);
+            row_remove(p.widths, e.row);
+            row_remove(p.colors, e.row);
+        }
         inv.restore = std::move(r);
         (row_remove(cols, e.row), ...);
         row_remove(labels, e.row);
         for (CowVec<double>* c : err) row_remove(*c, e.row);
         row_remove(*sizes, e.row);
     }
+    if constexpr (requires { p.widths; }) p.edit_stamp = next_snapshot_generation();
     inv.op = insert ? PlotRowEdit::Op::Remove : PlotRowEdit::Op::Insert;
     return inv;
 }

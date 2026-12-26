@@ -8,6 +8,7 @@
 #include "../plot_objects.h"
 #include "../polar_geometry.h"
 #include <cstdint>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -62,6 +63,9 @@ private:
     struct Area {
         unsigned int vbo = 0;
         int verts = 0;
+        bool colored = false;
+        bool translucent = false; // any per-bar color, before the uniform alpha
+        std::vector<int> bar_ends; // exclusive vertex offsets, one per row; per-bar colors only
         double r_ref = 0.0;
     };
     struct Markers {
@@ -92,7 +96,8 @@ private:
     void draw_poly(const PolyPlot& p, const View& v);
 
     void build_strokes(Strokes& s, std::vector<PolarStroke> src);
-    void build_area(Area& a, const std::vector<double>& tris);
+    void build_area(Area& a, const std::vector<double>& tris,
+                    std::vector<int> bar_ends = {}, std::span<const Color> colors = {});
     void draw_strokes(Strokes& s, const View& v, float linewidth, LineStyle ls, const Color& c);
     void draw_area(const Area& a, const View& v, const Color& c);
 

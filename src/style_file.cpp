@@ -92,14 +92,16 @@ void keep_data(T& fresh, const T& cur) {
         std::vector<std::pair<std::string_view, const void*>> src;
         auto collect = [&](std::string_view name, const auto& x) {
             using X = std::remove_cvref_t<decltype(x)>;
-            if constexpr (std::is_same_v<X, std::vector<double>> || std::is_same_v<X, std::vector<std::string>>)
-                if (yaml::is_data_field(name, x)) src.emplace_back(name, &x);
+            if constexpr (std::is_same_v<X, std::vector<double>> || std::is_same_v<X, std::vector<std::string>>
+                          || std::is_same_v<X, std::vector<Color>>)
+                if (yaml::is_data_field(name, x, std::is_same_v<T, BarOptions>)) src.emplace_back(name, &x);
         };
         describe(collect, cur);
         auto assign = [&](std::string_view name, auto& x) {
             using X = std::remove_cvref_t<decltype(x)>;
-            if constexpr (std::is_same_v<X, std::vector<double>> || std::is_same_v<X, std::vector<std::string>>)
-                if (yaml::is_data_field(name, x))
+            if constexpr (std::is_same_v<X, std::vector<double>> || std::is_same_v<X, std::vector<std::string>>
+                          || std::is_same_v<X, std::vector<Color>>)
+                if (yaml::is_data_field(name, x, std::is_same_v<T, BarOptions>))
                     for (const auto& [k, p] : src)
                         if (k == name) x = *static_cast<const X*>(p);
         };

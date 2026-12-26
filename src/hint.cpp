@@ -341,11 +341,11 @@ std::optional<PickHit> find_area(const RenderSnapshot& snap, const HintProjector
         const bool lying = bp.horizontal();
         const double a_lo = lying ? by_lo : bx_lo, a_hi = lying ? by_hi : bx_hi;
         const double v_lo = lying ? bx_lo : by_lo, v_hi = lying ? bx_hi : by_hi;
-        const double half = std::abs(bp.bar_width) * 0.5;
         const std::size_t n = std::min(bp.centers.size(), bp.heights.size());
         for (std::size_t i = n; i-- > 0;) {
+            const double half = std::abs(bp.width_at(i)) * 0.5;
             const double c = bp.centers[i], b = bp.base_at(i), t = bp.tip_at(i);
-            if (!std::isfinite(c) || !std::isfinite(b) || !std::isfinite(t)) continue;
+            if (!std::isfinite(half) || !std::isfinite(c) || !std::isfinite(b) || !std::isfinite(t)) continue;
             if (c + half < a_lo || c - half > a_hi) continue;
             if (std::max(b, t) < v_lo || std::min(b, t) > v_hi) continue;
             return i;
@@ -608,9 +608,10 @@ std::optional<PickHit> find_pick(const RenderSnapshotPolar& ps, const HintProjec
         }
         if (order[rank].kind != PlotKind::Bar) continue;
         const BarPlot& bp = snap.bars[o];
-        const double half = std::abs(bp.bar_width) * 0.5;
         const std::size_t n = std::min(bp.centers.size(), bp.heights.size());
         for (std::size_t i = n; i-- > 0;) {
+            const double half = std::abs(bp.width_at(i)) * 0.5;
+            if (!std::isfinite(half)) continue;
             const double c = bp.centers[i], b = bp.base_at(i), t = bp.tip_at(i);
             if (!std::isfinite(c) || !std::isfinite(b) || !std::isfinite(t)) continue;
             if (cr < std::min(b, t) || cr > std::max(b, t)) continue;

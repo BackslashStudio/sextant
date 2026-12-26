@@ -62,7 +62,7 @@ struct PlotDataTable {
     // vertices, so row count changes would re-mesh).
     bool rows_fixed = false;
 
-    // Bar only: the plot's shared bar width.
+    // Bar only: the shared width, null when widths are a data column.
     const double* bar_width = nullptr;
 
     // Non-null => a text: no table, a form over its string and placement.

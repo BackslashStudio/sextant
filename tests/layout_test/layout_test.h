@@ -746,6 +746,9 @@ namespace lt {
     void test_line_steps();
     void test_line_steps_rendered();
 
+    // bar_widths.cpp
+    void test_bar_widths();
+
     // bar_orient.cpp
     void test_bar_orientation();
     void test_bar_orientation_rendered();

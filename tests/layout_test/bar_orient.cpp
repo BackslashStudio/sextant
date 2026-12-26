@@ -387,6 +387,23 @@ namespace lt {
             GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
             RenderDevice dev;
             DataRenderer data;
+            auto bar = bars_of({3}, {2}, {}, Orientation::Vertical);
+            auto positive = one_axes(bar, 3);
+            bar.bar_width = -0.8;
+            auto negative = one_axes(bar, 2);
+            const auto reference = render_figure_rgba(dev, data, positive, W, H);
+            check(same_render(reference, render_figure_rgba(dev, data, negative, W, H)),
+                  "bar: a negative scalar width still draws the same rectangle");
+
+            auto& axes = *positive.axes[0].snap2d();
+            std::swap(axes.xmin, axes.xmax);
+            const auto reversed = compute_figure_layout(positive, W, H).cells[0].tr;
+            export_figure_svg(positive, "bar_reversed.svg", W, H);
+            const auto rects = rects_filled(read_file("bar_reversed.svg"), "rgb(204,0,0)");
+            check(rects.size() == 1 && near(rects[0].x, reversed.to_px(3.4), 0.01)
+                  && near(rects[0].x + rects[0].w, reversed.to_px(2.6), 0.01) && rects[0].w > 0,
+                  "bar: SVG on reversed x starts at the left edge and has positive width");
+
             // One DataRenderer and one data generation: the bar and error-bar
             // caches must key on the orientation.
             for (Orientation o: {Orientation::Vertical, Orientation::Horizontal}) {

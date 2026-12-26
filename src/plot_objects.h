@@ -185,7 +185,16 @@ struct BarPlot {
     // Each bar's base (BarOptions::bottom, taken at the call and spread to one
     // per bar); empty = 0 for all. See base_at().
     CowVec<double> bottom;
+    CowVec<double> widths;
+    CowVec<Color> colors;
+    // Panel data changes invalidate GPU geometry without expiring undo's data_stamp.
+    unsigned long long edit_stamp = 0;
 
+    // The column is keyed by its data/edit stamps. Ignore the unused scalar
+    // in that case (even a NaN from the spacing must not force uploads).
+    double width_key() const { return widths.empty() ? bar_width : 0.0; }
+    double width_at(std::size_t i) const { return widths.empty() ? bar_width : widths[i]; }
+    const Color& color_at(std::size_t i) const { return colors.empty() ? *opts.color : colors[i]; }
     bool horizontal() const { return opts.orientation == Orientation::Horizontal; }
     double base_at(std::size_t i) const { return i < bottom.size() ? bottom[i] : 0.0; }
     double tip_at(std::size_t i) const { return base_at(i) + heights[i]; }
@@ -211,9 +220,13 @@ struct XYColumns {
 // Where a bar's error bars hang and its hover point sits: its tip, at (center,
 // tip) standing or (tip, center) lying.
 inline XYColumns bar_anchors(const BarPlot& p) {
-    CowVec<double> tips = bar_tips(p);
-    if (p.horizontal()) return {std::move(tips), p.centers};
-    return {p.centers, std::move(tips)};
+    CowVec<double> centers = p.centers, tips = bar_tips(p);
+    // Error limits grow independently on each axis. Mask both coordinates
+    // of a gap, sharing the original columns until there is one.
+    for (std::size_t i = 0; i < p.widths.size(); ++i)
+        if (std::isnan(p.widths[i])) centers.mut()[i] = tips.mut()[i] = p.widths[i];
+    if (p.horizontal()) return {std::move(tips), std::move(centers)};
+    return {std::move(centers), std::move(tips)};
 }
 
 // A bar's outline color: `edgecolor` faded by `alpha`.

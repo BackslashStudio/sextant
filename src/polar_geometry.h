@@ -92,6 +92,7 @@ namespace sextant {
         for (const BarPlot& b: s.bars) {
             if (!object_shown(b)) continue;
             for (std::size_t i = 0; i < b.centers.size(); ++i) {
+                if (std::isnan(b.width_at(i))) continue;
                 add(b.centers[i], b.base_at(i));
                 add(b.centers[i], b.tip_at(i));
             }
@@ -311,6 +312,7 @@ namespace sextant {
     inline void polar_bar_sectors(const PolarMap& m, double centre, double width, double base, double tip,
                                   std::vector<PolarBarSector>& out) {
         if (!std::isfinite(centre) || !std::isfinite(width) || !std::isfinite(base) || !std::isfinite(tip)) return;
+        width = std::fabs(width);
         const double two_pi = 2.0 * std::numbers::pi;
         const double rlo = std::min(m.rmin, m.rmax), rhi = std::max(m.rmin, m.rmax);
         const double r0 = std::clamp(std::min(base, tip), rlo, rhi);
@@ -796,7 +798,7 @@ namespace sextant {
         for (const BarPlot& bar: out.bars) {
             for (std::size_t i = 0; i < bar.centers.size(); ++i) {
                 sec.clear();
-                polar_bar_sectors(m, bar.centers[i], bar.bar_width, bar.base_at(i), bar.tip_at(i), sec);
+                polar_bar_sectors(m, bar.centers[i], bar.width_at(i), bar.base_at(i), bar.tip_at(i), sec);
                 for (const PolarBarSector& q: sec) {
                     WedgePlot w;
                     w.cx = Pos(0.0);
@@ -805,7 +807,7 @@ namespace sextant {
                     w.theta1 = q.theta1;
                     w.theta2 = q.theta2;
                     w.inner = q.inner;
-                    w.opts.color = bar.opts.color;
+                    w.opts.color = bar.color_at(i);
                     w.opts.alpha = bar.opts.alpha;
                     w.opts.edgecolor = bar.opts.edgecolor;
                     w.opts.linewidth = bar.opts.linewidth;

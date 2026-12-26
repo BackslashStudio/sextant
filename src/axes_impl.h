@@ -267,9 +267,9 @@ struct Axes::Impl {
     void set_heatmap_options(std::size_t i, HeatmapOptions o, const char* who);
     void set_heatmap_tri_options(std::size_t i, HeatmapTriOptions o, const char* who);
     void set_contour_options(std::size_t i, ContourOptions o, const char* who);
-    // `bottom`: the new bases (BarData), or null to keep them as `sizes` above.
+    // `data`: replace the optional bar columns, or null to keep them as `sizes` above.
     void set_bar_data(std::size_t i, std::span<const double> x, std::span<const double> height,
-                      const std::vector<double>* bottom, const char* who,
+                      const BarData* data, const char* who,
                       const ErrorBar* err = nullptr);
     // `x_edges` / `y_edges`: HeatmapData's (a mesh takes them, the other
     // kinds want them empty), or null from a span overload (refused on a mesh).

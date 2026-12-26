@@ -21,8 +21,8 @@
 //   vector<T>       [a, b, c]
 //   nested struct   a mapping of its own fields
 //
-// Data never goes into a style: `hint_labels` and the per-point `sizes` /
-// `bottom` arrays are skipped on write (see is_data_field). They are read when
+// Data never goes into a style: `hint_labels`, per-point sizes and per-bar
+// columns are skipped on write (see is_data_field). They are read when
 // a document has them, so a hand-written file may still set them.
 //
 // Reading never throws for content: a bad value, an unknown key or a wrong
@@ -56,7 +56,9 @@ namespace sextant::yaml {
 
     // Fields that are data, not style (the per-point arrays an options struct carries).
     template <class X>
-    inline bool is_data_field(std::string_view name, const X&) {
+    inline bool is_data_field(std::string_view name, const X&, bool bar = false) {
+        // Stack and pie colors are style; bar colors are a data column.
+        if (bar && (name == "colors" || name == "widths")) return true;
         if (name == "hint_labels") return true;
         if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) return true;
         else if constexpr (std::is_same_v<X, std::vector<double>>) return name == "sizes" || name == "bottom";
@@ -352,16 +354,17 @@ namespace sextant::yaml {
 
         struct Writer {
             Node& out;
+            bool bar;
 
             // Export rules refer to live axes handles, not serializable style.
             void operator()(std::string_view, const std::vector<SvgExportOptions::Rule>&) {}
 
             template <class X>
             void operator()(std::string_view name, const X& x) {
-                if (is_data_field(name, x)) return;
+                if (is_data_field(name, x, bar)) return;
                 if constexpr (described<X>) {
                     Node child = Node::make_map();
-                    Writer inner{child};
+                    Writer inner{child, std::is_same_v<X, BarOptions>};
                     describe(inner, x);
                     out.add(std::string(name), std::move(child));
                 } else {
@@ -460,7 +463,7 @@ namespace sextant::yaml {
     template <described T>
     Node to_node(const T& o) {
         Node n = Node::make_map();
-        detail::Writer w{n};
+        detail::Writer w{n, std::is_same_v<T, BarOptions>};
         describe(w, o);
         return n;
     }

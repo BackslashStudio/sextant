@@ -78,10 +78,13 @@ void stroke_out(vec2 px, float t) {
         constexpr char k_area_vert[] = R"(
 #version 410 core
 layout(location = 0) in vec2 aPos;   // (θ, r - r_ref)
+layout(location = 1) in vec4 aFace;
+flat out vec4 vFace;
 uniform vec2 uResolution;
 POLAR_MAP
 out vec2 vPx;
 void main() {
+    vFace = aFace;
     vec2 px = polar_px(aPos, max(polar_rho(aPos), 0.0));
     vPx = px;
     vec2 ndc = (px / uResolution) * 2.0 - 1.0;
@@ -93,12 +96,13 @@ void main() {
         constexpr char k_area_frag[] = R"(
 #version 410 core
 in vec2 vPx;
+flat in vec4 vFace;
 uniform vec4 uColor;
 out vec4 FragColor;
 POLAR_CLIP
 void main() {
     if (polar_clipped(vPx)) discard;
-    FragColor = uColor;
+    FragColor = vFace * uColor;
 }
 )";
 
@@ -499,16 +503,31 @@ void place() {
     // -------------------------------------------------------------------------
     // Areas
     // -------------------------------------------------------------------------
-    void PolarRenderer::build_area(Area& a, const std::vector<double>& tris) {
-        std::vector<double> strips;
-        polar_area_strips(tris, strips);
+    void PolarRenderer::build_area(Area& a, const std::vector<double>& tris,
+                                   std::vector<int> bar_ends, std::span<const Color> colors) {
+        // `bar_ends` comes with per-bar colors only: their row boundaries, for
+        // color lookup and translucent draws (polar_bar_parts() cuts strips itself).
+        a.bar_ends = std::move(bar_ends);
+        a.colored = !colors.empty();
+        a.translucent = std::ranges::any_of(colors, [](const Color& c) { return c.a < 1.0f; });
+        std::vector<double> cut;
+        if (a.bar_ends.empty()) polar_area_strips(tris, cut);
+        const auto& strips = a.bar_ends.empty() ? cut : tris;
         std::vector<double> rs;
         for (std::size_t i = 1; i < strips.size(); i += 2) rs.push_back(strips[i]);
         a.r_ref = mid_of(rs.begin(), rs.end());
         std::vector<float> pts;
-        pts.reserve(strips.size());
-        for (std::size_t i = 0; i + 1 < strips.size(); i += 2) put_point(pts, strips[i], strips[i + 1], a.r_ref);
-        a.verts = static_cast<int>(pts.size() / 2);
+        pts.reserve(strips.size() * (a.colored ? 3 : 1));
+        std::size_t bar = 0;
+        for (std::size_t i = 0; i + 1 < strips.size(); i += 2) {
+            put_point(pts, strips[i], strips[i + 1], a.r_ref);
+            if (a.colored) {
+                while (static_cast<int>(i / 2) >= a.bar_ends[bar]) ++bar;
+                const auto& c = colors[bar];
+                pts.insert(pts.end(), {c.r, c.g, c.b, c.a});
+            }
+        }
+        a.verts = static_cast<int>(strips.size() / 2);
         if (a.verts > 0) upload(a.vbo, pts.data(), pts.size() * sizeof(float));
     }
 
@@ -520,12 +539,31 @@ void place() {
         glBindVertexArray(area_vao_);
         glBindBuffer(GL_ARRAY_BUFFER, a.vbo);
         glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
-        // Pieces cut at rmin collapse onto the centre and may overlap there;
-        // a translucent area paints each pixel once.
+        const GLsizei stride = (a.colored ? 6 : 2) * sizeof(float);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, stride, nullptr);
+        if (a.colored) {
+            glEnableVertexAttribArray(1);
+            glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(2 * sizeof(float)));
+        } else {
+            glDisableVertexAttribArray(1);
+            glVertexAttrib4f(1, 1, 1, 1, 1);
+        }
+        // A translucent area paints each pixel once. Bars with their own
+        // colors do so one by one, each compositing over those before it.
         PaintOnce once;
-        once.stroke(c.a < 1.0f);
-        glDrawArrays(GL_TRIANGLES, 0, a.verts);
+        const bool translucent = c.a < 1.0f || a.translucent;
+        if (translucent && !a.bar_ends.empty()) {
+            int first = 0;
+            for (const int end: a.bar_ends) {
+                if (end == first) continue;
+                once.stroke(true);
+                glDrawArrays(GL_TRIANGLES, first, end - first);
+                first = end;
+            }
+        } else {
+            once.stroke(translucent);
+            glDrawArrays(GL_TRIANGLES, 0, a.verts);
+        }
         once.finish();
     }
 
@@ -643,16 +681,21 @@ void place() {
 
     void PolarRenderer::draw_bar(const BarPlot& p, const View& v) {
         bool fresh = false;
-        Entry& e = entry(p.id, {static_cast<double>(p.data_stamp)}, fresh);
+        Entry& e = entry(p.id, {static_cast<double>(p.data_stamp), static_cast<double>(p.edit_stamp),
+                               p.width_key()}, fresh);
         if (fresh) {
             std::vector<double> tris;
             std::vector<PolarStroke> edges;
-            for (std::size_t i = 0; i < p.centers.size() && i < p.heights.size(); ++i)
-                polar_bar_parts(p.centers[i], p.bar_width, p.base_at(i), p.tip_at(i), tris, edges);
-            build_area(e.area, tris);
+            std::vector<int> ends;
+            ends.reserve(p.colors.size());
+            for (std::size_t i = 0; i < p.centers.size() && i < p.heights.size(); ++i) {
+                polar_bar_parts(p.centers[i], p.width_at(i), p.base_at(i), p.tip_at(i), tris, edges);
+                if (!p.colors.empty()) ends.push_back(static_cast<int>(tris.size() / 2));
+            }
+            build_area(e.area, tris, std::move(ends), p.colors.get());
             build_strokes(e.strokes, std::move(edges));
         }
-        Color face = *p.opts.color;
+        Color face = p.colors.empty() ? *p.opts.color : Color::White;
         face.a *= std::clamp(p.opts.alpha, 0.0f, 1.0f);
         draw_area(e.area, v, face);
         // The edge as polar_sheet()'s wedge has it: edgecolor, solid.

@@ -830,7 +830,7 @@ namespace sextant {
                 case PlotKind::Bar: {
                     const auto& bp = snap.bars[r.index];
                     if (keyed(bp.opts))
-                        entries.push_back({*bp.opts.color, bp.opts.name, LegendKind::Bar,
+                        entries.push_back({bp.color_at(0), bp.opts.name, LegendKind::Bar,
                                            LineStyle::Solid});
                     break;
                 }

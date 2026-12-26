@@ -399,6 +399,7 @@ private:
         unsigned long long fill_generation = 0;
         unsigned long long edge_generation = 0;
         double             bar_width = -1.0;
+        unsigned long long data_stamp = 0, edit_stamp = 0; // per-bar columns, including uploaded colors
         bool               horizontal = false; // BarOptions::orientation, an option edit
         double             anchor_x = 0.0, anchor_y = 0.0;
         double             span_x = 0.0, span_y = 0.0;
@@ -849,6 +850,7 @@ private:
                                 edge = -1, edge_w = -1, edge_face = -1; };
     struct HeatUniforms   { int resolution = -1, tex = -1; };
     LineUniforms   line_u_{};       // shared by draw_lines and draw_bars
+    LineUniforms   bar_color_u_{};
     MarkerUniforms scatter_u_{};
     MarkerUniforms scatterz_u_{};   // .color unused: colour is per-instance
     HeatUniforms   heatmap_u_{};
@@ -857,7 +859,7 @@ private:
 
     // Shared line/bar program: aPos(vec2) -> uColor(vec4), for bar fills and
     // outlines.
-    unsigned int line_program_ = 0;
+    unsigned int line_program_ = 0, bar_color_program_ = 0;
     unsigned int line_vao_     = 0;
     unsigned int line_vbo_     = 0;
 

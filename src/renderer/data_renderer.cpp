@@ -52,15 +52,26 @@ namespace sextant {
     static constexpr char k_flat_vert[] = R"(
 #version 410 core
 layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec4 aFace; // only active with k_bar_color_frag
+flat out vec4 vFace;
 uniform vec2 uResolution;
 uniform vec2 uScale;
 uniform vec2 uOffset;
 void main() {
+    vFace = aFace;
     vec2 px = uScale * aPos + uOffset;
     vec2 ndc = (px / uResolution) * 2.0 - 1.0;
     ndc.y = -ndc.y;
     gl_Position = vec4(ndc, 0.0, 1.0);
 }
+)";
+
+    static constexpr char k_bar_color_frag[] = R"(
+#version 410 core
+flat in vec4 vFace;
+uniform vec4 uColor;
+out vec4 FragColor;
+void main() { FragColor = vec4(vFace.rgb, vFace.a * uColor.a); }
 )";
 
     // Identity transform for the pixel-space users of k_flat_vert.
@@ -1371,6 +1382,7 @@ void main() {
         // tenth of a pixel? Fails only at extreme zoom, where the caller falls back
         // to pixel-space centres.
         bool float_resolves_view(double span, double range, double pixels) {
+            range = std::abs(range); // reversed limits
             if (span <= 0.0 || range <= 0.0) return true; // degenerate: nothing to lose
             constexpr double kFloatEps = 5.96e-8; // 2^-24
             const double quantum_px = (span * 0.5) * kFloatEps * (pixels / range);
@@ -1504,6 +1516,7 @@ void main() {
             for (std::size_t i = 0; i < n; ++i) {
                 const float cx = tr.to_px(xs[i]);
                 const float cy = tr.to_py(ys[i]);
+                if (!std::isfinite(cx) || !std::isfinite(cy)) continue;
 
                 if (err.has_y_cap()) {
                     const ErrOffsets o = err.y_cap(i);
@@ -1549,6 +1562,7 @@ void main() {
         : polar_(std::make_unique<PolarRenderer>()), volume_bytes_(std::clamp<std::uint64_t>(volume_bytes, 32, 1ULL << 30)) {
         // --- flat (line + bar) ---
         line_program_ = build_program(k_flat_vert, k_flat_frag);
+        bar_color_program_ = build_program(k_flat_vert, k_bar_color_frag);
         glGenVertexArrays(1, &line_vao_);
         glGenBuffers(1, &line_vbo_);
         glBindVertexArray(line_vao_);
@@ -1877,6 +1891,10 @@ void main() {
             loc(line_program_, "uResolution"), loc(line_program_, "uColor"),
             loc(line_program_, "uScale"), loc(line_program_, "uOffset")
         };
+        bar_color_u_ = {
+            loc(bar_color_program_, "uResolution"), loc(bar_color_program_, "uColor"),
+            loc(bar_color_program_, "uScale"), loc(bar_color_program_, "uOffset")
+        };
         lineseg_u_ = {
             loc(lineseg_program_, "uResolution"), loc(lineseg_program_, "uColor"),
             loc(lineseg_program_, "uScale"), loc(lineseg_program_, "uOffset"),
@@ -2037,6 +2055,7 @@ void main() {
         if (line_vbo_) glDeleteBuffers(1, &line_vbo_);
         if (line_vao_) glDeleteVertexArrays(1, &line_vao_);
         if (line_program_) glDeleteProgram(line_program_);
+        if (bar_color_program_) glDeleteProgram(bar_color_program_);
 
         if (lineseg_corner_vbo_) glDeleteBuffers(1, &lineseg_corner_vbo_);
         if (ref_vbo_) glDeleteBuffers(1, &ref_vbo_);
@@ -2677,10 +2696,15 @@ void main() {
 
         // Re-point the VAO attribute at the bound buffer (a VAO remembers the
         // buffer from specification time).
-        auto point_attrib_at = [](unsigned int vbo) {
+        auto point_attrib_at = [](unsigned int vbo, bool colored = false) {
             glBindBuffer(GL_ARRAY_BUFFER, vbo);
             glEnableVertexAttribArray(0);
-            glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+            const GLsizei stride = (colored ? 6 : 2) * sizeof(float);
+            glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, stride, nullptr);
+            if (colored) {
+                glEnableVertexAttribArray(1);
+                glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(2 * sizeof(float)));
+            }
         };
 
         std::vector<float> scratch;
@@ -2688,7 +2712,7 @@ void main() {
             const auto& bp = bars[bi];
             if (bp.centers.empty()) continue;
 
-            const double half = bp.bar_width * 0.5;
+            const bool colored = !bp.colors.empty();
             const std::size_t n = bp.centers.size();
 
             // Along the category axis (x standing, y lying) and the value axis:
@@ -2708,9 +2732,9 @@ void main() {
             const CacheKey key{axes_index_, plane_index_, index};
             BarCache& e = bar_cache_[key];
 
-            // Read before the fill branch overwrites e.bar_width, so a width edit
-            // (or an orientation one) rebuilds the outline.
-            const bool width_same = e.bar_width == bp.bar_width && e.horizontal == lying;
+            // Compare before updating the fill key: the outline follows the same edits.
+            const bool bars_same = e.bar_width == bp.width_key() && e.horizontal == lying
+                                   && e.data_stamp == bp.data_stamp && e.edit_stamp == bp.edit_stamp;
 
             // --- filled rectangles (2 triangles = 6 verts each), in data space ---
             const bool precise = float_resolves_view(e.span_x, tr.sxspan(), tr.pw)
@@ -2720,16 +2744,19 @@ void main() {
                                  && e.fill_generation != 0
                                  && e.fill_generation == data_generation_
                                  && same_scales(e.fill_tr, tr)
-                                 && width_same
+                                 && bars_same
                                  && (e.data_space
                                          ? precise
                                          : (!precise && same_view(e.fill_tr, tr)));
             if (!fill_ok) {
                 // Extent includes the bases (0 without `bottom`). In scale space, as
                 // uploaded.
-                double clo = sc(bp.centers[0] - half), chi = sc(bp.centers[0] + half);
-                double vlo = sv(bp.base_at(0)), vhi = vlo;
+                double clo = std::numeric_limits<double>::infinity(), chi = -clo;
+                double vlo = bp.bottom.empty() ? sv(0.0) : clo, vhi = bp.bottom.empty() ? vlo : chi;
                 for (std::size_t i = 0; i < n; ++i) {
+                    // A negative scalar width swaps the two category edges.
+                    const double half = std::abs(bp.width_at(i)) * 0.5;
+                    if (!std::isfinite(half)) continue;
                     clo = std::min(clo, sc(bp.centers[i] - half));
                     chi = std::max(chi, sc(bp.centers[i] + half));
                     if (!bp.bottom.empty()) {
@@ -2739,6 +2766,7 @@ void main() {
                     vlo = std::min(vlo, sv(bp.tip_at(i)));
                     vhi = std::max(vhi, sv(bp.tip_at(i)));
                 }
+                if (clo > chi) continue;
                 const double anchor_c = 0.5 * (clo + chi), anchor_v = 0.5 * (vlo + vhi);
                 e.anchor_x = lying ? anchor_v : anchor_c;
                 e.span_x = lying ? vhi - vlo : chi - clo;
@@ -2748,8 +2776,10 @@ void main() {
                                && float_resolves_view(e.span_y, tr.syspan(), tr.ph);
 
                 scratch.clear();
-                scratch.reserve(n * 12);
+                scratch.reserve(n * (colored ? 36 : 12));
                 for (std::size_t i = 0; i < n; ++i) {
+                    const double half = bp.width_at(i) * 0.5;
+                    if (!std::isfinite(half)) continue;
                     Rect r;
                     if (e.data_space) {
                         const double ac = lying ? e.anchor_y : e.anchor_x;
@@ -2763,34 +2793,46 @@ void main() {
                                  pv(bp.base_at(i)), pv(bp.tip_at(i)));
                     }
                     const auto [xl, xr, yb, yt] = r;
-                    scratch.insert(scratch.end(), {
-                                       xl, yb, xr, yb, xr, yt,
-                                       xl, yb, xr, yt, xl, yt,
-                                   });
+                    if (colored) {
+                        const auto& c = bp.color_at(i);
+                        auto vertex = [&](float x, float y) { scratch.insert(scratch.end(), {x, y, c.r, c.g, c.b, c.a}); };
+                        vertex(xl, yb); vertex(xr, yb); vertex(xr, yt);
+                        vertex(xl, yb); vertex(xr, yt); vertex(xl, yt);
+                    } else scratch.insert(scratch.end(), {xl, yb, xr, yb, xr, yt, xl, yb, xr, yt, xl, yt});
                 }
                 if (e.fill_vbo == 0) glGenBuffers(1, &e.fill_vbo);
                 glBindBuffer(GL_ARRAY_BUFFER, e.fill_vbo);
                 glBufferData(GL_ARRAY_BUFFER,
                              static_cast<GLsizeiptr>(scratch.size() * sizeof(float)),
                              scratch.data(), GL_DYNAMIC_DRAW);
-                e.fill_verts = static_cast<int>(n * 6);
+                e.fill_verts = static_cast<int>(scratch.size() / (colored ? 6 : 2));
                 e.fill_generation = data_generation_;
-                e.bar_width = bp.bar_width;
+                e.data_stamp = bp.data_stamp;
+                e.edit_stamp = bp.edit_stamp;
+                e.bar_width = bp.width_key();
+                if (!bars_same) e.edge_generation = 0;
                 e.horizontal = lying;
                 e.fill_tr = tr;
             }
 
-            point_attrib_at(e.fill_vbo);
+            point_attrib_at(e.fill_vbo, colored);
+            const auto& u = colored ? bar_color_u_ : line_u_;
+            if (colored) {
+                glUseProgram(bar_color_program_);
+                glUniform2fv(u.resolution, 1, res);
+            }
             const DataToPixel m = e.data_space
                                       ? data_to_pixel(tr, e.anchor_x, e.anchor_y)
                                       : DataToPixel{{1.0f, 1.0f}, {0.0f, 0.0f}};
-            glUniform2fv(line_u_.scale, 1, m.scale);
-            glUniform2fv(line_u_.offset, 1, m.offset);
-
+            glUniform2fv(u.scale, 1, m.scale);
+            glUniform2fv(u.offset, 1, m.offset);
             const auto& c = *bp.opts.color;
-            glUniform4f(line_u_.color,
-                        c.r, c.g, c.b, c.a * bp.opts.alpha);
+            glUniform4f(u.color, c.r, c.g, c.b, colored ? bp.opts.alpha : c.a * bp.opts.alpha);
             glDrawArrays(GL_TRIANGLES, 0, e.fill_verts);
+            if (colored) {
+                glDisableVertexAttribArray(1);
+                glUseProgram(line_program_);
+            }
 
             // --- outlines (one batched draw); pixel space, view in the key ---
             if (bp.opts.linewidth > 0.0f) {
@@ -2798,7 +2840,7 @@ void main() {
                                      && e.edge_verts > 0
                                      && e.edge_generation != 0
                                      && e.edge_generation == data_generation_
-                                     && width_same
+                                     && bars_same
                                      && e.linewidth == bp.opts.linewidth
                                      && e.pixel_ratio == pixel_ratio_
                                      && same_view(e.edge_tr, tr);
@@ -2806,11 +2848,14 @@ void main() {
                     scratch.clear();
                     scratch.reserve(n * 48);
                     for (std::size_t i = 0; i < n; ++i) {
+                        const double half = bp.width_at(i) * 0.5;
+                        if (!std::isfinite(half)) continue;
                         const auto [xl, xr, yb, yt] = rect(pc(bp.centers[i] - half),
                                                            pc(bp.centers[i] + half),
                                                            pv(bp.base_at(i)), pv(bp.tip_at(i)));
                         build_rect_outline(xl, yb, xr, yt, bp.opts.linewidth, scratch);
                     }
+                    e.edge_verts = 0;
                     if (!scratch.empty()) {
                         if (e.edge_vbo == 0) glGenBuffers(1, &e.edge_vbo);
                         glBindBuffer(GL_ARRAY_BUFFER, e.edge_vbo);

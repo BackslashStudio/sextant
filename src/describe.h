@@ -67,7 +67,7 @@ namespace sextant {
                      F(show_legend) F(visible) F(zorder) F(errorbar) F(hint_labels))
     SEXTANT_DESCRIBE(BarOptions,
                      F(color) F(orientation) F(bottom) F(width) F(alpha) F(name) F(show_legend) F(visible) F(zorder) F(edgecolor) F(linewidth)
-                     F(errorbar) F(hint_labels))
+                     F(errorbar) F(hint_labels) F(widths) F(colors))
     SEXTANT_DESCRIBE(HistOptions, F(density) F(cumulative))
     SEXTANT_DESCRIBE(AxLineOptions,
                      F(orientation) F(color) F(linewidth) F(linestyle) F(alpha) F(from) F(to) F(name)

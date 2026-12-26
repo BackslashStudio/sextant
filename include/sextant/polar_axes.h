@@ -47,8 +47,8 @@ namespace sextant {
         PolarAxes& scatter_z(std::span<const double> theta, std::span<const double> r,
                              std::span<const double> z, ScatterZOptions opts = {});
 
-        // Ring sectors: bar i spans θ = theta[i] ± width/2 (radians; width as
-        // Axes::bar(), a fraction of the θ spacing) and r from bottom[i] to
+        // Ring sectors: bar i spans theta[i] ± half its angular width (widths[i]
+        // in radians, else width times the θ spacing) and r from bottom[i] to
         // bottom[i] + height[i], cut to the r limits and the θ span. Horizontal
         // bars throw std::invalid_argument.
         PolarAxes& bar(std::span<const double> theta, std::span<const double> height,
@@ -115,7 +115,7 @@ namespace sextant {
         bool scatter_z_visible(std::size_t i) const;
 
         // Centres are θ (radians), heights and bottoms r; as Axes::set_bar_data()
-        // a change of centres re-derives the width.
+        // a change of centres re-derives the uniform width.
         std::size_t bar_count() const;
         BarData bar_data(std::size_t i) const;
         PolarAxes& set_bar_data(std::size_t i, const BarData& data);

@@ -176,7 +176,7 @@ BarData PolarAxes::bar_data(std::size_t i) const {
     return read_back::to_data(read_back::at(d->sheet.bars, i, "PolarAxes::bar_data"));
 }
 PolarAxes& PolarAxes::set_bar_data(std::size_t i, const BarData& data) {
-    d->sheet.set_bar_data(i, data.x, data.height, &data.bottom, "PolarAxes::set_bar_data");
+    d->sheet.set_bar_data(i, data.x, data.height, &data, "PolarAxes::set_bar_data");
     return *this;
 }
 PolarAxes& PolarAxes::set_bar_data(std::size_t i, std::span<const double> theta, std::span<const double> height) {

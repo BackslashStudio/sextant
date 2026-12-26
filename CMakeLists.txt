@@ -932,6 +932,7 @@ if(SEXTANT_BUILD_TESTS)
             tests/layout_test/marker_sizes.cpp
             tests/layout_test/line_steps.cpp
             tests/layout_test/bar_orient.cpp
+            tests/layout_test/bar_widths.cpp
             tests/layout_test/reference_lines.cpp
             tests/layout_test/fill_between.cpp
             tests/layout_test/bar_stack.cpp

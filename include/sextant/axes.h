@@ -566,8 +566,8 @@ namespace sextant {
         Axes& set_scatter_z_data(std::size_t i, std::span<const double> x, std::span<const double> y,
                                  std::span<const double> z);
 
-        // The bar width is kept unless x changes; then it is re-derived from
-        // the spacing, as bar() does. The bases follow BarData::bottom.
+        // The uniform width is kept unless x changes; then it is re-derived from
+        // the spacing, as bar() does. See BarData for per-bar overrides.
         Axes& set_bar_data(std::size_t i, const BarData& data);
 
         Axes& set_bar_data(std::size_t i, std::span<const double> x, std::span<const double> height);
@@ -613,7 +613,8 @@ namespace sextant {
         // with the color it was given (an unset one resolved from the color
         // cycle at the call), and later edits (set_*_options(), the Style panel,
         // set_*_visible(), set_zorder()). A scatter's `sizes` and a bar's
-        // `bottom` come back filled. Throws std::out_of_range for i >= `*_count()`.
+        // `bottom`, `widths` and `colors` come back filled. Throws std::out_of_range
+        // for i >= `*_count()`.
         LineOptions line_options(std::size_t i) const;
 
         ScatterOptions scatter_options(std::size_t i) const;
@@ -634,8 +635,8 @@ namespace sextant {
         // (std::invalid_argument and nothing changes); the data, error bars,
         // ObjectId and index stay. An unset `color` keeps the object's, and its
         // `hint_labels` are kept (they belong to the points). A scatter's
-        // `sizes` and a bar's `bottom` replace the object's as at the call; a new
-        // bar `width` rescales the bars. A Style-panel edit made before the call
+        // `sizes` and a bar's `bottom`, `widths` and `colors` replace the object's;
+        // a new `width` rescales the uniform width. A Style-panel edit before the call
         // is dropped. Read, change, write back:
         //     auto o = ax->line_options(0); o.linewidth = 3; ax->set_line_options(0, o);
         Axes& set_line_options(std::size_t i, LineOptions opts);

@@ -513,6 +513,7 @@ static void emit_error_bars_for(std::ostringstream& o, const SvgAxesData& d,
     for (std::size_t i = 0; i < n; ++i) {
         const float cx = tr.to_px(xs[i]);
         const float cy = tr.to_py(ys[i]);
+        if (!std::isfinite(cx) || !std::isfinite(cy)) continue;
         if (err.has_y_cap()) {
             const ErrOffsets e = err.y_cap(i);
             emit_whisker(o, cx, cy, tr.to_py(ys[i] + -e.lo), tr.to_py(ys[i] + e.hi),
@@ -861,17 +862,22 @@ static void emit_bars(std::ostringstream& o, const SvgAxesData& d, std::span<con
     const auto& tr = d.layout.tr;
     for (const std::size_t k : which) {
         const auto& bp = bars[k];
-        const float half = static_cast<float>(bp.bar_width * 0.5);
-        const std::string fill  = rgb(*bp.opts.color);
+        const float uniform_half = static_cast<float>(bp.bar_width * 0.5);
+        std::string fill = rgb(*bp.opts.color);
         const Color ec = bar_edge(bp);
         const std::string edge  = rgb(ec);
         for (std::size_t i = 0; i < bp.centers.size(); ++i) {
+            const double half = bp.widths.empty() ? uniform_half : bp.width_at(i) * 0.5;
+            if (!std::isfinite(half)) continue;
+            const Color& face = bp.color_at(i);
+            if (!bp.colors.empty()) fill = rgb(face);
             // Standing: x from the category edges, y from base to tip. Lying: x
             // from base to tip, y from the category edges.
             float xl, bw, ytop, bh;
             if (!bp.horizontal()) {
-                xl = tr.to_px(bp.centers[i] - half);
-                bw = tr.to_px(bp.centers[i] + half) - xl;
+                const float x0 = tr.to_px(bp.centers[i] - half), x1 = tr.to_px(bp.centers[i] + half);
+                xl = std::min(x0, x1);
+                bw = std::abs(x1 - x0);
                 const float yb = tr.to_py(bp.base_at(i)), yt = tr.to_py(bp.tip_at(i));
                 ytop = std::min(yb, yt);
                 bh = std::max(yb, yt) - ytop;
@@ -884,9 +890,11 @@ static void emit_bars(std::ostringstream& o, const SvgAxesData& d, std::span<con
                 ytop = std::min(y0, y1);
                 bh = std::max(y0, y1) - ytop;
             }
+            if (!std::isfinite(xl + bw + ytop + bh)) continue; // a NaN base or center
             o << "    <rect x=\"" << xl << "\" y=\"" << ytop
               << "\" width=\"" << bw << "\" height=\"" << bh
-              << "\" fill=\"" << fill << "\" fill-opacity=\"" << bp.opts.color->a * bp.opts.alpha << "\"";
+              << "\" fill=\"" << fill
+              << "\" fill-opacity=\"" << face.a * bp.opts.alpha << "\"";
             if (bp.opts.linewidth > 0.f)
                 o << " stroke=\"" << edge << "\" stroke-opacity=\"" << ec.a
                   << "\" stroke-width=\"" << bp.opts.linewidth << "\"";

@@ -91,7 +91,7 @@ namespace sextant::read_back {
         return z;
     }
 
-    // For set_*_data(): error bars, hint_labels, marker sizes and bar bases stay while the
+    // For set_*_data(): error bars, hint_labels, marker sizes and bar columns stay while the
     // point count (a grid's shape) is unchanged and are dropped otherwise, as
     // they would no longer line up. Then takes a fresh data_stamp.
     template <typename P>
@@ -101,6 +101,10 @@ namespace sextant::read_back {
             p.opts.hint_labels.clear();
             if constexpr (requires { p.sizes; }) p.sizes = std::vector<double>{};
             if constexpr (requires { p.bottom; }) p.bottom = std::vector<double>{};
+            if constexpr (requires { p.widths; }) {
+                p.widths = std::vector<double>{};
+                p.colors = std::vector<Color>{};
+            }
         }
         p.data_stamp = next_snapshot_generation();
     }
@@ -112,6 +116,17 @@ namespace sextant::read_back {
             throw std::invalid_argument(std::string(who) + ": sizes must be empty or one per point (got "
                                         + std::to_string(sizes.size()) + " for "
                                         + std::to_string(n) + " points)");
+    }
+
+    template<class Bars>
+    void check_bar_columns(const Bars& b, std::size_t n, const char* who) {
+        if (!b.widths.empty() && b.widths.size() != n)
+            throw std::invalid_argument(std::string(who) + ": widths must be empty or one per bar");
+        if (!b.colors.empty() && b.colors.size() != n)
+            throw std::invalid_argument(std::string(who) + ": colors must be empty or one per bar");
+        for (double w : b.widths)
+            if (w < 0 || std::isinf(w))
+                throw std::invalid_argument(std::string(who) + ": widths must be finite and nonnegative or NaN");
     }
 
     // Bar bases for `n` bars (BarOptions::bottom): empty, one value for every
@@ -225,7 +240,7 @@ namespace sextant::read_back {
         return { p.x.get(), p.y.get(), p.z.get(), p.sizes.get() };
     }
     inline BarData      to_data(const BarPlot& p)      {
-        return { p.centers.get(), p.heights.get(), p.bottom.get() };
+        return { p.centers.get(), p.heights.get(), p.bottom.get(), p.widths.get(), p.colors.get() };
     }
 
     inline HeatmapData to_data(const HeatmapPlot& p) {

@@ -11,10 +11,12 @@
 #include "quiver_geometry.h"
 #include "stack_curves.h"
 #include "ticker.h"
+#include "tick_style.h"
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <algorithm>
 #include <cmath>
 #include <atomic>
@@ -402,13 +404,15 @@ void Axes::Impl::ingest_bar(std::span<const double> x, std::span<const double> h
               width, std::move(err), std::move(opts), who);
 }
 
-// bar() and hist(): the bases are taken out of the options and kept as data.
+// Take the per-bar columns out of the options and keep them as data.
 void Axes::Impl::push_bars(std::vector<double> centers, std::vector<double> heights, double width,
                            ErrorBarStore err, BarOptions opts, const char* who) {
-    std::vector<double> bottom = read_back::take_bottom(std::move(opts.bottom), centers.size(), who);
-    opts.bottom.clear();
+    read_back::check_bar_columns(opts, centers.size(), who);
+    auto bottom = read_back::take_bottom(std::exchange(opts.bottom, {}), centers.size(), who);
+    auto widths = std::exchange(opts.widths, {});
+    auto colors = std::exchange(opts.colors, {});
     warn_math(mathtext, who, opts.name);
-    cycle->resolve(opts.color);
+    cycle->resolve(opts.color, colors.empty());
     bars.push_back({
         std::move(centers),
         std::move(heights),
@@ -418,6 +422,8 @@ void Axes::Impl::push_bars(std::vector<double> centers, std::vector<double> heig
         next_snapshot_generation(),
         new_id(),
         std::move(bottom),
+        std::move(widths),
+        std::move(colors),
     });
 }
 
@@ -1602,13 +1608,16 @@ void Axes::Impl::set_scatter_z_data(std::size_t i, std::span<const double> x, st
 }
 
 void Axes::Impl::set_bar_data(std::size_t i, std::span<const double> x, std::span<const double> height,
-                              const std::vector<double>* bottom, const char* who,
+                              const BarData* data, const char* who,
                               const ErrorBar* err) {
     BarPlot& p = read_back::at(bars, i, who);
     if (x.size() != height.size())
         throw std::invalid_argument(std::string(who) + ": x and height must have the same length");
     std::vector<double> bases;
-    if (bottom) bases = read_back::take_bottom(*bottom, x.size(), who);
+    if (data) {
+        read_back::check_bar_columns(*data, x.size(), who);
+        bases = read_back::take_bottom(data->bottom, x.size(), who);
+    }
     ErrorBarStore e;
     if (err) e = take_error_bars(*err, x.size(), who);
     // The width stays (the panel may have set it) unless the bars moved.
@@ -1617,7 +1626,11 @@ void Axes::Impl::set_bar_data(std::size_t i, std::span<const double> x, std::spa
     if (err) p.err = std::move(e);
     p.centers = read_back::own(x);
     p.heights = read_back::own(height);
-    if (bottom) p.bottom = std::move(bases);
+    if (data) {
+        p.bottom = std::move(bases);
+        p.widths = data->widths;
+        p.colors = data->colors;
+    }
 }
 
 // The mask stays while the point count does (a span overload), else it goes.
@@ -1760,7 +1773,7 @@ Axes& Axes::set_scatter_z_data(std::size_t i, std::span<const double> x, std::sp
     return *this;
 }
 Axes& Axes::set_bar_data(std::size_t i, const BarData& data) {
-    d->set_bar_data(i, data.x, data.height, &data.bottom, "set_bar_data");
+    d->set_bar_data(i, data.x, data.height, &data, "set_bar_data");
     return *this;
 }
 Axes& Axes::set_bar_data(std::size_t i, std::span<const double> x, std::span<const double> height) {
@@ -1862,11 +1875,11 @@ void Axes::Impl::set_scatter_z_options(std::size_t i, ScatterZOptions o, const c
 }
 
 // A new `width` fraction rescales the resolved bar width (bar()'s spacing or
-// hist()'s bin width alike); `bottom` replaces the bases as bar() takes them.
+// hist()'s bin width alike); the optional columns replace the stored data.
 void Axes::Impl::set_bar_options(std::size_t i, BarOptions o, const char* who) {
     BarPlot& p = read_back::at(bars, i, who);
-    std::vector<double> bottom = read_back::take_bottom(std::move(o.bottom), p.centers.size(), who);
-    o.bottom.clear();
+    read_back::check_bar_columns(o, p.centers.size(), who);
+    auto bottom = read_back::take_bottom(std::exchange(o.bottom, {}), p.centers.size(), who);
     warn_math(mathtext, who, o.name);
     if (o.width != p.opts.width) {
         BarOptions unit_width;
@@ -1874,9 +1887,17 @@ void Axes::Impl::set_bar_options(std::size_t i, BarOptions o, const char* who) {
         const double unit = p.opts.width > 0.0f ? p.bar_width / static_cast<double>(p.opts.width)
                                                 : bar_width_for(p.centers.get(), unit_width);
         p.bar_width = unit * static_cast<double>(o.width);
-        p.data_stamp = next_snapshot_generation();
     }
+    // A read/modify/write of style alone must not invalidate pending data
+    // edits, even when both copies of a column contain the same gap.
+    const auto equal = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
+    if ((o.widths.empty() && !equal(o.width, p.opts.width))
+        || !std::ranges::equal(bottom, p.bottom, equal) || !std::ranges::equal(o.widths, p.widths, equal)
+        || !std::ranges::equal(o.colors, p.colors, same_color))
+        p.data_stamp = next_snapshot_generation();
     p.bottom = std::move(bottom);
+    p.widths = std::exchange(o.widths, {});
+    p.colors = std::exchange(o.colors, {});
     read_back::replace_opts(p, std::move(o));
 }
 
@@ -1929,6 +1950,8 @@ BarOptions Axes::bar_options(std::size_t i) const {
     const BarPlot& p = read_back::at(d->bars, i, "bar_options");
     BarOptions o = p.opts;
     o.bottom = p.bottom.get();
+    o.widths = p.widths.get();
+    o.colors = p.colors.get();
     return o;
 }
 HeatmapOptions Axes::heatmap_options(std::size_t i) const {
@@ -1982,7 +2005,7 @@ Axes& Axes::set_scatter_z_data(std::size_t i, const ScatterZData& data, const Er
     return *this;
 }
 Axes& Axes::set_bar_data(std::size_t i, const BarData& data, const ErrorBar& err) {
-    d->set_bar_data(i, data.x, data.height, &data.bottom, "set_bar_data", &err);
+    d->set_bar_data(i, data.x, data.height, &data, "set_bar_data", &err);
     return *this;
 }
 

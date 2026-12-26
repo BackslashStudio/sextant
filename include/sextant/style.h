@@ -405,7 +405,7 @@ namespace sextant {
         // value = every bar, else one per bar (any other length throws
         // std::invalid_argument). A bar runs from its bottom to bottom + height,
         // which is where error bars hang. Kept as the object's data: read back
-        // and replaced through BarData::bottom, not through these options.
+        // and replaced through BarData::bottom or set_bar_options().
         std::vector<double> bottom;
 
         float width = 0.8f;
@@ -423,6 +423,14 @@ namespace sextant {
 
         // See LineOptions::hint_labels (index-aligned with centers/heights).
         std::vector<std::string> hint_labels;
+
+        // Empty or one per bar (no broadcasting). Absolute thickness in data
+        // units (radians on polar axes) overrides the spacing fraction `width`.
+        // Nonnegative and finite, or NaN to skip a bar. Per-bar fills override
+        // `color`, take the same alpha multiplier and consume no cycle color.
+        // The first color supplies the legend key. Both arrays are data.
+        std::vector<double> widths;
+        std::vector<Color> colors;
     };
 
     // A reference line across the frame (Axes::axline()).
@@ -1245,6 +1253,10 @@ namespace sextant {
         // BarData) takes it as given (empty clears it, one value is every bar);
         // the span overload keeps it while the bar count is unchanged.
         std::vector<double> bottom;
+        // As BarOptions::widths and colors. The span overload keeps these too
+        // while the count holds; empty restores the uniform width or color.
+        std::vector<double> widths;
+        std::vector<Color> colors;
     };
 
     // X slowest, even for images: data[i*ny + j] for a scalar (channels = 1),

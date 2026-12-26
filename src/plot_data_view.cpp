@@ -96,7 +96,8 @@ std::vector<PlotDataTable> tables_of(const RenderSnapshot& snap, bool polar) {
         t.columns.push_back({lying ? "width" : "height", bp.heights.data(), bp.heights.size()});
         if (!bp.bottom.empty())
             t.columns.push_back({lying ? "left" : "bottom", bp.bottom.data(), bp.bottom.size()});
-        t.bar_width = &bp.bar_width;
+        if (bp.widths.empty()) t.bar_width = &bp.bar_width;
+        else t.columns.push_back({lying ? "height" : "width", bp.widths.data(), bp.widths.size(), 3});
         out.push_back(std::move(t));
     }
 

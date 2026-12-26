@@ -1125,14 +1125,18 @@ namespace sextant {
                 field_row("Orientation");
                 if (orientation_combo("##borient", o.orientation)) push();
                 field_row("Color");
-                if (color_swatch("##bcol", *o.color)) push();
+                if (p.colors.empty()) {
+                    if (color_swatch("##bcol", *o.color)) push();
+                } else ImGui::TextDisabled("Per-bar colors");
                 field_row("Alpha");
                 if (drag_float("##balpha", &o.alpha, 0.0f, 1.0f, 0.005f, "%.2f")) push();
                 // BarOptions::width is a fraction resolved to data units at
                 // plotting; the resolved width is what is edited (a data op).
                 field_row("Bar width");
-                double w = 0.0;
-                if (width_drag(st, "##bwidth", p.bar_width, &w)) sink(BarWidthEdit{pi, w});
+                if (p.widths.empty()) {
+                    double w = 0.0;
+                    if (width_drag(st, "##bwidth", p.bar_width, &w)) sink(BarWidthEdit{pi, w});
+                } else ImGui::TextDisabled("Per-bar (see data)");
                 field_row("Edge");
                 if (color_swatch("##becol", o.edgecolor)) push();
                 field_row("Edge width");

@@ -308,7 +308,8 @@ namespace sextant {
             auto add_bars = [&](const BarPlot& bp, auto fc, double& clo, double& chi,
                                 auto fv, double& vlo, double& vhi) {
                 for (std::size_t i = 0; i < bp.centers.size(); ++i) {
-                    const double half = bp.bar_width * 0.5;
+                    const double half = bp.width_at(i) * 0.5;
+                    if (!bp.widths.empty() && std::isnan(half)) continue;
                     add(fc(bp.centers[i] - half), clo, chi);
                     add(fc(bp.centers[i] + half), clo, chi);
                     // Base to tip (a negative height runs below the base); on a log
@@ -490,7 +491,8 @@ namespace sextant {
             double& vlo = lying ? xlo : ylo;
             double& vhi = lying ? xhi : yhi;
             for (std::size_t i = 0; i < bp.centers.size(); ++i) {
-                const double half = bp.bar_width * 0.5;
+                const double half = std::abs(bp.width_at(i)) * 0.5;
+                if (!bp.widths.empty() && std::isnan(half)) continue;
                 clo = std::min(clo, bp.centers[i] - half);
                 chi = std::max(chi, bp.centers[i] + half);
                 const double base = bp.base_at(i), tip = base + bp.heights[i];
@@ -504,21 +506,7 @@ namespace sextant {
                     for (const BarPlot& bp : bar_stack_layers(sp)) add_bar_extent(bp);
         for (const auto& bp: all.bars) {
             if (!object_shown(bp)) continue;
-            // Thickness along the category axis, base to tip along the value axis.
-            const bool lying = bp.horizontal();
-            double& clo = lying ? ylo : xlo;
-            double& chi = lying ? yhi : xhi;
-            double& vlo = lying ? xlo : ylo;
-            double& vhi = lying ? xhi : yhi;
-            for (std::size_t i = 0; i < bp.centers.size(); ++i) {
-                const double half = bp.bar_width * 0.5;
-                clo = std::min(clo, bp.centers[i] - half);
-                chi = std::max(chi, bp.centers[i] + half);
-                // Base to tip (a negative height runs below the base)
-                const double base = bp.base_at(i), tip = base + bp.heights[i];
-                vlo = std::min(vlo, std::min(base, tip));
-                vhi = std::max(vhi, std::max(base, tip));
-            }
+            add_bar_extent(bp);
             // Error bars hang off the tip, not the base.
             if (!bp.err.empty()) {
                 const XYColumns a = bar_anchors(bp);

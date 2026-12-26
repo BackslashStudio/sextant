@@ -282,6 +282,7 @@ namespace {
         {"surface_tri", test_norm3d_paths},
         {"line_steps", test_line_steps},
         {"line_steps", test_line_steps_rendered},
+        {"bar_widths", test_bar_widths},
         {"bar_orient", test_bar_orientation},
         {"bar_orient", test_bar_orientation_rendered},
         {"reference_lines", test_reference_lines},

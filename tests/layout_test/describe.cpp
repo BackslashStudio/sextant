@@ -284,7 +284,8 @@ namespace lt {
                 std::set<std::string> data;
                 for_each_leaf(moved, [&](std::string_view p, const auto& x) {
                     const auto dot = p.rfind('.');
-                    if (y::is_data_field(dot == std::string_view::npos ? p : p.substr(dot + 1), x)) data.insert(std::string(p));
+                    const auto field = dot == std::string_view::npos ? p : p.substr(dot + 1);
+                    if (y::is_data_field(field, x, std::is_same_v<T, BarOptions>)) data.insert(std::string(p));
                 });
                 auto without_data = [&](std::map<std::string, std::string> m) {
                     for (const auto& p : data) m.erase(p);
@@ -465,6 +466,10 @@ namespace lt {
             check(!sn.find("sizes") && !sn.find("hint_labels") && sn.find("size"), "yaml: per-point arrays are not written");
             BarOptions bo;
             bo.bottom = {1, 2};
+            bo.widths = {1, 2};
+            bo.colors = {Color::Red, Color::Blue};
+            const auto bar_node = y::to_node(bo, BarOptions{});
+            check(!bar_node.find("widths") && !bar_node.find("colors"), "yaml: bar widths and colors are data");
             Bar3DOptions b3;
             b3.bottom = 5.0f;
             check(!y::to_node(bo, BarOptions{}).find("bottom") && y::to_node(b3, Bar3DOptions{}).find("bottom"),

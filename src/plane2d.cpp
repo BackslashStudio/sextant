@@ -411,7 +411,7 @@ namespace sextant {
         return *this;
     }
     Plane2D& Plane2D::set_bar_data(std::size_t i, const BarData& data) {
-        d->sheet.set_bar_data(i, data.x, data.height, &data.bottom, "Plane2D::set_bar_data");
+        d->sheet.set_bar_data(i, data.x, data.height, &data, "Plane2D::set_bar_data");
         return *this;
     }
     Plane2D& Plane2D::set_bar_data(std::size_t i, std::span<const double> x,
@@ -433,7 +433,7 @@ namespace sextant {
         return *this;
     }
     Plane2D& Plane2D::set_bar_data(std::size_t i, const BarData& data, const ErrorBar& err) {
-        d->sheet.set_bar_data(i, data.x, data.height, &data.bottom, "Plane2D::set_bar_data", &err);
+        d->sheet.set_bar_data(i, data.x, data.height, &data, "Plane2D::set_bar_data", &err);
         return *this;
     }
     ErrorBarData Plane2D::line_errorbar(std::size_t i) const {
@@ -491,6 +491,8 @@ namespace sextant {
         const BarPlot& p = read_back::at(d->sheet.bars, i, "Plane2D::bar_options");
         BarOptions o = p.opts;
         o.bottom = p.bottom.get();
+        o.widths = p.widths.get();
+        o.colors = p.colors.get();
         return o;
     }
     HeatmapOptions Plane2D::heatmap_options(std::size_t i) const {
