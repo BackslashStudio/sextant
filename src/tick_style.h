@@ -15,6 +15,7 @@ struct TickLook {
     float minor_length = 0.0f;
     Color label_color;
     float label_fontsize = 0.0f;
+    float rotation = 0.0f; // degrees counter-clockwise, 2D only
 };
 
 inline TickLook tick_look(const AxesStyle& s, TickAxis a) {
@@ -28,6 +29,7 @@ inline TickLook tick_look(const AxesStyle& s, TickAxis a) {
     t.minor_length = pick(s.minor_xtick_length, s.minor_ytick_length, s.minor_ztick_length).value_or(s.minor_tick_length);
     t.label_color = pick(s.xlabel_color, s.ylabel_color, s.zlabel_color).value_or(s.label_color);
     t.label_fontsize = pick(s.xlabel_fontsize, s.ylabel_fontsize, s.zlabel_fontsize).value_or(s.label_fontsize);
+    if (a != TickAxis::Z) t.rotation = a == TickAxis::X ? s.xtick_rotation : s.ytick_rotation;
     return t;
 }
 

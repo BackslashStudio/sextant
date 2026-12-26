@@ -61,6 +61,10 @@ struct TextDraw {
     bool math = true;
 };
 
+// A tick's lines centred about (0, 0); box is the unpadded, unrotated
+// extent. The layout sets the final anchor after fitting the frame.
+TextDraw plan_tick_label(const std::string& label, const std::string& font_path, float size, Color color, float degrees);
+
 // A 2D axes' texts, in plot order. Hidden ones are left out.
 std::vector<TextDraw> plan_texts(const std::vector<TextPlot>& texts, const CoordTransform& tr,
                                  const PlotRect& frame);

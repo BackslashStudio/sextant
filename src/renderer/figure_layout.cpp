@@ -50,16 +50,49 @@ namespace sextant {
         // An axis' drawn ticks (layout must measure these): set_xticks() ones
         // (relabelled by a tick format), or the scale's.
         std::vector<Tick> ticks_for(const std::optional<std::vector<Tick>>& override_,
-                                    double lo, double hi, const AxisScale& s, const std::string& fmt) {
+                                    double lo, double hi, const AxisScale& s, const std::string& fmt,
+                                    int target = kDefaultTickCount) {
             if (override_) return relabel_ticks(*override_, fmt);
-            return scale_ticks(lo, hi, s, fmt, mathtext_on());
+            return scale_ticks(lo, hi, s, fmt, mathtext_on(), target);
         }
 
         // Minor positions, when the axis has them (AxesStyle::minor_xticks).
         std::vector<double> minors_for(const std::optional<bool>& on, const std::optional<std::vector<Tick>>& override_,
-                                       double lo, double hi, const AxisScale& s) {
+                                       double lo, double hi, const AxisScale& s, int target = kDefaultTickCount) {
             if (!on.value_or(!s.linear())) return {};
-            return scale_minor_ticks(lo, hi, s, override_.has_value());
+            return scale_minor_ticks(lo, hi, s, override_.has_value(), override_ ? kDefaultTickCount : target);
+        }
+
+        // Plain single lines keep their original anchors. Otherwise measure the
+        // whole block once and use its projected box for both fit and placement.
+        struct TickBlocks {
+            struct Block { TextDraw text; float w, h; };
+            std::vector<Block> blocks;
+            float width = 0.0f, height = 0.0f;
+        };
+
+        // `lo`/`hi`: the axis limits. A tick outside them is not drawn and takes no room;
+        // the slack is what a float pixel position rounds onto the edge.
+        TickBlocks tick_blocks(const std::vector<Tick>& ticks, double lo, double hi, const AxisScale& s,
+                               const std::string& font, const TickLook& k) {
+            if (k.rotation == 0.0f && std::none_of(ticks.begin(), ticks.end(), [](const Tick& t) {
+                    return t.label.find('\n') != std::string::npos;
+                })) return {};
+            TickBlocks out;
+            out.blocks.reserve(ticks.size());
+            const double a = s.fwd(lo), b = s.fwd(hi), slack = std::abs(b - a) * 1e-7;
+            const double first = std::min(a, b) - slack, last = std::max(a, b) + slack;
+            for (const auto& t : ticks) {
+                TextDraw d = plan_tick_label(t.label, font, k.label_fontsize, k.label_color, k.rotation);
+                const float cs = std::abs(std::cos(d.angle)), sn = std::abs(std::sin(d.angle));
+                const float w = cs * d.box.w + sn * d.box.h, h = sn * d.box.w + cs * d.box.h;
+                if (const double v = s.fwd(t.value); v >= first && v <= last) {
+                    out.width = std::max(out.width, w);
+                    out.height = std::max(out.height, h);
+                }
+                out.blocks.push_back({std::move(d), w, h});
+            }
+            return out;
         }
 
         struct CellPrep {
@@ -67,7 +100,8 @@ namespace sextant {
             std::vector<Tick> xticks, yticks;
             // 2D only: minor tick positions.
             std::vector<double> xminor, yminor;
-            float max_ylabel_w = 0.0f;
+            TickBlocks xblocks, yblocks;
+            float max_ylabel_w = 0.0f, max_xlabel_h = 0.0f;
 
             // Axis line placement; add_furniture() needs it to know where labels reach.
             AxisPlacement xaxis, yaxis;
@@ -109,19 +143,21 @@ namespace sextant {
         CellPrep prepare(const RenderSnapshot& snap, const ResolvedLimits& limits) {
             CellPrep p;
             p.limits = limits;
-            p.xticks = ticks_for(snap.xticks_override, p.limits.xmin, p.limits.xmax, snap.xscale,
-                                 snap.xtick_format);
-            p.yticks = ticks_for(snap.yticks_override, p.limits.ymin, p.limits.ymax, snap.yscale,
-                                 snap.ytick_format);
-            const auto& sty = snap.axes_style;
-            p.xminor = minors_for(sty.minor_xticks, snap.xticks_override, p.limits.xmin, p.limits.xmax,
-                                  snap.xscale);
-            p.yminor = minors_for(sty.minor_yticks, snap.yticks_override, p.limits.ymin, p.limits.ymax,
-                                  snap.yscale);
-            p.max_ylabel_w = widest_label(p.yticks, snap.axes_style.font_path,
-                                          tick_look(snap.axes_style, TickAxis::Y).label_fontsize);
-
             const auto& st = snap.axes_style;
+            // Bound work and the stride arithmetic even for an INT_MAX request.
+            constexpr int max_target = 10000;
+            const int nx = std::min(snap.xtick_count, max_target), ny = std::min(snap.ytick_count, max_target);
+            p.xticks = ticks_for(snap.xticks_override, limits.xmin, limits.xmax, snap.xscale, snap.xtick_format, nx);
+            p.yticks = ticks_for(snap.yticks_override, limits.ymin, limits.ymax, snap.yscale, snap.ytick_format, ny);
+            p.xminor = minors_for(st.minor_xticks, snap.xticks_override, limits.xmin, limits.xmax, snap.xscale, nx);
+            p.yminor = minors_for(st.minor_yticks, snap.yticks_override, limits.ymin, limits.ymax, snap.yscale, ny);
+            const TickLook xk = tick_look(st, TickAxis::X), yk = tick_look(st, TickAxis::Y);
+            p.xblocks = tick_blocks(p.xticks, limits.xmin, limits.xmax, snap.xscale, st.font_path, xk);
+            p.yblocks = tick_blocks(p.yticks, limits.ymin, limits.ymax, snap.yscale, st.font_path, yk);
+            p.max_xlabel_h = p.xblocks.blocks.empty() ? tallest_label(p.xticks, st.font_path, xk.label_fontsize)
+                                                      : p.xblocks.height;
+            p.max_ylabel_w = p.yblocks.blocks.empty() ? widest_label(p.yticks, st.font_path, yk.label_fontsize)
+                                                      : p.yblocks.width;
             p.xaxis = place_axis(st.xaxis_y, st.origin_y, p.limits.ymin, p.limits.ymax, snap.yscale);
             p.yaxis = place_axis(st.yaxis_x, st.origin_x, p.limits.xmin, p.limits.xmax, snap.xscale);
             return p;
@@ -234,15 +270,13 @@ namespace sextant {
             const bool sx = ax && st.show_xticks, sy = ay && st.show_yticks;
             const bool xl = sx && prep.xlabels, yl = sy && prep.ylabels;
             const TickLook xk = tick_look(st, TickAxis::X), yk = tick_look(st, TickAxis::Y);
-            const float xlabel_lh = xl ? tallest_label(prep.xticks, st.font_path, xk.label_fontsize) : 0.0f;
-            const float ylabel_lh = yl ? tallest_label(prep.yticks, st.font_path, yk.label_fontsize) : 0.0f;
             const auto grow = [](float& to, float v) { to = std::max(to, v); };
 
             // The tick band goes on the side its labels fall. A hidden axis
             // (AxesStyle::show_xticks/show_yticks) has none, and hidden labels
             // (show_xtick_labels) leave the marks only.
             const float x_band = !sx ? 0.0f
-                                 : xl ? xk.length + kTickLabelGap + xlabel_lh
+                                 : xl ? xk.length + kTickLabelGap + prep.max_xlabel_h
                                       : xk.length;
             const float y_band = !sy ? 0.0f
                                  : yl ? yk.length + kTickLabelGap + prep.max_ylabel_w
@@ -264,12 +298,18 @@ namespace sextant {
             // End x labels are centred on the frame corners and hang half outside
             // (wherever the axis line is); likewise the outermost y labels at the
             // top and bottom edges.
-            if (xl && !prep.xticks.empty()) {
+            if (xl && !prep.xblocks.blocks.empty()) {
+                // Overrides need not be ordered. Allow for the widest block at either end.
+                grow(m.reach_l.fixed, prep.xblocks.width * 0.5f);
+                grow(m.reach_r.fixed, prep.xblocks.width * 0.5f);
+            } else if (xl && !prep.xticks.empty()) {
                 grow(m.reach_l.fixed, half_label_width(prep.xticks, 0, st.font_path, xk.label_fontsize));
                 grow(m.reach_r.fixed, half_label_width(prep.xticks, prep.xticks.size() - 1,
                                                        st.font_path, xk.label_fontsize));
             }
             if (yl) {
+                const float ylabel_lh = prep.yblocks.blocks.empty()
+                    ? tallest_label(prep.yticks, st.font_path, yk.label_fontsize) : prep.yblocks.height;
                 grow(m.reach_t.fixed, ylabel_lh * 0.5f);
                 grow(m.reach_b.fixed, ylabel_lh * 0.5f);
             }
@@ -1508,12 +1548,35 @@ namespace sextant {
             // face their axis.
             const TickLook xk = tick_look(st, TickAxis::X), yk = tick_look(st, TickAxis::Y);
             const float xoff = xk.length + kTickLabelGap;
-            const float label_lh = tallest_label(p.xticks, st.font_path, xk.label_fontsize);
             c.xlabel_top = c.xtick_dir > 0.0f
                                ? c.xaxis_y + xoff
-                               : c.xaxis_y - xoff - label_lh;
+                               : c.xaxis_y - xoff - p.max_xlabel_h;
             c.ylabel_x = c.yaxis_x + c.ytick_dir * (yk.length + kTickLabelGap);
             c.ylabel_align = c.ytick_dir > 0.0f ? HAlign::Left : HAlign::Right;
+
+            // Each block's near edge faces the marks; its centre follows its tick.
+            if (c.xaxis_on && st.show_xticks && c.xlabels && !p.xblocks.blocks.empty()) {
+                auto& labels = c.xblocks.emplace();
+                for (std::size_t i = 0; i < c.xticks.size(); ++i) {
+                    const float px = c.tr.to_px(c.xticks[i].value);
+                    if (!c.xtick_in_frame(px)) continue;
+                    const auto& block = p.xblocks.blocks[i];
+                    auto& d = labels.emplace_back(block.text);
+                    d.ax = px;
+                    d.ay = c.xaxis_y + c.xtick_dir * (xoff + block.h * 0.5f);
+                }
+            }
+            if (c.yaxis_on && st.show_yticks && c.ylabels && !p.yblocks.blocks.empty()) {
+                auto& labels = c.yblocks.emplace();
+                for (std::size_t i = 0; i < c.yticks.size(); ++i) {
+                    const float py = c.tr.to_py(c.yticks[i].value);
+                    if (!c.ytick_in_frame(py)) continue;
+                    const auto& block = p.yblocks.blocks[i];
+                    auto& d = labels.emplace_back(block.text);
+                    d.ax = c.ylabel_x + c.ytick_dir * block.w * 0.5f;
+                    d.ay = py;
+                }
+            }
 
             // Just outside the cell's furniture (cell_a), hugging the frame (a
             // twin's on its own axis' side).
@@ -1754,7 +1817,7 @@ namespace sextant {
         const bool due = refit_ || !measure_ || fsnap.layout_generation == 0
                          || fsnap.layout_generation != generation_ || fig_w != w_ || fig_h != h_
                          || !measure_fits(*measure_, fsnap);
-        if (!due) return layout_with(fsnap, prepare_all(fsnap), *measure_, fig_w, fig_h);
+        if (!due) return compute_figure_layout(fsnap, *measure_, fig_w, fig_h);
 
         auto fresh = std::make_shared<FigureMeasure>();
         FigureLayout out = compute_figure_layout(fsnap, fig_w, fig_h, fresh.get()); {

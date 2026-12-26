@@ -330,7 +330,7 @@ namespace sextant {
 
         // Share this axes' x (y) axis with `other`'s, as matplotlib's sharex():
         // the two, and every axes either already shares it with, then hold one
-        // set of x limits, margin and scale. This side takes `other`'s. A
+        // set of x limits, margin, tick count and scale. This side takes `other`'s. A
         // set_xlim(), set_xscale(), pan or zoom on any of them moves them all,
         // and automatic limits cover all their data. Tick positions, formats and
         // titles stay per axes. Inner tick labels hide by themselves (see
@@ -410,6 +410,7 @@ namespace sextant {
 
         Axes& grid(bool enable = true, GridOptions opts = {});
 
+        // Throws std::invalid_argument for a non-finite tick rotation.
         Axes& set_axes_style(AxesStyle opts = {});
 
         Axes& legend(LegendOptions opts = {});
@@ -422,6 +423,14 @@ namespace sextant {
 
         Axes& set_yticks(std::span<const double> positions,
                          std::vector<std::string> labels = {});
+
+        // Target number of automatic ticks (default 7) for the whole share
+        // group. Linear steps round to nice values; on Log and Symlog this
+        // controls thinning of decades, not an exact count. Explicit tick
+        // positions take precedence. Throws std::invalid_argument below 1.
+        Axes& set_xtick_count(int count);
+
+        Axes& set_ytick_count(int count);
 
         // printf's format for one double, used for every tick label this axes
         // makes: the generated ones, and set_xticks() positions given without a
@@ -444,7 +453,7 @@ namespace sextant {
 
         // Clear all plot objects and reset limits, margins and the color cycle.
         // A shared axis stays shared and keeps the group's limits and scale,
-        // but its margin resets for the whole group.
+        // but its margin and tick count reset for the whole group.
         Axes& cla();
 
         // ----------------------------------------------------------------

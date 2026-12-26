@@ -888,6 +888,10 @@ namespace sextant {
         std::optional<Color> xlabel_color, ylabel_color, zlabel_color;
         std::optional<float> xlabel_fontsize, ylabel_fontsize, zlabel_fontsize;
 
+        // Tick labels on 2D Axes only (ignored on Axes3D, Plane2D and PolarAxes).
+        // Finite degrees counter-clockwise; the rotated box stays centred on its tick.
+        float xtick_rotation = 0.0f, ytick_rotation = 0.0f;
+
         Color title_color = {0.15f, 0.15f, 0.15f, 1.0f};
         float title_fontsize = 18.0f;
         Color xtitle_color = {0.15f, 0.15f, 0.15f, 1.0f};

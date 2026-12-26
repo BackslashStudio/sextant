@@ -160,6 +160,13 @@ static std::string background_fill(const Color& c) {
     return s;
 }
 
+static std::string fill_opacity(const Color& c) {
+    if (c.a >= 1.0f) return {};
+    std::ostringstream o;
+    o << " fill-opacity=\"" << c.a << "\"";
+    return o.str();
+}
+
 static std::string rgb(const Color& c) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "rgb(%d,%d,%d)",
@@ -317,12 +324,14 @@ static void emit_grid(std::ostringstream& o, const SvgAxesData& d) {
     for (const auto& t : d.layout.xticks) {
         if (!gx) break;
         float px = d.layout.tr.to_px(t.value);
+        if (!d.layout.xtick_in_frame(px)) continue;
         o << "    <line x1=\"" << px << "\" y1=\"" << d.layout.frame.y
           <<         "\" x2=\"" << px << "\" y2=\"" << d.layout.frame.y + d.layout.frame.h << "\"/>\n";
     }
     for (const auto& t : d.layout.yticks) {
         if (!gy) break;
         float py = d.layout.tr.to_py(t.value);
+        if (!d.layout.ytick_in_frame(py)) continue;
         o << "    <line x1=\"" << d.layout.frame.x      << "\" y1=\"" << py
           <<         "\" x2=\"" << d.layout.frame.x + d.layout.frame.w << "\" y2=\"" << py << "\"/>\n";
     }
@@ -1362,9 +1371,11 @@ static void emit_interior_axes(std::ostringstream& o, const SvgAxesData& d) {
       << "\" stroke-width=\"" << st.spine_linewidth << "\"/>\n";
 }
 
+static void emit_texts(std::ostringstream& o, const std::vector<TextDraw>& texts, std::size_t idx);
+
 // Each axis in its own look (tick_look()); axes that look alike share one
 // group, marks and labels apart.
-static void emit_ticks_and_labels(std::ostringstream& o, const SvgAxesData& d) {
+static void emit_ticks_and_labels(std::ostringstream& o, const SvgAxesData& d, std::size_t idx) {
     const AxesStyle& st = d.axes_style;
     const TickLook xk = tick_look(st, TickAxis::X);
     const TickLook yk = tick_look(st, TickAxis::Y);
@@ -1381,6 +1392,7 @@ static void emit_ticks_and_labels(std::ostringstream& o, const SvgAxesData& d) {
         for (const auto& t : d.layout.xticks) {
             if (!st.show_xticks) break;
             float px = d.layout.tr.to_px(t.value);
+            if (!d.layout.xtick_in_frame(px)) continue;
             o << "    <line x1=\"" << px << "\" y1=\"" << xa
               <<        "\" x2=\"" << px << "\" y2=\"" << xa + d.layout.xtick_dir * xk.length << "\"/>\n";
         }
@@ -1389,6 +1401,7 @@ static void emit_ticks_and_labels(std::ostringstream& o, const SvgAxesData& d) {
         for (const auto& t : d.layout.yticks) {
             if (!st.show_yticks) break;
             float py = d.layout.tr.to_py(t.value);
+            if (!d.layout.ytick_in_frame(py)) continue;
             o << "    <line x1=\"" << ya + d.layout.ytick_dir * yk.length << "\" y1=\"" << py
               <<        "\" x2=\"" << ya << "\" y2=\"" << py << "\"/>\n";
         }
@@ -1432,26 +1445,30 @@ static void emit_ticks_and_labels(std::ostringstream& o, const SvgAxesData& d) {
 
     const auto open_labels = [&](const TickLook& k) {
         o << "  <g font-family=\"" << svg_font_family(st) << "\" font-size=\"" << k.label_fontsize
-          << "\" fill=\"" << rgb(k.label_color) << "\">\n";
+          << "\" fill=\"" << rgb(k.label_color) << "\"" << fill_opacity(k.label_color) << ">\n";
     };
     // Baseline offsets from the font's metrics (a label's own with math),
     // matching NanoVG's top-hung x labels and centred y labels.
     const std::string& fp = st.font_path;
     const auto x_labels = [&] {
+        if (d.layout.xblocks) return emit_texts(o, *d.layout.xblocks, idx);
         const float fsz = xk.label_fontsize;
         for (const auto& t : d.layout.xticks) {
             if (!st.show_xticks || !d.layout.xlabels) break;
             float px = d.layout.tr.to_px(t.value);
+            if (!d.layout.xtick_in_frame(px)) continue;
             emit_text(o, "    ", px, d.layout.xlabel_top + top_baseline_offset(fp, fsz, t.label), "middle", "",
                       t.label, fp, fsz);
         }
     };
     const auto y_labels = [&] {
+        if (d.layout.yblocks) return emit_texts(o, *d.layout.yblocks, idx);
         const float fsz = yk.label_fontsize;
         const char* y_anchor = d.layout.ylabel_align == HAlign::Left ? "start" : "end";
         for (const auto& t : d.layout.yticks) {
             if (!st.show_yticks || !d.layout.ylabels) break;
             float py = d.layout.tr.to_py(t.value);
+            if (!d.layout.ytick_in_frame(py)) continue;
             emit_text(o, "    ", d.layout.ylabel_x, py + middle_baseline_offset(fp, fsz, t.label), y_anchor, "",
                       t.label, fp, fsz);
         }
@@ -1504,10 +1521,9 @@ static void emit_titles(std::ostringstream& o, const SvgAxesData& d) {
     }
 }
 
-// Texts from the plan (positions, baselines and arrow already in pixels), in
-// render_frame()'s order: over the frame furniture, under the legend.
-static void emit_texts(std::ostringstream& o, const SvgAxesData& d, std::size_t idx) {
-    for (const TextDraw& t : d.texts) {
+// Texts from the plan (positions, baselines and arrow already in pixels).
+static void emit_texts(std::ostringstream& o, const std::vector<TextDraw>& texts, std::size_t idx) {
+    for (const TextDraw& t : texts) {
         const MathTextScope math(t.math, mathtext_font());
         o << (t.clip ? "  <g clip-path=\"url(#plotArea" + std::to_string(idx) + ")\">\n" : "  <g>\n");
         if (t.shaft.size() >= 4 && t.linewidth > 0.0f) {
@@ -2302,7 +2318,7 @@ static void emit_polar(std::ostringstream& o, const SvgAxesData& d, std::size_t 
         const std::string& fp = st.font_path;
         const auto labels = [&](const std::vector<PolarGridLine>& v, const TickLook& k) {
             o << "  <g font-family=\"" << svg_font_family(st) << "\" font-size=\"" << k.label_fontsize
-              << "\" fill=\"" << rgb(k.label_color) << "\">\n";
+              << "\" fill=\"" << rgb(k.label_color) << "\"" << fill_opacity(k.label_color) << ">\n";
             for (const PolarGridLine& g : v)
                 if (!g.label.empty())
                     emit_text(o, "    ", g.lx, g.ly + middle_baseline_offset(fp, k.label_fontsize, g.label),
@@ -2312,7 +2328,7 @@ static void emit_polar(std::ostringstream& o, const SvgAxesData& d, std::size_t 
         if (plan.tlabels && !plan.spokes.empty()) labels(plan.spokes, tick_look(st, TickAxis::X));
         if (plan.rlabels && !plan.rings.empty()) labels(plan.rings, tick_look(st, TickAxis::Y));
     }
-    emit_texts(o, d, idx);
+    emit_texts(o, d.texts, idx);
     emit_titles(o, d);
     emit_legend(o, d, idx);
     emit_colorbar(o, d, idx);
@@ -2327,7 +2343,7 @@ static void emit_one_axes(std::ostringstream& o, const SvgAxesData& d, std::size
         emit_box3d(o, d, idx);
         // The axes title uses the shared 2D path; axis titles are in the plan.
         emit_titles(o, d);
-        emit_texts(o, d, idx);
+        emit_texts(o, d.texts, idx);
         // Legend and colorbar, as in 2D.
         emit_legend(o, d, idx);
         emit_colorbar(o, d, idx);
@@ -2357,12 +2373,12 @@ static void emit_one_axes(std::ostringstream& o, const SvgAxesData& d, std::size
     for (const SvgAxesData* l : layers_of(d)) {
         if (!l->axis_on) continue;
         emit_grid(o, *l);
-        emit_ticks_and_labels(o, *l);
+        emit_ticks_and_labels(o, *l, idx);
         // After the grid, as in NanoVG: an interior axis line goes over the grid.
         emit_interior_axes(o, *l);
     }
     for (const SvgAxesData* l : layers_of(d)) emit_titles(o, *l);
-    for (const SvgAxesData* l : layers_of(d)) emit_texts(o, *l, idx);
+    for (const SvgAxesData* l : layers_of(d)) emit_texts(o, l->texts, idx);
     emit_legend(o, d, idx);
     emit_colorbar(o, d, idx);
 }

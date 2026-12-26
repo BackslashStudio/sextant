@@ -46,11 +46,10 @@ std::vector<std::string> split_lines(const std::string& s) {
     }
 }
 
-// Lays out the lines and the box of `p` against anchor (ax, ay); returns the
+// Lays out the lines and the box against anchor (ax, ay); returns the
 // rectangle the arrow leaves from, relative to the anchor (the box when there
 // is one, else the lines' extent).
-PlotRect lay_out_block(const TextPlot& p, float ax, float ay, TextDraw& d) {
-    const TextOptions& o = p.opts.text;
+PlotRect lay_out_block(const std::string& text, const TextOptions& o, float ax, float ay, TextDraw& d) {
     d.ax = ax + o.dx;
     d.ay = ay - o.dy;
     d.angle = -o.rotation * kDegToRad;
@@ -61,13 +60,13 @@ PlotRect lay_out_block(const TextPlot& p, float ax, float ay, TextDraw& d) {
     d.clip = o.clip_to_frame;
     d.math = mathtext_on() && o.parse_math;
 
-    if (p.content.text.empty() || !(o.fontsize > 0.0f)) return {0.0f, 0.0f, 0.0f, 0.0f};
+    if (text.empty() || !(o.fontsize > 0.0f)) return {0.0f, 0.0f, 0.0f, 0.0f};
 
     const MathTextScope math(d.math, mathtext_font());
     // Each line is parsed on its own, so a math span never crosses a newline. The
     // block reaches from the first line's top to the last line's bottom (a
     // line's own extent when it has math).
-    const std::vector<std::string> lines = split_lines(p.content.text);
+    const std::vector<std::string> lines = split_lines(text);
     const float ascent = label_vmetrics(o.font_path, o.fontsize, lines.front()).ascent;
     const float descent = label_vmetrics(o.font_path, o.fontsize, lines.back()).descent;
     const float adv = std::max(0.0f, o.linespacing) * o.fontsize;
@@ -113,6 +112,10 @@ PlotRect lay_out_block(const TextPlot& p, float ax, float ay, TextDraw& d) {
     d.has_box = d.fill.a > 0.0f || (d.edge_width > 0.0f && d.edge.a > 0.0f);
     d.box = padded;
     return d.has_box ? padded : block;
+}
+
+PlotRect lay_out_block(const TextPlot& p, float ax, float ay, TextDraw& d) {
+    return lay_out_block(p.content.text, p.opts.text, ax, ay, d);
 }
 
 // ---- The arrow --------------------------------------------------------------
@@ -254,6 +257,14 @@ void plan_arrow(const TextPlot& p, const PlotRect& from, Px target, TextDraw& d)
 }
 
 } // namespace
+
+TextDraw plan_tick_label(const std::string& label, const std::string& font_path, float size, Color color, float degrees) {
+    TextOptions opts{.fontsize = size, .color = color, .font_path = font_path,
+                     .ha = HAlign::Center, .va = VAlign::Center, .rotation = std::fmod(degrees, 360.0f), .pad = 0.0f};
+    TextDraw d;
+    lay_out_block(label, opts, 0.0f, 0.0f, d);
+    return d;
+}
 
 std::vector<TextDraw> plan_texts(const std::vector<TextPlot>& texts, const CoordTransform& tr,
                                  const PlotRect& frame) {

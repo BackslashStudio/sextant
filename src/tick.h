@@ -6,6 +6,8 @@
 #include <vector>
 
 namespace sextant {
+    inline constexpr int kDefaultTickCount = 7;
+
     struct Tick {
         double value;
         std::string label;

@@ -629,17 +629,26 @@ namespace sextant {
         return nice * std::pow(10.0, exp);
     }
 
+    // The step between ticks on [lo, hi]. A step rounded up past the span may have
+    // no multiple in view (target 1 on 1..9 gives 10): the next target then.
+    inline double tick_step(double lo, double hi, int target) {
+        const double step = nice_step((hi - lo) / target);
+        if (target > 1 || !(step > 0.0) || !std::isfinite(step)) return step;
+        const double first = std::ceil(lo / step) * step;  // as generate_ticks()
+        return first > hi ? nice_step((hi - lo) / 2.0) : step;
+    }
+
     // `lo` is the axis end drawn first (left, bottom). A reversed axis (lo > hi,
     // set_ylim(hi, lo)) gets the same ticks in reverse, so ticks[0] stays the
     // one at the `lo` end, as the layout measures the end labels.
-    inline std::vector<Tick> generate_ticks(double lo, double hi, int target = 7) {
+    inline std::vector<Tick> generate_ticks(double lo, double hi, int target = kDefaultTickCount) {
         if (lo > hi) {
             std::vector<Tick> ticks = generate_ticks(hi, lo, target);
             std::reverse(ticks.begin(), ticks.end());
             return ticks;
         }
         if (lo >= hi) return {};
-        const double step = nice_step((hi - lo) / target);
+        const double step = tick_step(lo, hi, target);
         if (!(step > 0.0) || !std::isfinite(step)) return {};
         const double first = std::ceil(lo / step) * step;
         std::vector<Tick> ticks;

@@ -162,11 +162,11 @@ void copy_axis_fields(AxesStyle& to, const AxesStyle& from, bool x) {
     if (x)
         copy_fields(to, from, &S::show_xticks, &S::show_xtick_labels, &S::minor_xticks, &S::xtick_color,
                     &S::xtick_length, &S::xtick_linewidth, &S::minor_xtick_length, &S::xlabel_color,
-                    &S::xlabel_fontsize, &S::xtitle_color, &S::xtitle_fontsize);
+                    &S::xlabel_fontsize, &S::xtick_rotation, &S::xtitle_color, &S::xtitle_fontsize);
     else
         copy_fields(to, from, &S::show_yticks, &S::show_ytick_labels, &S::minor_yticks, &S::ytick_color,
                     &S::ytick_length, &S::ytick_linewidth, &S::minor_ytick_length, &S::ylabel_color,
-                    &S::ylabel_fontsize, &S::ytitle_color, &S::ytitle_fontsize);
+                    &S::ylabel_fontsize, &S::ytick_rotation, &S::ytitle_color, &S::ytitle_fontsize);
 }
 } // namespace
 
@@ -1141,6 +1141,8 @@ Axes& Axes::grid(bool enable, GridOptions opts) {
     d->style_stamps.grid = next_snapshot_generation(); return *this;
 }
 Axes& Axes::set_axes_style(AxesStyle opts) {
+    if (!std::isfinite(opts.xtick_rotation) || !std::isfinite(opts.ytick_rotation))
+        throw std::invalid_argument("set_axes_style: tick rotations must be finite");
     if (d->host) { d->set_twin_style(opts); return *this; }
     d->axes_style = std::move(opts);
     d->style_stamps.style = next_snapshot_generation(); return *this;
@@ -1170,6 +1172,18 @@ Axes& Axes::set_yticks(std::span<const double> pos, std::vector<std::string> lab
     if (pos.empty()) a.yticks_override.reset();
     else             a.yticks_override = make_tick_override(pos, std::move(labels));
     a.stamp_ticks(false);
+    return *this;
+}
+Axes& Axes::set_xtick_count(int count) {
+    if (count < 1) throw std::invalid_argument("set_xtick_count: count must be positive");
+    d->xtick_count = count;
+    d->sync_shared_x();
+    return *this;
+}
+Axes& Axes::set_ytick_count(int count) {
+    if (count < 1) throw std::invalid_argument("set_ytick_count: count must be positive");
+    d->ytick_count = count;
+    d->sync_shared_y();
     return *this;
 }
 Axes& Axes::set_xtick_format(std::string_view fmt) {
@@ -1226,9 +1240,9 @@ Axes& Axes::cla() {
     d->twin_defaults();
     d->adopt_shared_x();
     d->adopt_shared_y();
-    // Unlike the limits and scale, the margins reset for the whole group.
-    if (d->xshare) set_xmargin(kAutoScalePad);
-    if (d->yshare) set_ymargin(kAutoScalePad);
+    // Unlike the limits and scale, margins and tick counts reset for the whole group.
+    if (d->xshare) set_xmargin(kAutoScalePad).set_xtick_count(kDefaultTickCount);
+    if (d->yshare) set_ymargin(kAutoScalePad).set_ytick_count(kDefaultTickCount);
     // A shared axis keeps one ticks stamp with its group: a new one for all,
     // so a panel scale made before the reset lands on no member.
     if (d->xshare) d->stamp_ticks(true);

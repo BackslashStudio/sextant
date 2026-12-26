@@ -1306,13 +1306,14 @@ struct RenderSnapshot {
     double xmin = 0, xmax = 1, ymin = 0, ymax = 1;
     bool   xlim_auto = true, ylim_auto = true;
     double xmargin = kAutoScalePad, ymargin = kAutoScalePad;
+    int xtick_count = kDefaultTickCount, ytick_count = kDefaultTickCount;
     LimitStamps limit_stamps;
     StyleStamps style_stamps;
 
     // Axes::set_xscale()/set_yscale(); a plane's sheet keeps Linear.
     AxisScale xscale, yscale;
     // Axes::sharex()/sharey(): the share group's id, 0 = not shared. Members
-    // hold the same limits, stamp, margin and scale (copy_shared_x/y()).
+    // hold the same limits, stamp, margin, tick count and scale (copy_shared_x/y()).
     unsigned long long xshare = 0, yshare = 0;
     // Axes::set_xtick_format()/set_ytick_format(); empty = the scale's default.
     std::string xtick_format, ytick_format;
@@ -1387,6 +1388,7 @@ void copy_shared_x(D& d, const S& s) {
     d.xmin = s.xmin; d.xmax = s.xmax; d.xlim_auto = s.xlim_auto;
     d.limit_stamps.x = s.limit_stamps.x;
     d.xmargin = s.xmargin;
+    d.xtick_count = s.xtick_count;
     d.xscale = s.xscale;
 }
 template <class D, class S>
@@ -1394,6 +1396,7 @@ void copy_shared_y(D& d, const S& s) {
     d.ymin = s.ymin; d.ymax = s.ymax; d.ylim_auto = s.ylim_auto;
     d.limit_stamps.y = s.limit_stamps.y;
     d.ymargin = s.ymargin;
+    d.ytick_count = s.ytick_count;
     d.yscale = s.yscale;
 }
 

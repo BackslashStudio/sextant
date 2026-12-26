@@ -132,6 +132,7 @@ namespace sextant {
                      F(ztick_length) F(xtick_linewidth) F(ytick_linewidth) F(ztick_linewidth)
                      F(minor_xtick_length) F(minor_ytick_length) F(minor_ztick_length) F(xlabel_color) F(ylabel_color)
                      F(zlabel_color) F(xlabel_fontsize) F(ylabel_fontsize) F(zlabel_fontsize)
+                     F(xtick_rotation) F(ytick_rotation)
                      F(title_color) F(title_fontsize) F(xtitle_color) F(xtitle_fontsize)
                      F(ytitle_color) F(ytitle_fontsize) F(ztitle_color) F(ztitle_fontsize)
                      F(font_path))

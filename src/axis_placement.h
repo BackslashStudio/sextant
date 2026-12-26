@@ -46,8 +46,8 @@ namespace sextant {
             }
         }
         // A degenerate range leaves both flags false (Low).
-        a.interior = a.pos > lo && a.pos < hi;
-        a.high = hi > lo && !a.interior && a.pos >= hi;
+        a.interior = a.pos > std::min(lo, hi) && a.pos < std::max(lo, hi);
+        a.high = lo != hi && !a.interior && a.pos == hi;
         return a;
     }
 

@@ -158,7 +158,20 @@ struct Obj {
         keep_data(fresh, cur);
         if constexpr (std::is_same_v<T, Plane2DOptions>)
             if (c->find("zorder")) fresh.zorder = cur.zorder;
+        if constexpr (std::is_same_v<T, AxesStyle>) {
+            if (c->find("xtick_rotation")) fresh.xtick_rotation = cur.xtick_rotation;
+            if (c->find("ytick_rotation")) fresh.ytick_rotation = cur.ytick_rotation;
+        }
         read_opts(*c, fresh, is, sub(k));
+        if constexpr (std::is_same_v<T, AxesStyle>) {
+            for (auto [key, member] : {std::pair{"xtick_rotation", &AxesStyle::xtick_rotation},
+                                      std::pair{"ytick_rotation", &AxesStyle::ytick_rotation}}) {
+                if (!std::isfinite(fresh.*member)) {
+                    is.add(join(sub(k), key) + ": expected a finite number");
+                    fresh.*member = cur.*member;
+                }
+            }
+        }
         dst = std::move(fresh);
     }
 

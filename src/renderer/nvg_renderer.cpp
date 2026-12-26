@@ -606,7 +606,7 @@ namespace sextant {
             }
 
             // Label
-            if (font_ != -1 && style.show_xticks && cell.xlabels) {
+            if (font_ != -1 && style.show_xticks && cell.xlabels && !cell.xblocks) {
                 label(px, cell.xlabel_top, NVG_ALIGN_CENTER | NVG_ALIGN_TOP, t.label,
                       style.font_path, xk.label_fontsize);
             }
@@ -618,7 +618,7 @@ namespace sextant {
         label_fill(yk);
         for (const auto& t: yticks) {
             const float py = cell.tr.to_py(t.value);
-            if (py < r.y || py > r.y + r.h) continue;
+            if (!cell.ytick_in_frame(py)) continue;
 
             // Tick mark
             if (style.show_yticks) {
@@ -639,12 +639,15 @@ namespace sextant {
             }
 
             // Label
-            if (font_ != -1 && style.show_yticks && cell.ylabels) {
+            if (font_ != -1 && style.show_yticks && cell.ylabels && !cell.yblocks) {
                 const int halign = cell.ylabel_align == HAlign::Left ? NVG_ALIGN_LEFT : NVG_ALIGN_RIGHT;
                 label(cell.ylabel_x, py, halign | NVG_ALIGN_MIDDLE, t.label, style.font_path,
                       yk.label_fontsize);
             }
         }
+
+        if (cell.xblocks) draw_texts(*cell.xblocks, r);
+        if (cell.yblocks) draw_texts(*cell.yblocks, r);
 
         // An interior axis line gets its own stroke, over the grid lines.
         const bool xi = cell.xaxis_interior && cell.xaxis_on, yi = cell.yaxis_interior && cell.yaxis_on;

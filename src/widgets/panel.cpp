@@ -217,6 +217,17 @@ bool tick_look_table(AxesStyle& s, int axes, int locked, bool minor, bool is3d, 
     }
     color_row(label);
     float_row(size);
+    if (!is3d && !polar) {
+        start("Rotation");
+        ImGui::TableNextColumn(); // No shared setting.
+        for (int a = 0; a < 2; ++a) {
+            cell(a);
+            float& angle = a == 0 ? s.xtick_rotation : s.ytick_rotation;
+            changed |= drag_float("##angle", &angle, -360.0f, 360.0f, 0.5f, "%.1f deg");
+            end_cell();
+        }
+        ImGui::PopID();
+    }
     ImGui::EndTable();
     return changed;
 }

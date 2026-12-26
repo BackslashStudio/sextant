@@ -62,6 +62,7 @@ struct Axes::Impl {
     bool   xlim_auto = true;
     bool   ylim_auto = true;
     double xmargin = kAutoScalePad, ymargin = kAutoScalePad;
+    int xtick_count = kDefaultTickCount, ytick_count = kDefaultTickCount;
     LimitStamps limit_stamps;
     StyleStamps style_stamps;
 
@@ -191,6 +192,7 @@ struct Axes::Impl {
         s.xmin = xmin; s.xmax = xmax; s.ymin = ymin; s.ymax = ymax;
         s.xlim_auto = xlim_auto; s.ylim_auto = ylim_auto;
         s.xmargin = xmargin; s.ymargin = ymargin;
+        s.xtick_count = xtick_count; s.ytick_count = ytick_count;
         s.limit_stamps = limit_stamps;
         s.style_stamps = style_stamps;
         s.xscale = xscale; s.yscale = yscale;

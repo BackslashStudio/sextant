@@ -98,14 +98,14 @@ namespace lt {
                 std::map<std::string, std::string> m;
                 for (const char* n : {"tick_color", "tick_length", "tick_linewidth", "minor_tick_length",
                                       "label_color", "label_fontsize", "font_path", "show_yticks",
-                                      "show_ytick_labels", "minor_yticks", "ytick_color", "ytick_length",
+                                      "show_ytick_labels", "minor_yticks", "ytick_color", "ytick_length", "ytick_rotation",
                                       "ytick_linewidth", "minor_ytick_length", "ylabel_color", "ylabel_fontsize",
                                       "ytitle_color", "ytitle_fontsize", "spines.right.on", "spines.right.color"})
                     m[n] = "twin";
                 for (const char* n : {"background", "spine_color", "spine_linewidth", "frame_margin", "title_color",
                                       "title_fontsize", "show_xticks", "show_xtick_labels", "minor_xticks", "xtick_color",
                                       "xtick_length", "xtick_linewidth", "minor_xtick_length", "xlabel_color",
-                                      "xlabel_fontsize", "xtitle_color", "xtitle_fontsize"})
+                                      "xlabel_fontsize", "xtitle_color", "xtitle_fontsize", "xtick_rotation"})
                     m[n] = "host";
                 for (const char* n : {"xaxis_y", "xaxis_z", "yaxis_x", "yaxis_z", "zaxis_x", "zaxis_y", "origin_x",
                                       "origin_y", "origin_z", "show_zticks", "ztick_color", "ztick_length",

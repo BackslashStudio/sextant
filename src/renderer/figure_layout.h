@@ -1,6 +1,7 @@
 #pragma once
 #include "plot_rect.h"
 #include "polar_layout.h"
+#include "text_plan.h"
 #include "../coord_transform.h"
 #include "../coord_transform3d.h"
 #include "../plot_objects.h"
@@ -297,6 +298,16 @@ namespace sextant {
         // 2D: whether each axis draws its tick labels, resolved
         // (AxesStyle::show_xtick_labels against the share groups).
         bool xlabels = true, ylabels = true;
+        // Rotated or multiline tick labels replace the simple one-line anchors.
+        std::optional<std::vector<TextDraw>> xblocks, yblocks;
+
+        // Compare against the same endpoints as to_py(): (y + h) - h can
+        // round just above the top edge when a rotated end label sets y.
+        bool xtick_in_frame(float px) const { return px >= frame.x && px <= frame.x + frame.w; }
+        bool ytick_in_frame(float py) const {
+            const float bottom = frame.y + frame.h;
+            return py >= bottom - frame.h && py <= bottom;
+        }
         // 2D: whether each axis draws its grid lines (a twin's shared axis doesn't).
         bool xgrid = true, ygrid = true;
 

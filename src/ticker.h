@@ -181,14 +181,14 @@ namespace sextant {
         // AutoMinorLocator: 5 divisions of a 1 or 5 step, 4 of a 2 or 2.5.
         inline std::vector<double> linear_minors(double lo, double hi, int target) {
             if (!(lo < hi)) return {};
-            const double step = nice_step((hi - lo) / target);
+            const double step = tick_step(lo, hi, target);
             if (!(step > 0.0) || !std::isfinite(step)) return {};
             const double m = step / std::pow(10.0, std::floor(std::log10(step)));
             const int ndivs = (std::fabs(m - 2.0) < 1e-6 || std::fabs(m - 2.5) < 1e-6) ? 4 : 5;
             const double ms = step / ndivs;
             std::vector<double> out;
             const double k0 = std::ceil(lo / ms - 1e-9), k1 = std::floor(hi / ms + 1e-9);
-            if (k1 - k0 > 10000.0) return {};
+            if (k1 - k0 > 100000.0) return {};  // past any count layout asks for
             // Past 2^53 a double no longer advances by 1: the loop would not end.
             if (std::max(std::fabs(k0), std::fabs(k1)) >= 9007199254740992.0) return {};
             for (double k = k0; k <= k1; k += 1.0) {
@@ -230,7 +230,7 @@ namespace sextant {
     // generate_ticks()). `fmt` empty = the scale's default labels: "%g" on
     // linear, powers ("$10^{3}$", "%g" with math off) on log and symlog.
     inline std::vector<Tick> scale_ticks(double lo, double hi, const AxisScale& s, const std::string& fmt,
-                                         bool math, int target = 7) {
+                                         bool math, int target = kDefaultTickCount) {
         if (s.linear()) {
             if (fmt.empty()) return generate_ticks(lo, hi, target);
             return ticker_detail::linear_majors(lo, hi, target, fmt);
@@ -265,7 +265,7 @@ namespace sextant {
     // drawn, so a linear axis has no step to subdivide and gets none; a log or
     // symlog axis keeps its per-decade minors.
     inline std::vector<double> scale_minor_ticks(double lo, double hi, const AxisScale& s,
-                                                 bool explicit_majors, int target = 7) {
+                                                 bool explicit_majors, int target = kDefaultTickCount) {
         if (lo > hi) std::swap(lo, hi);
         if (!(lo < hi)) return {};
         std::vector<double> out;
