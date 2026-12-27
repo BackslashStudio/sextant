@@ -1,5 +1,4 @@
-// Returning individual limits to automatic, including across a pan, and
-// 2D margins, tick targets and rotations. Part of sextant_layout_test.
+// Per-axis autoscaling across pans; 2D margins, tick counts and label rotation.
 #include "layout_test.h"
 #include "figure_impl.h"
 #include "axis_placement.h"

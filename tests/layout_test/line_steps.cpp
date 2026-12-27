@@ -297,8 +297,7 @@ namespace lt {
                   base + ", " + std::to_string(runs) + " polylines)");
         }
 
-        // The raster strokes the same runs: every segment of a gapped line up
-        // to the gap, whatever the run lengths, and dashes after it too.
+        // Check raster segments up to each gap and dashes after it.
         {
             const double nan = std::numeric_limits<double>::quiet_NaN();
             const double inf = std::numeric_limits<double>::infinity();
@@ -346,7 +345,7 @@ namespace lt {
                           std::string("line gaps: every segment beside a gap is drawn (") + c.name +
                           (ls == LineStyle::Solid ? ", solid, " : ", dashed, ") + std::to_string(missing) + " of " +
                           std::to_string(segments) + " missing)");
-                    // Nothing across a gap: halfway from its last point before to its first after.
+                    // Probe halfway across the gap for a stray segment.
                     int bridged = 0, gaps = 0;
                     const auto good = [&](std::size_t i) { return std::isfinite(c.x[i] + c.y[i]); };
                     for (std::size_t i = 0; i + 1 < n; ++i) {
@@ -359,7 +358,7 @@ namespace lt {
                     check(gaps > 0 && bridged == 0, std::string("line gaps: no ink across a gap (") + c.name + ")");
                 }
 
-            // The dash pattern after a gap is that of the same run drawn alone, and a loop's runs over the seam.
+            // Dashes restart after a gap but continue across a loop's seam.
             const auto draw = [&](const char* file, const std::vector<double>& x, const std::vector<double>& y, bool loop) {
                 LinePlot lp = stairs(DrawStyle::Default, LineStyle::Dashed);
                 lp.x = x;

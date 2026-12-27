@@ -59,11 +59,10 @@ void whisker_segments(double cx, double cy, double lo_end, double hi_end,
     cap(hi_end);
 }
 
-// Emit 2D error bars in pixels (GL and SVG) or in a plane's scale space.
-// Project the ends separately: data offsets need not be symmetric on screen.
-// `ux` and `uy` are frame units per pixel. The cross stroke is independent of
-// the outline so even a box with coincident quartiles can show its median, and
-// comes after every point's other shapes, so that no box covers a line.
+// Project each end separately: offsets can become asymmetric in pixels
+// (GL and SVG) or plane scale space. `ux` and `uy` are frame units per pixel.
+// Draw cross strokes independently and last so medians stay visible even
+// with coincident quartiles or overlapping boxes.
 template <class T, class ProjectX, class ProjectY, class Seg, class Box, class Cross>
 void error_bar_shapes(const CowVec<double>& xs, const CowVec<double>& ys,
                       const ErrorBarStore& err, const ErrorBarOptions& style,

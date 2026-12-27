@@ -92,12 +92,9 @@ struct StrokePath {
     }
 };
 
-// A StrokePath's vertices in the order the raster's buffer holds them. The
-// stroke shader takes a segment's joints from the vertices before and after it,
-// so a gap (non-finite points) is written as the run's last point again, one
-// kGap, and the next run's first point twice: both runs then end square.
-// Non-finite points at either end of the path are dropped. A looped path with
-// a gap starts after it and stays open, so the closing segment is inside a run.
+// Raster vertex order. The shader reads adjacent vertices for joins, so
+// duplicate both endpoints around each kGap for square ends. Drop leading
+// and trailing gaps. Open a loop after a gap to keep its closing segment.
 class StrokeVertices {
 public:
     static constexpr std::size_t kGap = static_cast<std::size_t>(-1);
