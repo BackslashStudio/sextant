@@ -1,5 +1,5 @@
 // Statistics drawn through public plotting calls: bin membership,
-// normalisation and the empirical CDF, checked on the objects they add.
+// normalisation, empirical CDF and box plots, checked on the objects they add.
 #include "layout_test.h"
 #include "figure_impl.h"
 #include "heatmap_tri_geometry.h"
@@ -392,6 +392,210 @@ namespace lt {
             check(both(0), "hist_hex: no seams between adjacent zero bins in PNG and SVG");
         }
 
+        template<class Sheet>
+        void remove_parts(Sheet& sheet, const BoxWhiskerParts& parts) {
+            for (const auto* ids : {&parts.boxes, &parts.outliers, &parts.means})
+                for (ObjectId id : *ids) check(sheet.remove(id), "box_whisker: each id removes its object");
+            check(!sheet.scatter_count(), "box_whisker: no unreported objects");
+        }
+
+        void box_numbers() {
+            auto f = Figure::create();
+            auto a = f->add_subplot(1, 1, 1);
+            a->set_color_cycle({Color::Black, Color::White, Color::Red, Color::Green});
+            // matplotlib 3.11.2 cbook.boxplot_stats on each finite sample.
+            const std::vector<V> groups{{9, 1, missing, 4, 2}, {20, 1, 3, 2, 2, 4, -10, inf}, {},
+                                        {2, 2, 2, 2, 7}, {5, -inf}, {-3, -3, -3}};
+            const auto parts = box_whisker(*a, groups, {.means = true, .name = "samples"});
+            check(parts.boxes.size() == 1 && parts.outliers.size() == 1 && parts.means.size() == 1,
+                  "box_whisker: one scatter each for boxes, outliers and means");
+            const auto d = a->scatter_data(0);
+            const auto e = a->scatter_errorbar(0);
+            check(d.y.size() == 6 && std::isnan(d.y[2]) && close_to(e.x_box_lo, V(6, .25)) &&
+                      close_to(e.x_box_hi, V(6, .25)) && e.x_cap_lo.empty() && e.x_cap_hi.empty(),
+                  "box_whisker: empty row kept, automatic width capped at 0.5");
+            V pos, lo, q1, med, q3, hi;
+            for (std::size_t i = 0; i < d.y.size(); ++i) {
+                if (i == 2) continue;
+                pos.push_back(d.x[i]);
+                lo.push_back(d.y[i] - e.y_cap_lo.at(i));
+                q1.push_back(d.y[i] - e.y_box_lo.at(i));
+                med.push_back(d.y[i]);
+                q3.push_back(d.y[i] + e.y_box_hi.at(i));
+                hi.push_back(d.y[i] + e.y_cap_hi.at(i));
+            }
+            check(close_to(pos, {1, 2, 4, 5, 6}) && close_to(lo, {1, 1, 2, 5, -3}) &&
+                      close_to(q1, {1.75, 1.5, 2, 5, -3}) && close_to(med, {3, 2, 2, 5, -3}) &&
+                      close_to(q3, {5.25, 3.5, 2, 5, -3}) && close_to(hi, {9, 4, 2, 5, -3}),
+                  "box_whisker: even and odd samples, ties, singleton, all equal and non-finite values");
+            check(close_to(a->scatter_data(1).x, {2, 2, 4}) && close_to(a->scatter_data(1).y, {-10, 20, 7}) &&
+                      close_to(a->scatter_data(2).x, pos) && close_to(a->scatter_data(2).y, {4, 22./7, 3, 5, -3}),
+                  "box_whisker: both tails, zero IQR and means including outliers");
+            const auto style = a->scatter_options(0);
+            const auto snap = detail::FigureAccess::impl(*f).build_figure_snapshot();
+            check(style.marker == MarkerStyle::None && style.errorbar.whisker_from_box && style.errorbar.box_line > 0 &&
+                      style.hint_labels.at(0).find("Q1=1.75") != std::string::npos &&
+                      style.hint_labels.at(0).find("Q3=5.25") != std::string::npos && style.name == "samples" &&
+                      collect_legend_entries(*snap.axes[0].snap2d()).size() == 1,
+                  "box_whisker: markerless median, quartile hints and one key");
+            a->line(V{1, 2}, V{1, 2});
+            check(style.color->r < .01f && a->scatter_options(1).color->r < .01f &&
+                      a->scatter_options(2).color->r < .01f && a->line_options(0).color->r > .99f,
+                  "box_whisker: all parts share one cycle step");
+            remove_parts(*a, parts);
+        }
+
+        void box_groups() {
+            auto f = Figure::create();
+            auto a = f->add_subplot(1, 2, 1);
+            a->set_color_cycle({Color::Red, Color::Black, Color::White, Color::Green});
+            const auto parts = box_whisker(*a, {{}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {9, 1, 4, 2}},
+                {.positions = {-50, 4, 7}, .widths = {1, 2, 4}, .orientation = Orientation::Horizontal,
+                 .whis_percentiles = Range{10, 90}, .capsize = 9, .means = true, .mean_marker = MarkerStyle::Square,
+                 .colors = {Color::White, Color::Black, Color::White}, .median_color = Color::Red,
+                 .median_linewidth = 3, .linewidth = 2, .box_alpha = .5f, .name = "rows", .zorder = -3});
+            check(parts.boxes.size() == 3 && parts.outliers.size() == 2 && parts.means.size() == 2 &&
+                      std::isnan(a->scatter_data(0).x.at(0)) && close_to(a->scatter_data(1).y, {4}) &&
+                      close_to(a->scatter_data(1).x, {5.5}), "box_whisker: grouped braces, empty first group and horizontal median");
+            const auto e = a->scatter_errorbar(1), last = a->scatter_errorbar(2);
+            check(close_to(e.y_box_lo, {1}) && close_to(e.y_box_hi, {1}) && close_to(e.x_cap_lo, {3.5}) &&
+                      close_to(e.x_cap_hi, {3.5}) && close_to(e.x_box_lo, {2.25}) && close_to(e.x_box_hi, {2.25}) &&
+                      close_to(last.y_box_hi, {2}) && close_to(last.x_cap_lo, {1.25}) && close_to(last.x_cap_hi, {2.25}),
+                  "box_whisker: percentiles snap to observations but not inside the quartiles");
+            const auto s = a->scatter_options(0);
+            const auto snap = detail::FigureAccess::impl(*f).build_figure_snapshot();
+            check(s.name == "rows" && s.color->r > .99f && near_px(s.errorbar.capsize, 9) &&
+                      near_px(s.errorbar.box_line, 3) && near_px(s.errorbar.linewidth, 2) && near_px(s.errorbar.box_alpha, .5) &&
+                      s.errorbar.box_line_color && near_px(s.errorbar.box_line_color->r, Color::Red.r) &&
+                      collect_legend_entries(*snap.axes[0].snap2d()).size() == 1,
+                  "box_whisker: style and a single key even for a leading gap");
+            for (std::size_t i = 1; i < a->scatter_count(); ++i) {
+                const auto o = a->scatter_options(i);
+                check(o.name.empty() && o.zorder == -3 && near_px(o.color->r, a->scatter_data(i).y[0] < 5 ? 0.f : 1.f),
+                      "box_whisker: all parts follow their group color and order");
+            }
+            a->set_xscale(Scale::Log).set_yscale(Scale::Log).set_xmargin(0).set_ymargin(0);
+            check(close_to({a->xlim().lo, a->xlim().hi, a->ylim().lo, a->ylim().hi}, {1, 10, 3, 9}),
+                  "box_whisker: log limits include outliers and unequal widths");
+            remove_parts(*a, parts);
+            a->scatter(V{1}, V{2});
+            check(a->scatter_options(0).color->r < .01f, "box_whisker: custom colors still consume one cycle step");
+            auto p = f->add_subplot3d(1, 2, 2)->plane(PlaneOrientation::XY, 0);
+            const auto plane = box_whisker(*p, {9, 1, 4, 2}, {.whis = 0., .outlier_marker = MarkerStyle::Plus,
+                .outlier_color = Color::White, .means = true, .mean_color = Color::Black, .visible = false});
+            check(close_to(p->scatter_errorbar(0).x_box_lo, {.075}) && close_to(p->scatter_data(1).y, {1, 9}) &&
+                      p->scatter_options(1).marker == MarkerStyle::Plus && p->scatter_options(1).color->r > .99f &&
+                      p->scatter_options(2).color->r < .01f && !p->scatter_options(0).visible &&
+                      !p->scatter_options(1).visible && !p->scatter_options(2).visible,
+                  "plane box_whisker: flat braces, zero factor, marker overrides and visibility");
+            remove_parts(*p, plane);
+            box_whisker(*p, {{1}, {2}});
+            check(close_to(p->scatter_data(0).y, {1, 2}), "box_whisker: braced singleton groups are not one sample");
+        }
+
+        void box_picture() {
+            auto f = Figure::create();
+            auto a = f->add_subplot(1, 1, 1);
+            a->set_xscale(Scale::Log).set_xlim(20, 1).set_ylim(0, -4);
+            f->savefig_png("box_control.png", {}, 400, 300);
+            const auto control = f->render_svg({}, 400, 300).svg;
+            const auto parts = box_whisker(*a, {{1, 2, 4, missing, 8, 16}, {}},
+                {.positions = {-2, 0}, .orientation = Orientation::Horizontal, .colors = {Color::Black, Color::Red}});
+            f->savefig_png("box_groups.png", {}, 400, 300);
+            const auto svg = f->render_svg({}, 400, 300).svg;
+            check(!same_picture("box_groups.png", "box_control.png") && svg != control, "box_whisker: the boxes draw something");
+            // Q1, median, Q3 = 2, 4, 8; whiskers at 1 and 16. The empty
+            // group counts in the position span (width .3) but leaves no ink.
+            remove_parts(*a, parts);
+            a->scatter(V{4}, V{-2}, {.x_cap_lo = V{3}, .x_cap_hi = V{12}, .x_box_lo = V{2}, .x_box_hi = V{4},
+                                     .y_box_lo = V{.15}, .y_box_hi = V{.15}},
+                       {.color = Color::Black, .marker = MarkerStyle::None, .alpha = 1,
+                        .errorbar = {.whisker_from_box = true, .box_line = 2}});
+            f->savefig_png("box_reference.png", {}, 400, 300);
+            check(same_picture("box_groups.png", "box_reference.png") && svg == f->render_svg({}, 400, 300).svg,
+                  "box_whisker: horizontal boxes on reversed log x match the reference scatter in PNG and SVG");
+        }
+
+        void box_edges() {
+            auto a = Figure::create()->add_subplot(1, 1, 1);
+            const auto none = box_whisker(*a, {});
+            const auto empty = box_whisker(*a, {{missing, inf}, {}}, {.means = true, .colors = {Color::Red, Color::Blue}});
+            check(!a->last_object() && none.boxes.empty() && none.outliers.empty() && none.means.empty() &&
+                      empty.boxes.empty() && empty.outliers.empty() && empty.means.empty(), "box_whisker: no finite data adds nothing");
+            const std::vector<V> groups{{1, 2}, {3, 4}};
+            const auto invalid = [&](BoxWhiskerOptions o) {
+                try { box_whisker(*a, groups, o); }
+                catch (const std::invalid_argument& ex) { return std::string(ex.what()).starts_with("box_whisker: "); }
+                return false;
+            };
+            check(invalid({.positions = {1}}) && invalid({.positions = {1, inf}}) && invalid({.widths = {1, 2, 3}}) &&
+                      invalid({.widths = {1, -1}}) && invalid({.widths = {missing}}) && invalid({.colors = {Color::Red}}) &&
+                      invalid({.whis = -1.}) && invalid({.whis = missing}) && invalid({.whis_percentiles = Range{10, 5}}) &&
+                      invalid({.whis_percentiles = Range{0, 101}}) && invalid({.median_linewidth = -1}) && invalid({.capsize = -1}) &&
+                      invalid({.box_alpha = 2}) && !a->last_object(), "box_whisker: reject bad dimensions, lengths and whiskers up front");
+            const double big = std::numeric_limits<double>::max();
+            check(rejected([&] { box_whisker(*a, {{1, 2}, {-big, big, big}},
+                                               {.colors = {Color::Red, Color::Blue}}); }) && !a->last_object(),
+                  "box_whisker: an unrepresentable median offset leaves even earlier groups unplotted");
+            const auto huge = box_whisker(*a, {{-1e308, 1e308}, {-1e308, -1e308, 0, 1e308, 1e308}, {big, big}},
+                                          {.whis = big, .means = true});
+            const auto scaled = [](V v) {
+                for (double& value : v) value /= 1e308;
+                return v;
+            };
+            check(huge.outliers.empty() && close_to(scaled(a->scatter_errorbar(0).y_box_lo), {.5, 1, 0}) &&
+                      close_to(scaled(a->scatter_errorbar(0).y_cap_hi), {1, 1, 0}) &&
+                      close_to(scaled(a->scatter_data(1).y), {0, 0, big / 1e308}),
+                  "box_whisker: finite interpolation, offsets and means even when the IQR, fence or sum overflows");
+            remove_parts(*a, huge);
+            a->set_xmargin(0).set_ymargin(0);
+            const auto one = box_whisker(*a, V{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
+                                         {.widths = {.5}, .whis_percentiles = Range{10, 90}, .outliers = false});
+            a->set_yscale(Scale::Log);
+            check(one.outliers.empty() && one.means.empty() && close_to({a->xlim().lo, a->xlim().hi, a->ylim().lo, a->ylim().hi},
+                      {.75, 1.25, 2, 9}), "box_whisker: log limits stop at the whiskers when outliers are off");
+            remove_parts(*a, one);
+            const auto deep = box_whisker(*a, {{1e-20, 1e-19, 1, 2, 3}});
+            check(a->ylim().lo > 0 && a->ylim().lo < 1e-15 && close_to({a->ylim().hi}, {3}),
+                  "box_whisker: a whisker end lost in the median's rounding stays on a log axis");
+            remove_parts(*a, deep);
+
+            // Differences that round to infinity though the values are finite.
+            const auto edge = box_whisker(*a, {{-0x1.8p+971, std::nextafter(big, 0.0)}});
+            check(std::isfinite(a->scatter_data(a->scatter_count() - 1).y[0]) &&
+                      std::isfinite(a->scatter_errorbar(a->scatter_count() - 1).y_box_lo[0]),
+                  "box_whisker: quartiles stay finite when a difference only rounds past the largest double");
+            remove_parts(*a, edge);
+            const auto wide = box_whisker(*a, V{-9007199254740991., 9007199254740992.});
+            check(a->scatter_data(a->scatter_count() - 1).y == V{.5}, "box_whisker: a median between wide endpoints is not rounded away");
+            remove_parts(*a, wide);
+            const auto nested = box_whisker(*a, V{-0x1p120, 0x1p120, -0x1p60, 0x1p60, 1}, {.means = true});
+            check(close_to(a->scatter_data(a->scatter_count() - 1).y, {.2}), "box_whisker: the mean keeps a small term across cancellation at two scales");
+            remove_parts(*a, nested);
+            const auto fence = box_whisker(*a, {{-1.5e308, 5e307, 6e307, 1.75e308, 1.76e308}});
+            check(fence.outliers.size() == 1 && close_to(scaled(a->scatter_data(a->scatter_count() - 1).y), {-1.5}),
+                  "box_whisker: a finite fence counts though the whisker reach overflows");
+            remove_parts(*a, fence);
+
+            auto hf = Figure::create();
+            auto ha = hf->add_subplot(1, 1, 1);
+            box_whisker(*ha, {{1, 2, 3}}, {.means = true});
+            const auto hs = detail::FigureAccess::impl(*hf).build_figure_snapshot();
+            const auto ht = compute_figure_layout(hs, 400, 400).cells[0].tr;
+            const auto hint = find_hint(*hs.axes[0].snap2d(), ht, static_cast<float>(ht.to_px(1)), static_cast<float>(ht.to_py(2)));
+            check(hint && hint->text.find("Q1=1.5, Q3=2.5") != std::string::npos,
+                  "box_whisker: a mean on its median still shows the quartiles on hover");
+
+            int warnings = 0;
+            BoxWhiskerOptions kept{.colors = {Color::Red, Color::Blue}, .name = "$x^$"};
+            const MessageHandler old = Figure::set_message_handler([&](std::string_view) { ++warnings; kept = {}; });
+            const auto named = box_whisker(*a, {{1, 2}, {3}}, kept);
+            Figure::set_message_handler(old);
+            check(warnings == 1 && a->scatter_options(0).name == "$x^$" && a->scatter_options(1).name.empty() &&
+                      named.boxes.size() == 2, "box_whisker: a bad name is reported once, colors or not");
+            check(a->scatter_options(1).color->r == Color(Color::Blue).r && a->scatter_options(1).color->b == Color(Color::Blue).b, "box_whisker: a message handler may reset the caller's options");
+        }
+
         void empirical() {
             auto f = Figure::create();
             auto a = f->add_subplot(1, 1, 1);
@@ -428,5 +632,9 @@ namespace lt {
         hex_ranges();
         hex_extremes();
         hex_pixels();
+        box_numbers();
+        box_groups();
+        box_picture();
+        box_edges();
     }
 } // namespace lt

@@ -9,6 +9,8 @@
 #include "export.h"
 #include "polar_axes.h"
 #include "style.h"
+#include <concepts>
+#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
@@ -87,6 +89,46 @@ namespace sextant {
         int zorder = 0;
     };
 
+    struct BoxWhiskerOptions {
+        // One finite position per group, or empty for 1, 2, ... .
+        std::vector<double> positions;
+        // Full widths in data units, one positive finite value or one per group.
+        // Empty = 0.15 times the span of the positions, clamped to [0.15, 0.5].
+        std::vector<double> widths;
+        Orientation orientation = Orientation::Vertical; // Horizontal puts positions along y
+        // Whisker reach beyond each quartile, a nonnegative multiple of the
+        // interquartile range. Infinity reaches both extremes unless the quartiles coincide.
+        double whis = 1.5;
+        // Set: the whiskers reach these percentiles instead, e.g. Range{5, 95}, 0 <= lo <= hi <= 100.
+        std::optional<Range> whis_percentiles;
+        float capsize = 6.0f; // total cap length in pixels; 0 omits caps
+        bool outliers = true;
+        MarkerStyle outlier_marker = MarkerStyle::Circle;
+        float outlier_size = 6.0f; // diameter in pixels
+        std::optional<Color> outlier_color; // unset = the group's color
+        bool means = false;
+        MarkerStyle mean_marker = MarkerStyle::Triangle;
+        float mean_size = 8.0f; // diameter in pixels
+        std::optional<Color> mean_color; // unset = the group's color
+        std::vector<Color> colors; // one per group, or empty for one cycle color
+        std::optional<Color> median_color; // unset = the group's color
+        float median_linewidth = 2.0f; // pixels; 0 hides the median
+        float linewidth = 1.0f; // box outline and whiskers in pixels; 0 hides both and the fill
+        float box_alpha = 0.25f; // fill opacity multiplier in [0, 1]; 0 = outline only
+        std::string name; // legend label on the first box only; empty = no key
+        bool visible = true; // all parts, as LineOptions::visible
+        int zorder = 0; // all parts, as LineOptions::zorder
+    };
+
+    // Ordinary scatter objects, removable individually. With colors, boxes[k]
+    // is group k (even if empty); otherwise one object holds all the boxes.
+    // Each enabled marker series has one object, or one per group with colors,
+    // in group order, omitting objects with no points. No finite observations
+    // across all groups gives three empty lists and takes no cycle color.
+    struct BoxWhiskerParts {
+        std::vector<ObjectId> boxes, outliers, means;
+    };
+
     // A histogram of `data` in `bins` even bins over its extent (widened by 0.5
     // each way when it is one value), drawn as bar() at the bin centres: the
     // result is a bar for read-back (bar_count(), bar_data() with the counts),
@@ -151,6 +193,37 @@ namespace sextant {
                                HistHexOptions opts = {});
     SEXTANT_API Plane2D& hist_hex(Plane2D& plane, std::span<const double> x, std::span<const double> y,
                                   HistHexOptions opts = {});
+
+    // Linear quartiles of the finite observations. Whiskers reach the last
+    // observations within whis, but stop no nearer than the box edges. Points
+    // beyond are outliers. Empty groups keep their slot as a NaN point.
+    // One color-cycle step per plot, even with explicit colors. Invalid option
+    // values or lengths, non-finite or negative pixel lengths, or box edges or
+    // whisker offsets outside the double range throw std::invalid_argument
+    // before anything is drawn. Box edges and whisker ends are stored as
+    // distances from the median, so they are exact only to its rounding: on a
+    // log axis an end over 15 decades below its median is drawn too high.
+    SEXTANT_API BoxWhiskerParts box_whisker(Axes& ax, std::span<const std::vector<double>> groups,
+                                            const BoxWhiskerOptions& opts = {});
+    SEXTANT_API BoxWhiskerParts box_whisker(Plane2D& plane, std::span<const std::vector<double>> groups,
+                                            const BoxWhiskerOptions& opts = {});
+    SEXTANT_API BoxWhiskerParts box_whisker(Axes& ax, std::span<const double> data,
+                                            const BoxWhiskerOptions& opts = {});
+    SEXTANT_API BoxWhiskerParts box_whisker(Plane2D& plane, std::span<const double> data,
+                                            const BoxWhiskerOptions& opts = {});
+
+    // C++20 spans don't take braced lists. Use a vector for the flat list
+    // so the grouped overload wins for {} and for singletons {{1}, {2}}.
+    template<class Sheet> requires (std::same_as<Sheet, Axes> || std::same_as<Sheet, Plane2D>)
+    BoxWhiskerParts box_whisker(Sheet& sheet, std::initializer_list<std::vector<double>> groups,
+                                const BoxWhiskerOptions& opts = {}) {
+        return box_whisker(sheet, std::span(groups), opts);
+    }
+    template<class Sheet> requires (std::same_as<Sheet, Axes> || std::same_as<Sheet, Plane2D>)
+    BoxWhiskerParts box_whisker(Sheet& sheet, const std::vector<double>& data,
+                                const BoxWhiskerOptions& opts = {}) {
+        return box_whisker(sheet, std::span(data), opts);
+    }
 
     // heatmap() of row-major rows x cols values over x in [0, cols], y in
     // [0, rows]: unit cells, so tick 3 is the boundary between columns 2 and 3.

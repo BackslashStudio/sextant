@@ -5,14 +5,18 @@
 #include "hist2d.h"
 #include "image_grid.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -369,6 +373,249 @@ Axes& hist_hex(Axes& ax, std::span<const double> x, std::span<const double> y, H
 
 Plane2D& hist_hex(Plane2D& plane, std::span<const double> x, std::span<const double> y, HistHexOptions opts) {
     return hex_histogram(plane, x, y, opts);
+}
+
+namespace {
+
+void check_boxes(const BoxWhiskerOptions& o, std::size_t n) {
+    if (!o.positions.empty() && o.positions.size() != n)
+        throw std::invalid_argument("box_whisker: expected one position per group");
+    for (double p : o.positions)
+        if (!std::isfinite(p)) throw std::invalid_argument("box_whisker: positions must be finite");
+    if (!o.widths.empty() && o.widths.size() != 1 && o.widths.size() != n)
+        throw std::invalid_argument("box_whisker: expected one width or one per group");
+    for (double w : o.widths)
+        if (!std::isfinite(w) || w <= 0) throw std::invalid_argument("box_whisker: widths must be finite and positive");
+    if (!o.colors.empty() && o.colors.size() != n)
+        throw std::invalid_argument("box_whisker: expected one color per group");
+    if (const auto& p = o.whis_percentiles; p && !(0 <= p->lo && p->lo <= p->hi && p->hi <= 100))
+        throw std::invalid_argument("box_whisker: expected ordered percentiles in [0, 100]");
+    if (!(o.whis >= 0)) throw std::invalid_argument("box_whisker: whis must be nonnegative");
+    for (float px : {o.capsize, o.linewidth, o.median_linewidth, o.outlier_size, o.mean_size})
+        if (!std::isfinite(px) || px < 0)
+            throw std::invalid_argument("box_whisker: pixel lengths must be finite and nonnegative");
+    if (!(0 <= o.box_alpha && o.box_alpha <= 1)) throw std::invalid_argument("box_whisker: box_alpha outside [0, 1]");
+}
+
+double quantile(const std::vector<double>& sorted, double p) {
+    const double index = p * static_cast<double>(sorted.size() - 1);
+    const auto i = static_cast<std::size_t>(index);
+    const double t = index - static_cast<double>(i);
+    if (t == 0) return sorted[i];
+    // Interpolate from the nearer end, as numpy does. Across a very wide
+    // interval use lerp, which need not form the difference at all.
+    const double a = sorted[i], b = sorted[i + 1], step = b - a;
+    if (!std::isfinite(step)) return std::lerp(a, b, t);
+    if (t == .5) return std::midpoint(a, b); // the difference may round away the middle
+    return t < .5 ? a + step * t : b - step * (1 - t);
+}
+
+Range whiskers(const std::vector<double>& sorted, double q1, double q3, const BoxWhiskerOptions& o) {
+    Range fence;
+    if (const auto& p = o.whis_percentiles) {
+        fence = {quantile(sorted, p->lo / 100), quantile(sorted, p->hi / 100)};
+    } else {
+        // A zero IQR stays zero even with an unlimited multiplier. When the
+        // reach overflows, a fence can still be finite: work at 1/8 scale.
+        const double reach = q1 == q3 ? 0 : (q3 - q1) * o.whis;
+        if (std::isfinite(reach)) {
+            fence = {q1 - reach, q3 + reach};
+        } else {
+            const double r = (q3 / 8 - q1 / 8) * o.whis;
+            fence = {(q1 / 8 - r) * 8, (q3 / 8 + r) * 8};
+        }
+    }
+    const auto first = std::lower_bound(sorted.begin(), sorted.end(), fence.lo);
+    const auto last = std::upper_bound(sorted.begin(), sorted.end(), fence.hi);
+    return {first == sorted.end() ? q1 : std::min(q1, *first),
+            last == sorted.begin() ? q3 : std::max(q3, *std::prev(last))};
+}
+
+double sample_mean(const std::vector<double>& sorted) {
+    // Leave headroom for the sum, and keep small terms across cancellation,
+    // also when the lost parts cancel among themselves.
+    const double n = static_cast<double>(sorted.size());
+    const double largest = std::max(std::abs(sorted.front()), std::abs(sorted.back()));
+    const double scale = largest > std::numeric_limits<double>::max() / (2 * n)
+                             ? std::exp2(std::ceil(std::log2(2 * n))) : 1;
+    const auto add = [](double& sum, double x) { // returns what rounding lost
+        const double old = std::exchange(sum, sum + x);
+        return std::abs(old) >= std::abs(x) ? (old - sum) + x : (x - sum) + old;
+    };
+    double sum = 0, lost = 0, rest = 0;
+    for (double v : sorted) rest += add(lost, add(sum, v / scale));
+    return std::clamp((sum + (lost + rest)) / n * scale, sorted.front(), sorted.back());
+}
+
+// The distance from the median down to `end`. Rounded, a positive end far
+// below the median would come back as 0 and drop off a log axis.
+double below(double med, double end) {
+    const double d = med - end;
+    return end > 0 && d >= med ? std::nextafter(med, 0.0) : d;
+}
+
+struct BoxPoints {
+    std::vector<double> x, y;
+
+    void add(double pos, double value) {
+        x.push_back(pos);
+        y.push_back(value);
+    }
+
+    void transpose() { x.swap(y); }
+};
+
+// Prepare every group before the first scatter call. Each series holds either
+// one group (explicit colors) or the whole plot, initially vertical.
+struct BoxSeries {
+    BoxPoints boxes, outliers, means;
+    ErrorBarData err;
+    std::vector<std::string> labels, mean_labels;
+
+    void append(double pos, double width, std::span<const double> sample, const BoxWhiskerOptions& o) {
+        std::vector<double> sorted;
+        sorted.reserve(sample.size());
+        for (double v : sample) if (std::isfinite(v)) sorted.push_back(v);
+        std::sort(sorted.begin(), sorted.end());
+        const double half = width / 2;
+        err.x_box_lo.push_back(half);
+        err.x_box_hi.push_back(half);
+        if (sorted.empty()) {
+            // Mask both coordinates: automatic limits consider them independently.
+            const double nan = std::numeric_limits<double>::quiet_NaN();
+            boxes.add(nan, nan);
+            err.y_box_lo.push_back(0);
+            err.y_box_hi.push_back(0);
+            err.y_cap_lo.push_back(0);
+            err.y_cap_hi.push_back(0);
+            labels.emplace_back();
+            return;
+        }
+        const double q1 = quantile(sorted, .25), med = quantile(sorted, .5), q3 = quantile(sorted, .75);
+        const Range ends = whiskers(sorted, q1, q3, o);
+        // The scatter stores offsets, not endpoints. Check the coordinates
+        // the renderer will reconstruct from those rounded differences.
+        const double lower = below(med, ends.lo), upper = ends.hi - med;
+        if (!std::isfinite(pos - half) || !std::isfinite(pos + half) ||
+            !std::isfinite(med - lower) || !std::isfinite(med + upper))
+            throw std::invalid_argument("box_whisker: box or whisker outside the representable range");
+        boxes.add(pos, med);
+        err.y_box_lo.push_back(below(med, q1));
+        err.y_box_hi.push_back(q3 - med);
+        err.y_cap_lo.push_back(lower);
+        err.y_cap_hi.push_back(upper);
+        char label[128];
+        std::snprintf(label, sizeof(label), "Q1=%.4g, Q3=%.4g, whiskers=%.4g..%.4g", q1, q3, ends.lo, ends.hi);
+        labels.emplace_back(label);
+        if (o.means) {
+            // Drawn above the box, a mean on its median takes the hover: it says the same.
+            means.add(pos, sample_mean(sorted));
+            mean_labels.emplace_back(label);
+        }
+        if (o.outliers) {
+            // Lower tail first, preserving input order within each tail.
+            for (double v : sample) if (std::isfinite(v) && v < ends.lo) outliers.add(pos, v);
+            for (double v : sample) if (std::isfinite(v) && v > ends.hi) outliers.add(pos, v);
+        }
+    }
+
+    void transpose() {
+        boxes.transpose();
+        outliers.transpose();
+        means.transpose();
+        err.x_box_lo.swap(err.y_box_lo);
+        err.x_box_hi.swap(err.y_box_hi);
+        err.x_cap_lo.swap(err.y_cap_lo);
+        err.x_cap_hi.swap(err.y_cap_hi);
+    }
+};
+
+// Options by value: a message handler called while plotting may change the caller's.
+template<class Sheet, class Groups>
+BoxWhiskerParts draw_boxes(Sheet& ax, const Groups& groups, const BoxWhiskerOptions o) {
+    check_boxes(o, groups.size());
+    if (groups.empty()) return {};
+    double span = static_cast<double>(groups.size() - 1);
+    if (!o.positions.empty()) {
+        const auto [lo, hi] = std::minmax_element(o.positions.begin(), o.positions.end());
+        span = *hi - *lo;
+    }
+    const double width = std::clamp(.15 * span, .15, .5);
+    std::vector<BoxSeries> series(o.colors.empty() ? 1 : groups.size());
+    bool any = false;
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+        auto& s = series[o.colors.empty() ? 0 : i];
+        const double pos = o.positions.empty() ? static_cast<double>(i + 1) : o.positions[i];
+        const double w = o.widths.empty() ? width : o.widths[o.widths.size() == 1 ? 0 : i];
+        s.append(pos, w, groups[i], o);
+        any = any || std::isfinite(s.boxes.y.back());
+    }
+    if (!any) return {};
+
+    BoxWhiskerParts parts;
+    Color cycle;
+    for (std::size_t k = 0; k < series.size(); ++k) {
+        auto& s = series[k];
+        if (o.orientation == Orientation::Horizontal) s.transpose();
+        ScatterOptions style;
+        style.marker = MarkerStyle::None;
+        style.alpha = 1;
+        style.visible = o.visible;
+        style.zorder = o.zorder;
+        style.errorbar = {.linewidth = o.linewidth, .capsize = o.capsize, .box_alpha = o.box_alpha,
+                          .whisker_from_box = true, .box_line = o.median_linewidth, .box_line_color = o.median_color};
+        style.hint_labels = std::move(s.labels);
+        // With colors the name waits for the call below: each call checks its math.
+        if (k == 0) style.name = o.colors.empty() ? o.name : "";
+        else style.color = o.colors[k];
+        ax.scatter(s.boxes.x, s.boxes.y, s.err, std::move(style));
+        parts.boxes.push_back(ax.last_object());
+        // Only the first scatter takes a cycle color. Explicit colors replace
+        // that first color after the call rather than skipping the step.
+        if (k == 0) {
+            const auto index = ax.scatter_count() - 1;
+            auto first = ax.scatter_options(index);
+            cycle = *first.color;
+            if (!o.colors.empty()) {
+                first.color = o.colors.front();
+                first.name = o.name;
+                ax.set_scatter_options(index, std::move(first));
+            }
+        }
+    }
+    const auto markers = [&](BoxPoints BoxSeries::*points, MarkerStyle marker, float size,
+                             std::optional<Color> color, std::vector<ObjectId>& ids) {
+        for (std::size_t k = 0; k < series.size(); ++k) {
+            const auto& p = series[k].*points;
+            if (p.x.empty()) continue;
+            const Color c = color.value_or(o.colors.empty() ? cycle : o.colors[k]);
+            ax.scatter(p.x, p.y, {.color = c, .size = size, .marker = marker,
+                                  .visible = o.visible, .zorder = o.zorder, .alpha = 1,
+                                  .hint_labels = points == &BoxSeries::means ? series[k].mean_labels : std::vector<std::string>{}});
+            ids.push_back(ax.last_object());
+        }
+    };
+    markers(&BoxSeries::outliers, o.outlier_marker, o.outlier_size, o.outlier_color, parts.outliers);
+    markers(&BoxSeries::means, o.mean_marker, o.mean_size, o.mean_color, parts.means);
+    return parts;
+}
+
+} // namespace
+
+BoxWhiskerParts box_whisker(Axes& ax, std::span<const std::vector<double>> groups, const BoxWhiskerOptions& opts) {
+    return draw_boxes(ax, groups, opts);
+}
+
+BoxWhiskerParts box_whisker(Plane2D& plane, std::span<const std::vector<double>> groups, const BoxWhiskerOptions& opts) {
+    return draw_boxes(plane, groups, opts);
+}
+
+BoxWhiskerParts box_whisker(Axes& ax, std::span<const double> data, const BoxWhiskerOptions& opts) {
+    return draw_boxes(ax, std::array{data}, opts);
+}
+
+BoxWhiskerParts box_whisker(Plane2D& plane, std::span<const double> data, const BoxWhiskerOptions& opts) {
+    return draw_boxes(plane, std::array{data}, opts);
 }
 
 // heatmap() over the index extent: one unit per cell, origin at (0,0).
