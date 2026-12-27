@@ -1,5 +1,5 @@
 // Statistics drawn through public plotting calls: bin membership,
-// normalisation, empirical CDF and box plots, checked on the objects they add.
+// normalisation, empirical CDF, box and violin plots, checked on the objects they add.
 #include "layout_test.h"
 #include "figure_impl.h"
 #include "heatmap_tri_geometry.h"
@@ -11,6 +11,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace lt {
@@ -596,6 +597,235 @@ namespace lt {
             check(a->scatter_options(1).color->r == Color(Color::Blue).r && a->scatter_options(1).color->b == Color(Color::Blue).b, "box_whisker: a message handler may reset the caller's options");
         }
 
+        template<class Sheet>
+        void remove_parts(Sheet& sheet, const ViolinParts& parts) {
+            for (const auto* ids : {&parts.bodies, &parts.lines})
+                for (ObjectId id : *ids) check(sheet.remove(id), "violin: each id removes its object");
+            check(!sheet.fill_count() && !sheet.scatter_count(), "violin: no unreported objects");
+        }
+
+        // matplotlib 3.11.2 cbook.violin_stats with mlab.GaussianKDE, vals / vals.max().
+        bool mirrored(const FillData& body, double pos, double width, const V& density) {
+            if (body.y1.size() != density.size() || body.y2.size() != density.size()) return false;
+            for (std::size_t i = 0; i < density.size(); ++i) {
+                const double half = .5 * width * density[i];
+                if (!(std::abs((pos - body.y1[i]) - half) <= 1e-6 * half &&
+                      std::abs((body.y2[i] - pos) - half) <= 1e-6 * half)) return false;
+            }
+            return true;
+        }
+
+        void violin_numbers() {
+            auto f = Figure::create();
+            auto a = f->add_subplot(1, 1, 1);
+            a->set_color_cycle({Color::Black, Color::White, Color::Red});
+            a->set_xmargin(0).set_ymargin(0);
+            const std::vector<V> groups{{inf, missing}, {1, -2, missing, 6, 1, -inf, 0}, {4}, {-1, -1, -1}};
+            const auto parts = violin(*a, groups, {.points = 9, .name = "samples"});
+            check(parts.bodies.size() == 4 && parts.lines.size() == 1 && a->fill_count() == 4 && a->scatter_count() == 1,
+                  "violin: one fill per group and one shared scatter");
+            const auto body = a->fill_data(1);
+            check(close_to(body.x, {-2, -1, 0, 1, 2, 3, 4, 5, 6}) && mirrored(body, 2, .5,
+                      {.692242257584, .893223757357, 1, .964440525346, .805627663150, .608241864773,
+                       .458640001507, .379818300765, .332628548293}), "violin: Scott density mirrored over the finite extent");
+            const auto d = a->scatter_data(0);
+            const auto e = a->scatter_errorbar(0);
+            check(d.x.size() == 4 && std::isnan(d.x[0]) && std::isnan(d.y[0]) &&
+                      close_to({d.x[1], d.x[2], d.x[3], d.y[1], d.y[2], d.y[3]}, {2, 3, 4, 1, 4, -1}) &&
+                      close_to(e.y_cap_lo, {0, 3, 0, 0}) && close_to(e.y_cap_hi, {0, 5, 0, 0}) &&
+                      e.x_cap_lo.empty() && e.x_box_lo.empty() && e.y_box_lo.empty(),
+                  "violin: masked gap, median, asymmetric ends, singleton and constant sample");
+            check(a->fill_data(0).x.empty() && a->fill_data(2).x.empty() && a->fill_data(3).x.empty() &&
+                      close_to({a->xlim().lo, a->xlim().hi, a->ylim().lo, a->ylim().hi}, {1.75, 4, -2, 6}),
+                  "violin: placeholders contribute neither width nor position to automatic limits");
+            const auto style = a->scatter_options(0);
+            const auto snap = detail::FigureAccess::impl(*f).build_figure_snapshot();
+            const auto& sheet = *snap.axes[0].snap2d();
+            const auto& fill = sheet.fills[1].opts;
+            check(fill.orientation == Orientation::Vertical && near_px(fill.alpha, .3f) && fill.name == "samples" &&
+                      style.name.empty() && collect_legend_entries(sheet).size() == 1 && style.marker == MarkerStyle::Circle &&
+                      style.hint_labels.at(1) == "median=1, min=-2, max=6", "violin: first shaped body keyed and statistics on the median");
+            a->line(V{0, 1}, V{0, 1});
+            check(fill.color->r < .01f && style.color->r < .01f && a->line_options(0).color->g > .99f,
+                  "violin: one cycle color across all parts");
+            remove_parts(*a, parts);
+
+            auto p = Figure::create()->add_subplot3d(1, 1, 1)->plane(PlaneOrientation::XY, 0);
+            const auto flat = violin(*p, {-2, 0, 1, 1, 6}, {.positions = {-3}, .widths = {2},
+                .orientation = Orientation::Horizontal, .points = 5, .bandwidth = .35, .medians = false,
+                .linewidth = 3, .line_color = Color::Red, .capsize = 8, .visible = false, .zorder = -2});
+            const auto line = p->scatter_options(0);
+            check(close_to(p->fill_data(0).x, {-2, 0, 2, 4, 6}) && mirrored(p->fill_data(0), -3, 2,
+                      {.491826535712, 1, .584513406159, .0761114076196, .415950442724}) &&
+                      close_to(p->scatter_data(0).x, {1}) && close_to(p->scatter_data(0).y, {-3}) &&
+                      close_to(p->scatter_errorbar(0).x_cap_lo, {3}) && close_to(p->scatter_errorbar(0).x_cap_hi, {5}) &&
+                      p->scatter_errorbar(0).y_cap_lo.empty(), "plane violin: scalar bandwidth and horizontal range");
+            check(line.marker == MarkerStyle::None && near_px(line.errorbar.linewidth, 3) && near_px(line.errorbar.capsize, 8) &&
+                      line.errorbar.color && near_px(line.errorbar.color->r, Color::Red.r) && !line.visible && line.zorder == -2,
+                  "plane violin: markerless lines with their own style");
+            remove_parts(*p, flat);
+            const auto pair = violin(*p, {{1}, {2}}, {.median_marker = MarkerStyle::Square,
+                .median_size = 9, .median_color = Color::Black, .lines = false, .name = "dots"});
+            check(close_to(p->scatter_data(0).y, {1, 2}) && p->scatter_errorbar(0).y_cap_lo.empty() &&
+                      p->scatter_options(0).marker == MarkerStyle::Square && near_px(p->scatter_options(0).size, 9) &&
+                      p->scatter_options(0).color->r < .01f && p->scatter_options(0).name == "dots",
+                  "plane violin: braced singleton groups, median markers alone");
+            remove_parts(*p, pair);
+
+            auto parent = Figure::create()->add_subplot3d(1, 1, 1);
+            parent->scatter3d(V{0, 1}, V{0, 1}, V{0, 1});
+            auto far = parent->plane(PlaneOrientation::XY, 30);
+            const auto gaps = violin(*far, {{}, {missing, inf}}, {.name = "gaps"});
+            check(gaps.bodies.size() == 2 && gaps.lines.size() == 1 && parent->zlim().hi < 5 &&
+                      far->scatter_options(0).name.empty(), "plane violin: empty groups keep ids but not the plane offset or key");
+            remove_parts(*far, gaps);
+        }
+
+        void violin_groups() {
+            auto f = Figure::create();
+            auto a = f->add_subplot(1, 1, 1);
+            a->set_color_cycle({Color::Black, Color::White, Color::Red, Color::Green});
+            int warnings = 0;
+            ViolinOptions opts{.widths = {1, 2, 3}, .body_alpha = .6f, .edgecolor = Color::Black, .edge_linewidth = 2,
+                               .colors = {Color::White, Color::Red, Color::Black}, .name = "$x^$", .zorder = -3};
+            const MessageHandler old = Figure::set_message_handler([&](std::string_view) { ++warnings; opts = {}; });
+            const auto parts = violin(*a, {{}, {4, 2}, {-3, 4, 6}}, opts);
+            Figure::set_message_handler(old);
+            const auto snap = detail::FigureAccess::impl(*f).build_figure_snapshot();
+            const auto& sheet = *snap.axes[0].snap2d();
+            const auto& style = sheet.fills[1].opts;
+            check(warnings == 1 && style.name == "$x^$" && collect_legend_entries(sheet).size() == 1 &&
+                      parts.lines.size() == 3 && std::isnan(a->scatter_data(0).x.at(0)) && close_to(a->scatter_data(1).y, {3}) &&
+                      near_px(style.color->r, Color::Red.r) && near_px(a->scatter_options(1).color->r, Color::Red.r) &&
+                      a->scatter_options(2).color->r < .01f && a->scatter_options(2).zorder == -3,
+                  "violin: one warning and key, per-group colors survive caller mutation");
+            check(style.zorder == -3 && near_px(style.alpha, .6f) && style.edgecolor && style.edgecolor->r < .01f &&
+                      near_px(style.linewidth, 2) && a->fill_data(1).x.size() == 100 &&
+                      close_to({std::ranges::max(a->fill_data(1).y2), std::ranges::max(a->fill_data(2).y2)}, {3, 4.5}),
+                  "violin: default grid size, independent peak widths and outline");
+            remove_parts(*a, parts);
+            const auto dots = violin(*a, {{}, {4}, {5, 5}}, {.colors = {Color::Red, Color::Black, Color::White}, .name = "dots"});
+            check(a->scatter_options(1).name == "dots" && a->scatter_options(2).name.empty() &&
+                      collect_legend_entries(*detail::FigureAccess::impl(*f).build_figure_snapshot().axes[0].snap2d()).size() == 1,
+                  "violin: first drawn median carries the key without a shaped body");
+            remove_parts(*a, dots);
+            a->scatter(V{1}, V{1});
+            check(near_px(a->scatter_options(0).color->r, Color::Red.r) && near_px(a->scatter_options(0).color->g, Color::Red.g),
+                  "violin: one cycle step per plot even with explicit colors");
+            a->cla();
+            const auto stems = violin(*a, V{1, 2, 3}, {.medians = false, .body_alpha = 0, .name = "range"});
+            const auto keys = collect_legend_entries(*detail::FigureAccess::impl(*f).build_figure_snapshot().axes[0].snap2d());
+            check(keys.size() == 1 && keys[0].kind == LegendKind::Line && a->scatter_options(0).name == "range",
+                  "violin: a range alone has a visible stroke key");
+            remove_parts(*a, stems);
+            const auto clear = violin(*a, V{1, 3}, {.median_color = Color{0, 0, 0, 0}, .line_color = Color::Red,
+                                                   .body_alpha = 0, .name = "range"});
+            const auto ink = collect_legend_entries(*detail::FigureAccess::impl(*f).build_figure_snapshot().axes[0].snap2d());
+            check(ink.size() == 1 && ink[0].kind == LegendKind::Line && ink[0].color.a > 0 && near_px(ink[0].color.r, Color::Red.r),
+                  "violin: a transparent dot does not hide the range key");
+            remove_parts(*a, clear);
+        }
+
+        void violin_edges() {
+            auto a = Figure::create()->add_subplot(1, 1, 1);
+            const double big = std::numeric_limits<double>::max();
+            const auto invalid = [&](ViolinOptions o) {
+                try { violin(*a, {{1, 2}, {3, 4}}, o); }
+                catch (const std::invalid_argument& ex) { return std::string(ex.what()).starts_with("violin: "); }
+                return false;
+            };
+            check(invalid({.positions = {1}}) && invalid({.positions = {1, inf}}) && invalid({.widths = {1, 0}}) &&
+                      invalid({.widths = {1, 2, 3}}) && invalid({.colors = {Color::Red}}) && invalid({.points = 1}) &&
+                      invalid({.points = std::numeric_limits<int>::max()}) && invalid({.bandwidth = 0}) &&
+                      invalid({.bandwidth = inf}) && invalid({.bandwidth = missing}) && invalid({.median_size = -2}) &&
+                      invalid({.linewidth = -1}) && invalid({.capsize = -1}) && invalid({.edge_linewidth = -1}) &&
+                      invalid({.body_alpha = 2}) && invalid({.positions = {1, big}, .widths = {1, big}}) &&
+                      rejected([&] { violin(*a, {{1, 2}, {-big, big, big}}); }) && !a->last_object(),
+                  "violin: invalid dimensions, lengths, bandwidth, edges or offsets reject the whole call");
+            const auto none = violin(*a, {});
+            check(none.bodies.empty() && none.lines.empty() && !a->last_object(), "violin: no groups adds nothing");
+            const auto scaled = violin(*a, {{1e15 + 2, 1e15, 1e15 + 1}, {-1e308, 0, 1e308}, {0, 1e-300, 2e-300}},
+                                       {.widths = {2}, .points = 5});
+            for (std::size_t i = 0; i < 3; ++i) {
+                const auto b = a->fill_data(i);
+                check(mirrored(b, static_cast<double>(i + 1), 2, {.783710938810, .948603814506, 1, .948603814506, .783710938810}) &&
+                          std::ranges::is_sorted(b.x) && std::isfinite(b.x.front()) && std::isfinite(b.x.back()) && b.x.front() < b.x.back(),
+                      "violin: finite grid and invariant density with large offsets, overflowing spans or tiny spread");
+            }
+            remove_parts(*a, scaled);
+            const auto deep = violin(*a, V{1e-25, 1, 2});
+            const double lower = 1 - a->scatter_errorbar(0).y_cap_lo.at(0);
+            check(lower > 0 && lower < 1e-15, "violin: a tiny lower end remains positive for a log axis");
+            remove_parts(*a, deep);
+            const auto thin = violin(*a, {1, 2, 3}, {.points = 5, .bandwidth = std::numeric_limits<double>::denorm_min()});
+            check(mirrored(a->fill_data(0), 1, .5, {1, 0, 1, 0, 1}), "violin: a tiny bandwidth still counts exact matches");
+            remove_parts(*a, thin);
+            const auto grid = violin(*a, V{0, 29, 29, 100}, {.points = 101, .bandwidth = 1e-18});
+            const auto g = a->fill_data(0);
+            check(g.x[29] == 29 && g.y2[29] == 1.25 && g.y2[0] == 1.125 && g.y2[1] == 1, "violin: the grid hits samples that lie on it");
+            remove_parts(*a, grid);
+            const double m = std::numeric_limits<double>::min(), d = std::numeric_limits<double>::denorm_min();
+            const auto fine = violin(*a, V{m, m + 70 * d, m + 140 * d}, {.points = 101});
+            check(a->fill_data(0).x[50] == m + 70 * d, "violin: an even grid over a subnormal spread");
+            remove_parts(*a, fine);
+            const auto signs = violin(*a, V{-d, d, 3 * d}, {.points = 5});
+            const auto unit = violin(*a, V{-1, 1, 3}, {.points = 5});
+            check(a->fill_data(0).x == V{-d, 0, d, 2 * d, 3 * d} && close_to(a->fill_data(0).y2, a->fill_data(1).y2),
+                  "violin: a subnormal spread across zero has the grid and density of an ordinary one");
+            check(a->remove(signs.bodies[0]) && a->remove(signs.lines[0]), "violin: ids remove one of two violins");
+            remove_parts(*a, unit);
+            const V edge{-0x1.8p971, 0, big}; // the span overflows by less than the rounding of big
+            const auto over = violin(*a, edge, {.points = 5});
+            const auto e = a->fill_data(0).x;
+            check(e.front() == edge.front() && e.back() == big && std::ranges::is_sorted(e) && e[2] > .4 * big && e[2] < .6 * big,
+                  "violin: an even grid over a span that just overflows");
+            remove_parts(*a, over);
+            const auto reordered = violin(*a, {{0, 1, 1, 9, -2}, {1, -2, 9, 0, 1}}, {.positions = {1, 1}});
+            check(close_to(a->fill_data(0).y1, a->fill_data(1).y1) && close_to(a->fill_data(0).y2, a->fill_data(1).y2),
+                  "violin: density is independent of sample order");
+            remove_parts(*a, reordered);
+        }
+
+        void violin_picture() {
+            auto f = Figure::create();
+            auto a = f->add_subplot(1, 1, 1);
+            a->set_xscale(Scale::Log).set_xlim(16, 1).set_ylim(0, -4);
+            f->savefig_png("violin_blank.png", {}, 400, 300);
+            const auto blank = f->render_svg({}, 400, 300).svg;
+            const auto parts = violin(*a, {{1, 16}, {2}, {4, 4}, {}}, {.positions = {-2, -3, -1, 0}, .widths = {2},
+                .orientation = Orientation::Horizontal, .points = 2, .medians = false, .lines = false,
+                .colors = {Color::Black, Color::Red, Color::Green, Color::White}});
+            f->savefig_png("violin.png", {}, 400, 300);
+            const auto svg = f->render_svg({}, 400, 300).svg;
+            check(parts.lines.empty() && !same_picture("violin.png", "violin_blank.png") && svg != blank,
+                  "violin: a body alone draws in PNG and SVG");
+            remove_parts(*a, parts);
+            a->fill(V{1, 16}, V{-3, -3}, V{-1, -1}, {.color = Color::Black, .alpha = .3f});
+            f->savefig_png("violin_reference.png", {}, 400, 300);
+            check(same_picture("violin.png", "violin_reference.png") && svg == f->render_svg({}, 400, 300).svg,
+                  "violin: symmetric two-point density matches one band on reversed log x, degenerate groups draw nothing");
+
+            // The same shape at an ordinary and at a tiny scale: the second does not fit float residuals.
+            const auto body = [](double unit, const char* file, bool medians = true) {
+                auto fig = Figure::create();
+                auto ax = fig->add_subplot(1, 1, 1);
+                ax->set_xlim(0, 2).set_ylim(0, 2 * unit).set_axis_visible(false);
+                violin(*ax, V{0, unit, 2 * unit}, {.medians = medians, .median_color = Color::Red, .lines = false});
+                fig->savefig_png(file, {}, 400, 300);
+            };
+            body(1, "violin_unit.png");
+            body(1e-300, "violin_tiny.png");
+            body(1, "violin_no_median.png", false);
+            check(same_picture("violin_unit.png", "violin_tiny.png") && !same_picture("violin_unit.png", "violin_no_median.png"), "violin: a tiny data range draws the same body and median");
+
+            auto kf = Figure::create();
+            auto ka = kf->add_subplot(1, 1, 1);
+            violin(*ka, V{1, 2, 4}, {.medians = false, .line_color = Color{1, 0, 0, .25f}, .body_alpha = 0, .name = "range"});
+            ka->legend();
+            const auto key = kf->render_svg({}, 400, 300).svg;
+            check(key.find("stroke-width=\"2\" stroke-opacity=\"0.25\"") != std::string::npos, "violin: a range's legend key keeps its opacity in SVG");
+        }
+
         void empirical() {
             auto f = Figure::create();
             auto a = f->add_subplot(1, 1, 1);
@@ -636,5 +866,9 @@ namespace lt {
         box_groups();
         box_picture();
         box_edges();
+        violin_numbers();
+        violin_groups();
+        violin_edges();
+        violin_picture();
     }
 } // namespace lt

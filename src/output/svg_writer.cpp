@@ -1590,8 +1590,9 @@ static void emit_legend(std::ostringstream& o, const SvgAxesData& d, std::size_t
         } else if (e.kind == LegendKind::Line) {
             o << "    <line x1=\"" << sx0 << "\" y1=\"" << cy
               << "\" x2=\"" << sx1 << "\" y2=\"" << cy
-              << "\" stroke=\"" << fill << "\" stroke-width=\"2\""
-              << dash_attr(e.style) << "/>\n";
+              << "\" stroke=\"" << fill << "\" stroke-width=\"2\"";
+            if (e.color.a < 1.0f) o << " stroke-opacity=\"" << e.color.a << "\"";
+            o << dash_attr(e.style) << "/>\n";
             if (e.line_marker)   // the line's marker over its stroke, as the raster's
                 emit_scatter_marker(o, (sx0 + sx1) * 0.5f, cy, 4.5f, fill, e.color.a, e.marker);
         } else if (e.kind == LegendKind::Arrow) {

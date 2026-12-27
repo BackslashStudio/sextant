@@ -1383,7 +1383,9 @@ void main() {
         // to pixel-space centres.
         bool float_resolves_view(double span, double range, double pixels) {
             range = std::abs(range); // reversed limits
-            if (span <= 0.0 || range <= 0.0) return true; // degenerate: nothing to lose
+            if (range <= 0.0) return true; // degenerate: nothing to lose
+            if (range < 1e-30 || range > 1e30) return false; // the residuals or the pixel scale leave float's range
+            if (span <= 0.0) return true;
             constexpr double kFloatEps = 5.96e-8; // 2^-24
             const double quantum_px = (span * 0.5) * kFloatEps * (pixels / range);
             return quantum_px < 0.1;

@@ -55,7 +55,7 @@ void for_samples(std::span<const double> data, std::span<const double> weights, 
 }
 
 bool span_overflows(double lo, double hi) {
-    return lo < 0 && hi > std::numeric_limits<double>::max() + lo;
+    return !std::isfinite(hi - lo);
 }
 
 // Match numpy's linspace rounding (multiply by the already rounded step).
@@ -377,17 +377,35 @@ Plane2D& hist_hex(Plane2D& plane, std::span<const double> x, std::span<const dou
 
 namespace {
 
-void check_boxes(const BoxWhiskerOptions& o, std::size_t n) {
-    if (!o.positions.empty() && o.positions.size() != n)
-        throw std::invalid_argument("box_whisker: expected one position per group");
+void check_groups(const auto& o, std::size_t n, const char* who) {
+    const auto fail = [who](const char* why) { throw std::invalid_argument(std::string(who) + ": " + why); };
+    if (!o.positions.empty() && o.positions.size() != n) fail("expected one position per group");
     for (double p : o.positions)
-        if (!std::isfinite(p)) throw std::invalid_argument("box_whisker: positions must be finite");
-    if (!o.widths.empty() && o.widths.size() != 1 && o.widths.size() != n)
-        throw std::invalid_argument("box_whisker: expected one width or one per group");
+        if (!std::isfinite(p)) fail("positions must be finite");
+    if (!o.widths.empty() && o.widths.size() != 1 && o.widths.size() != n) fail("expected one width or one per group");
     for (double w : o.widths)
-        if (!std::isfinite(w) || w <= 0) throw std::invalid_argument("box_whisker: widths must be finite and positive");
-    if (!o.colors.empty() && o.colors.size() != n)
-        throw std::invalid_argument("box_whisker: expected one color per group");
+        if (!std::isfinite(w) || w <= 0) fail("widths must be finite and positive");
+    if (!o.colors.empty() && o.colors.size() != n) fail("expected one color per group");
+}
+
+double group_position(const auto& o, std::size_t i) {
+    return o.positions.empty() ? static_cast<double>(i + 1) : o.positions[i];
+}
+
+double group_width(const auto& o, std::size_t i, double fallback) {
+    return o.widths.empty() ? fallback : o.widths[o.widths.size() == 1 ? 0 : i];
+}
+
+std::vector<double> sorted_sample(std::span<const double> sample) {
+    std::vector<double> sorted;
+    sorted.reserve(sample.size());
+    for (double v : sample) if (std::isfinite(v)) sorted.push_back(v);
+    std::sort(sorted.begin(), sorted.end());
+    return sorted;
+}
+
+void check_boxes(const BoxWhiskerOptions& o, std::size_t n) {
+    check_groups(o, n, "box_whisker");
     if (const auto& p = o.whis_percentiles; p && !(0 <= p->lo && p->lo <= p->hi && p->hi <= 100))
         throw std::invalid_argument("box_whisker: expected ordered percentiles in [0, 100]");
     if (!(o.whis >= 0)) throw std::invalid_argument("box_whisker: whis must be nonnegative");
@@ -473,10 +491,7 @@ struct BoxSeries {
     std::vector<std::string> labels, mean_labels;
 
     void append(double pos, double width, std::span<const double> sample, const BoxWhiskerOptions& o) {
-        std::vector<double> sorted;
-        sorted.reserve(sample.size());
-        for (double v : sample) if (std::isfinite(v)) sorted.push_back(v);
-        std::sort(sorted.begin(), sorted.end());
+        const auto sorted = sorted_sample(sample);
         const double half = width / 2;
         err.x_box_lo.push_back(half);
         err.x_box_hi.push_back(half);
@@ -545,9 +560,7 @@ BoxWhiskerParts draw_boxes(Sheet& ax, const Groups& groups, const BoxWhiskerOpti
     bool any = false;
     for (std::size_t i = 0; i < groups.size(); ++i) {
         auto& s = series[o.colors.empty() ? 0 : i];
-        const double pos = o.positions.empty() ? static_cast<double>(i + 1) : o.positions[i];
-        const double w = o.widths.empty() ? width : o.widths[o.widths.size() == 1 ? 0 : i];
-        s.append(pos, w, groups[i], o);
+        s.append(group_position(o, i), group_width(o, i, width), groups[i], o);
         any = any || std::isfinite(s.boxes.y.back());
     }
     if (!any) return {};
@@ -616,6 +629,196 @@ BoxWhiskerParts box_whisker(Axes& ax, std::span<const double> data, const BoxWhi
 
 BoxWhiskerParts box_whisker(Plane2D& plane, std::span<const double> data, const BoxWhiskerOptions& opts) {
     return draw_boxes(plane, std::array{data}, opts);
+}
+
+namespace {
+
+void check_violins(const ViolinOptions& o, std::size_t n) {
+    check_groups(o, n, "violin");
+    if (o.points < 2 || o.points > 65536) throw std::invalid_argument("violin: points outside [2, 65536]");
+    if (o.bandwidth && (!std::isfinite(*o.bandwidth) || *o.bandwidth <= 0))
+        throw std::invalid_argument("violin: bandwidth must be finite and positive");
+    for (float px : {o.median_size, o.linewidth, o.capsize, o.edge_linewidth})
+        if (!std::isfinite(px) || px < 0) throw std::invalid_argument("violin: pixel lengths must be finite and nonnegative");
+    if (!(0 <= o.body_alpha && o.body_alpha <= 1)) throw std::invalid_argument("violin: body_alpha outside [0, 1]");
+}
+
+// The normalizing constant cancels when the peak is scaled to the requested
+// width. Beyond 39 standard deviations even a single term rounds to zero.
+// Sum in sample order after sorting, independent of the input permutation.
+double kernel_sum(const std::vector<double>& sorted, double x, double h) {
+    auto first = sorted.begin(), last = sorted.end();
+    if (h < 1.0 / 39) {
+        first = std::lower_bound(first, last, x - 39 * h);
+        last = std::upper_bound(first, last, x + 39 * h);
+    }
+    if (h == 0) return static_cast<double>(last - first); // a subnormal factor: only exact matches
+    double sum = 0;
+    for (; first != last; ++first) {
+        const double z = (*first - x) / h;
+        sum += std::exp(-.5 * z * z);
+    }
+    return sum;
+}
+
+FillData violin_body(std::vector<double> sorted, double pos, double width, const ViolinOptions& o) {
+    const double lo = sorted.front(), hi = sorted.back(), half = width / 2;
+    if (!std::isfinite(pos - half) || !std::isfinite(pos + half))
+        throw std::invalid_argument("violin: body outside the representable range");
+
+    // Scale by a power of two before taking differences or squaring them.
+    // |v| < 1/2 also keeps sd * factor finite for every finite factor.
+    // Center the variance calculation at the minimum: a narrow distribution
+    // far from zero need not have a representable mean in the original units.
+    int exponent = 0;
+    std::frexp(std::max(std::abs(lo), std::abs(hi)), &exponent);
+    const int shift = -1 - exponent;
+    for (double& v : sorted) v = std::ldexp(v, shift);
+    const double n = static_cast<double>(sorted.size()), base = sorted.front();
+    double mean = 0;
+    for (double v : sorted) mean += v - base;
+    mean /= n;
+    double squares = 0;
+    for (double v : sorted) {
+        const double d = (v - base) - mean;
+        squares += d * d;
+    }
+    const double h = std::sqrt(squares / (n - 1)) * o.bandwidth.value_or(std::pow(n, -.2));
+    FillData body;
+    const auto count = static_cast<std::size_t>(o.points);
+    body.x.resize(count);
+    body.y1.resize(count);
+    body.y2.resize(count);
+    // As even_edges(): a sample on the grid must be hit exactly, or a narrow kernel misses it.
+    // A step too large or too small for a normal double interpolates between the scaled ends instead.
+    const double step = span_overflows(lo, hi) ? 0 : (hi - lo) / (o.points - 1);
+    const bool lerp = step < std::numeric_limits<double>::min();
+    double peak = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const double k = static_cast<double>(i);
+        const double v = lerp ? std::ldexp(std::lerp(sorted.front(), sorted.back(), k / (o.points - 1)), -shift) : lo + k * step;
+        body.x[i] = i + 1 == count ? hi : std::min(v, hi);
+        body.y1[i] = kernel_sum(sorted, std::ldexp(body.x[i], shift), h);
+        peak = std::max(peak, body.y1[i]); // at least one: the endpoints are samples
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        const double radius = half * (body.y1[i] / peak);
+        body.y1[i] = pos - radius;
+        body.y2[i] = pos + radius;
+    }
+    return body;
+}
+
+struct ViolinSeries {
+    BoxPoints points;
+    ErrorBarData err;
+    std::vector<std::string> labels;
+    bool any = false, spread = false;
+
+    void append(double pos, const std::vector<double>& sorted, bool lines) {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        double lower = 0, upper = 0;
+        if (sorted.empty()) {
+            points.add(nan, nan);
+            labels.emplace_back();
+        } else {
+            const double med = quantile(sorted, .5), lo = sorted.front(), hi = sorted.back();
+            any = true;
+            spread = spread || lo < hi;
+            points.add(pos, med);
+            if (lines) {
+                lower = below(med, lo);
+                upper = hi - med;
+                if (!std::isfinite(med - lower) || !std::isfinite(med + upper))
+                    throw std::invalid_argument("violin: range outside the representable range");
+            }
+            char label[128];
+            std::snprintf(label, sizeof(label), "median=%.4g, min=%.4g, max=%.4g", med, lo, hi);
+            labels.emplace_back(label);
+        }
+        if (lines) {
+            err.y_cap_lo.push_back(lower);
+            err.y_cap_hi.push_back(upper);
+        }
+    }
+};
+
+template<class Sheet, class Groups>
+ViolinParts draw_violins(Sheet& ax, const Groups& groups, const ViolinOptions o) {
+    check_violins(o, groups.size());
+    if (groups.empty()) return {};
+    const bool dots = o.medians && o.median_marker != MarkerStyle::None && o.median_size > 0;
+    const bool ranges = o.lines && o.linewidth > 0;
+    std::vector<ViolinSeries> series;
+    if (dots || ranges) series.resize(o.colors.empty() ? 1 : groups.size());
+    std::vector<FillData> bodies(groups.size());
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+        auto sorted = sorted_sample(groups[i]);
+        const double pos = group_position(o, i);
+        if (!series.empty()) series[o.colors.empty() ? 0 : i].append(pos, sorted, ranges);
+        if (!sorted.empty() && sorted.front() < sorted.back())
+            bodies[i] = violin_body(std::move(sorted), pos, group_width(o, i, .5), o);
+    }
+
+    ViolinParts parts;
+    parts.bodies.reserve(bodies.size());
+    parts.lines.reserve(series.size());
+    // A fill has no public color getter. Resolve the cycle once through an
+    // empty scatter and remove it before drawing the bodies under the lines.
+    ax.scatter({}, {}, ScatterOptions{.visible = false});
+    const Color cycle = *ax.scatter_options(ax.scatter_count() - 1).color;
+    ax.remove(ax.last_object());
+    const auto color = [&](std::size_t i) { return o.colors.empty() ? cycle : o.colors[i]; };
+    std::string name = o.name;
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        const auto& b = bodies[i];
+        // An empty fill has no limit points. Hide it too: otherwise even an
+        // empty plane would contribute its offset to the parent axes' limits.
+        FillOptions style{.orientation = o.orientation, .color = color(i), .alpha = o.body_alpha,
+                          .edgecolor = o.edgecolor, .linewidth = o.edge_linewidth,
+                          .visible = o.visible && !b.x.empty(), .zorder = o.zorder};
+        const bool outline = o.edge_linewidth > 0 && o.edgecolor && o.edgecolor->a > 0;
+        if (!b.x.empty() && o.body_alpha > 0 && (color(i).a > 0 || outline)) style.name.swap(name);
+        ax.fill(b.x, b.y1, b.y2, std::move(style));
+        parts.bodies.push_back(ax.last_object());
+    }
+    for (std::size_t i = 0; i < series.size(); ++i) {
+        auto& s = series[i];
+        if (o.orientation == Orientation::Horizontal) {
+            s.points.transpose();
+            s.err.x_cap_lo.swap(s.err.y_cap_lo);
+            s.err.x_cap_hi.swap(s.err.y_cap_hi);
+        }
+        const Color dot = o.median_color.value_or(color(i)), line = o.line_color.value_or(color(i));
+        // A transparent dot must not replace a visible range in the legend.
+        const bool marker = dots && dot.a > 0;
+        ScatterOptions style{.color = dot, .size = o.median_size, .marker = marker ? o.median_marker : MarkerStyle::None,
+                             .visible = o.visible && s.any, .zorder = o.zorder, .alpha = 1,
+                             .errorbar = {.color = line, .linewidth = o.linewidth, .capsize = o.capsize},
+                             .hint_labels = std::move(s.labels)};
+        if ((marker && s.any) || (ranges && s.spread && line.a > 0)) style.name.swap(name);
+        ax.scatter(s.points.x, s.points.y, s.err, std::move(style));
+        parts.lines.push_back(ax.last_object());
+    }
+    return parts;
+}
+
+} // namespace
+
+ViolinParts violin(Axes& ax, std::span<const std::vector<double>> groups, const ViolinOptions& opts) {
+    return draw_violins(ax, groups, opts);
+}
+
+ViolinParts violin(Plane2D& plane, std::span<const std::vector<double>> groups, const ViolinOptions& opts) {
+    return draw_violins(plane, groups, opts);
+}
+
+ViolinParts violin(Axes& ax, std::span<const double> data, const ViolinOptions& opts) {
+    return draw_violins(ax, std::array{data}, opts);
+}
+
+ViolinParts violin(Plane2D& plane, std::span<const double> data, const ViolinOptions& opts) {
+    return draw_violins(plane, std::array{data}, opts);
 }
 
 // heatmap() over the index extent: one unit per cell, origin at (0,0).

@@ -129,6 +129,39 @@ namespace sextant {
         std::vector<ObjectId> boxes, outliers, means;
     };
 
+    struct ViolinOptions {
+        std::vector<double> positions; // one finite position per group; empty = 1, 2, ...
+        // Full peak widths in data units: one positive finite value or one per group. Empty = 0.5.
+        std::vector<double> widths;
+        Orientation orientation = Orientation::Vertical; // Horizontal puts positions along y
+        int points = 100; // equally spaced density samples including both ends, 2 to 65536
+        // Positive finite multiplier of the sample standard deviation (divisor n-1).
+        // Unset = Scott's factor n^(-1/5), n the group's finite sample count.
+        std::optional<double> bandwidth;
+        bool medians = true; // show a dot at each median
+        MarkerStyle median_marker = MarkerStyle::Circle;
+        float median_size = 6.0f; // diameter in pixels; 0 hides the dot
+        std::optional<Color> median_color; // unset = the group's color
+        bool lines = true; // join the minimum and maximum, independent of the dot
+        float linewidth = 1.0f; // range line and caps in pixels; 0 hides both
+        std::optional<Color> line_color; // unset = the group's color
+        float capsize = 6.0f; // total cap length in pixels; 0 omits caps
+        float body_alpha = 0.3f; // opacity multiplier in [0, 1], including the outline
+        std::optional<Color> edgecolor; // outline color; unset = the group's color
+        float edge_linewidth = 0.0f; // outline width in pixels; 0 omits the outline
+        std::vector<Color> colors; // one per group, or empty for one cycle color
+        std::string name; // legend label on the first drawn body, else the first drawn scatter; empty = no key
+        bool visible = true; // all parts, as LineOptions::visible
+        int zorder = 0; // all parts, as LineOptions::zorder
+    };
+
+    // Removable fills and scatters. bodies[k] is group k, an empty fill for
+    // an empty or constant sample. One scatter holds the ranges and medians,
+    // or one per group with colors (including gaps); none with both off.
+    struct ViolinParts {
+        std::vector<ObjectId> bodies, lines;
+    };
+
     // A histogram of `data` in `bins` even bins over its extent (widened by 0.5
     // each way when it is one value), drawn as bar() at the bin centres: the
     // result is a bar for read-back (bar_count(), bar_data() with the counts),
@@ -223,6 +256,31 @@ namespace sextant {
     BoxWhiskerParts box_whisker(Sheet& sheet, const std::vector<double>& data,
                                 const BoxWhiskerOptions& opts = {}) {
         return box_whisker(sheet, std::span(data), opts);
+    }
+
+    // Mirror each group's Gaussian kernel density from minimum to maximum,
+    // scaling each peak to its own width. Skip non-finite values. A group
+    // without spread retains its median; a group without data draws nothing.
+    // One color-cycle step even with explicit colors; no groups takes none.
+    // Invalid option values or lengths, negative or non-finite pixel lengths,
+    // or body edges or range offsets outside the double range throw
+    // std::invalid_argument before drawing. Range ends have the same rounding
+    // limits as box_whisker()'s whiskers.
+    SEXTANT_API ViolinParts violin(Axes& ax, std::span<const std::vector<double>> groups,
+                                   const ViolinOptions& opts = {});
+    SEXTANT_API ViolinParts violin(Plane2D& plane, std::span<const std::vector<double>> groups,
+                                   const ViolinOptions& opts = {});
+    SEXTANT_API ViolinParts violin(Axes& ax, std::span<const double> data, const ViolinOptions& opts = {});
+    SEXTANT_API ViolinParts violin(Plane2D& plane, std::span<const double> data, const ViolinOptions& opts = {});
+
+    template<class Sheet> requires (std::same_as<Sheet, Axes> || std::same_as<Sheet, Plane2D>)
+    ViolinParts violin(Sheet& sheet, std::initializer_list<std::vector<double>> groups,
+                       const ViolinOptions& opts = {}) {
+        return violin(sheet, std::span(groups), opts);
+    }
+    template<class Sheet> requires (std::same_as<Sheet, Axes> || std::same_as<Sheet, Plane2D>)
+    ViolinParts violin(Sheet& sheet, const std::vector<double>& data, const ViolinOptions& opts = {}) {
+        return violin(sheet, std::span(data), opts);
     }
 
     // heatmap() of row-major rows x cols values over x in [0, cols], y in

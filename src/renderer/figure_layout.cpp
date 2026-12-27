@@ -860,6 +860,15 @@ namespace sextant {
                     const auto& sp = snap.scatters[r.index];
                     if (keyed(sp.opts)) {
                         if (box_key(entries, sp, *sp.opts.color)) break;
+                        // With only a range (e.g. a violin without a body or
+                        // median dot), key the whisker instead of a missing marker.
+                        if (sp.opts.marker == MarkerStyle::None && (sp.err.has_x_cap() || sp.err.has_y_cap()) &&
+                            sp.opts.errorbar.linewidth > 0) {
+                            Color ink = sp.opts.errorbar.color.value_or(*sp.opts.color);
+                            ink.a *= std::clamp(sp.opts.alpha, 0.0f, 1.0f);
+                            entries.push_back({ink, sp.opts.name, LegendKind::Line});
+                            break;
+                        }
                         entries.push_back({
                             marker_key_fill(*sp.opts.color, marker_face_alpha(sp.opts)), sp.opts.name,
                             LegendKind::Marker, LineStyle::Solid, sp.opts.marker,
