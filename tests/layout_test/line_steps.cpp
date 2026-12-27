@@ -105,6 +105,10 @@ namespace lt {
     void test_line_steps() {
         std::printf("\n[2D line: step drawstyle, the vertices]\n");
 
+        // The middle of two values whose sum is past a double's range.
+        check(std::isfinite(expand({1e308, 1.2e308}, {2, 8}, DrawStyle::StepsMid, false)[1].first),
+              "steps: the middle of two huge values is finite");
+
         const std::vector<double> x{0.0, 2.0, 4.0}, y{0.0, 4.0, 1.0};
         check(expand(x, y, DrawStyle::Default, false) == Pts{{0, 0}, {2, 4}, {4, 1}},
               "steps: Default strokes the points themselves");
@@ -293,6 +297,110 @@ namespace lt {
                   base + ", " + std::to_string(runs) + " polylines)");
         }
 
+        // The raster strokes the same runs: every segment of a gapped line up
+        // to the gap, whatever the run lengths, and dashes after it too.
+        {
+            const double nan = std::numeric_limits<double>::quiet_NaN();
+            const double inf = std::numeric_limits<double>::infinity();
+            struct Case {
+                const char* name;
+                std::vector<double> x, y;
+                bool loop = false;
+            };
+            const Case cases[] = {
+                {"pairs", {1, 4, nan, 1, 4, nan, 6, 9}, {2, 2, nan, 5, 5, nan, 8, 8}},
+                {"long_runs", {1, 2, 4, 5, 6, 8, 9}, {1, 4, 2, nan, 3, 8, 5}},
+                {"ends", {nan, 1, 4, 5, nan, 7, 9, nan}, {1, 2, 6, nan, 1, 7, 3, nan}},
+                {"infinite", {1, 4, 5, 6, 9}, {2, 6, inf, 3, 8}},
+                {"lone_point", {1, 4, nan, 5, nan, 6, 9}, {2, 6, 1, 5, 1, 3, 8}},
+                {"loop", {1, 2, nan, 9, 6}, {1, 8, nan, 8, 2}, true},
+            };
+            GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
+            RenderDevice dev;
+            DataRenderer data;
+            unsigned long long gen = 10;
+            for (const Case& c: cases)
+                for (LineStyle ls: {LineStyle::Solid, LineStyle::Dashed}) {
+                    LinePlot lp = stairs(DrawStyle::Default, ls);
+                    lp.x = c.x;
+                    lp.y = c.y;
+                    lp.opts.loop = c.loop;
+                    const std::string file = std::string("line_gap_") + c.name + ".png";
+                    export_figure_png(dev, data, one_axes(lp, ++gen), file, W, H, 1);
+                    const Png png(file.c_str());
+                    int segments = 0, missing = 0;
+                    const std::size_t n = c.x.size();
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const std::size_t j = (i + 1) % n;
+                        if (j == 0 && !c.loop) continue;
+                        if (!std::isfinite(c.x[i] + c.y[i] + c.x[j] + c.y[j])) continue;
+                        ++segments;
+                        // Several places along it: one may fall in a dash's gap.
+                        int ink = 0;
+                        for (double t = 0.3; t < 0.75; t += 0.05)
+                            ink += png.ink(tr.to_px(c.x[i] + t * (c.x[j] - c.x[i])),
+                                           tr.to_py(c.y[i] + t * (c.y[j] - c.y[i]))) > 0;
+                        missing += ls == LineStyle::Solid ? ink < 9 : ink < 3;
+                    }
+                    check(segments >= 2 && missing == 0,
+                          std::string("line gaps: every segment beside a gap is drawn (") + c.name +
+                          (ls == LineStyle::Solid ? ", solid, " : ", dashed, ") + std::to_string(missing) + " of " +
+                          std::to_string(segments) + " missing)");
+                    // Nothing across a gap: halfway from its last point before to its first after.
+                    int bridged = 0, gaps = 0;
+                    const auto good = [&](std::size_t i) { return std::isfinite(c.x[i] + c.y[i]); };
+                    for (std::size_t i = 0; i + 1 < n; ++i) {
+                        std::size_t j = i + 1;
+                        while (j < n && !good(j)) ++j;
+                        if (!good(i) || j == n || j == i + 1) continue;
+                        ++gaps;
+                        bridged += png.ink(tr.to_px(0.5 * (c.x[i] + c.x[j])), tr.to_py(0.5 * (c.y[i] + c.y[j]))) > 0;
+                    }
+                    check(gaps > 0 && bridged == 0, std::string("line gaps: no ink across a gap (") + c.name + ")");
+                }
+
+            // The dash pattern after a gap is that of the same run drawn alone, and a loop's runs over the seam.
+            const auto draw = [&](const char* file, const std::vector<double>& x, const std::vector<double>& y, bool loop) {
+                LinePlot lp = stairs(DrawStyle::Default, LineStyle::Dashed);
+                lp.x = x;
+                lp.y = y;
+                lp.opts.loop = loop;
+                export_figure_png(dev, data, one_axes(lp, ++gen), file, W, H, 1);
+            };
+            draw("line_gap_alone.png", {1, 9}, {3, 3}, false);
+            draw("line_gap_after.png", {1, 1, nan, 1, 9}, {20, 30, nan, 3, 3}, false);
+            check(same_picture("line_gap_alone.png", "line_gap_after.png"),
+                  "line gaps: the dashes start anew after a gap");
+            draw("line_gap_open.png", {9, 6, 1, 2}, {8, 2, 1, 8}, false);
+            draw("line_gap_looped.png", {1, 2, nan, 9, 6}, {1, 8, nan, 8, 2}, true);
+            check(same_picture("line_gap_open.png", "line_gap_looped.png"),
+                  "line gaps: a loop's dashes carry over the seam");
+
+            // The SVG of the gapped loop has one run, the closing segment inside it.
+            LinePlot lp = stairs(DrawStyle::Default);
+            lp.x = std::vector<double>{1, 2, nan, 9, 6};
+            lp.y = std::vector<double>{1, 8, nan, 8, 2};
+            lp.opts.loop = true;
+            export_figure_svg(one_axes(lp), "line_gap_loop.svg", W, H);
+            check(polyline_points(read_file("line_gap_loop.svg")).size() == 4, "line gaps: the SVG closes a gapped loop too");
+
+            // Two crossing runs of a translucent line share one opacity.
+            lp.opts.loop = false;
+            lp.opts.alpha = 0.5f;
+            lp.x = std::vector<double>{1, 9, nan, 1, 9};
+            lp.y = std::vector<double>{1, 9, nan, 9, 1};
+            export_figure_svg(one_axes(lp), "line_gap_alpha.svg", W, H);
+            const std::string svg = read_file("line_gap_alpha.svg");
+            const std::string open = "<g opacity=\"0.5\">";
+            const std::size_t g = svg.find(open);
+            const std::size_t end = g == std::string::npos ? g : svg.find("</g>", g);
+            int runs = 0;
+            for (std::size_t at = svg.find("<polyline ", g); at < end; at = svg.find("<polyline ", at + 1)) ++runs;
+            check(end != std::string::npos && runs == 2 && svg.find(open, g + 1) == std::string::npos &&
+                      svg.find("stroke-opacity=\"0.5\"") == std::string::npos,
+                  "line gaps: the SVG paints a translucent line's runs as one");
+        }
+
         // A plane strokes the same expansion.
         {
             auto plane_segs = [](DrawStyle ds, bool loop) {
@@ -307,6 +415,12 @@ namespace lt {
             const std::size_t m = plane_segs(DrawStyle::StepsMid, false);
             const std::size_t ml = plane_segs(DrawStyle::StepsMid, true);
             std::printf("  plane: %zu straight, %zu mid, %zu mid looped\n", d, m, ml);
+            PlaneSnapshot gapped;
+            LinePlot lp = stairs(DrawStyle::Default);
+            lp.x = std::vector<double>{1, 2, 3, 4, 5};
+            lp.y = std::vector<double>{1, 2, std::numeric_limits<double>::quiet_NaN(), 4, 5};
+            gapped.sheet.lines.push_back(lp);
+            check(plane_geometry(gapped).segs.size() == 2, "steps rendered: a plane skips the segments of a gap");
             check(d == 2 && m == 6 && ml == 9,
                   "steps rendered: a plane strokes the steps too, the closing pair included");
         }

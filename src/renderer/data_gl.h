@@ -7,6 +7,7 @@
 #include <glad/glad.h>
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -44,6 +45,7 @@ TO_PX
 uniform float uHalfWidth;   // logical pixels
 uniform float uDistScale;   // aDist was measured at a different zoom; rescale
 const float kMiterLimit = 4.0;
+const float kGap = 3.4e38;  // a vertex at k_lineseg_gap: no segment there
 
 // The joint at j of segments a->j and j->b: true for a miter, with `off` the
 // offset of the left corners (1/cos(theta/2) along the bisector); false for a
@@ -78,9 +80,12 @@ void main() {
     float dl = length(d);
     vec2 nb = vec2(-d.y, d.x) / max(dl, 1e-6);   // this segment's left normal
 
+    // A path end repeats its point. Compared as stored: a GPU may round to_px()
+    // of two equal points differently, which would pass for a corner.
+    bool first = aPrev == aP0, last = aNext == aP1;
     vec2 o0, o1;
-    if (!miter_joint(pp, p0, p1, o0)) o0 = nb;
-    bool bevel = !miter_joint(p0, p1, pn, o1);
+    if (first || !miter_joint(pp, p0, p1, o0)) o0 = nb;
+    bool bevel = last || !miter_joint(p0, p1, pn, o1);
     if (bevel) o1 = nb;
 
     float t = min(aCorner.x, 1.0);
@@ -92,17 +97,17 @@ void main() {
     float dnl = length(dn);
     float turn = (d.x * dn.y - d.y * dn.x) / (max(dl, 1e-6) * max(dnl, 1e-6));   // sin of the turn
     float side = turn > 0.0 ? -1.0 : 1.0;
-    bool beveled = bevel && dnl > 1e-6 && abs(turn) > 1e-4;
+    bool beveled = bevel && !last && dnl > 1e-6 && abs(turn) > 1e-4;
     float open = aCorner.y > 0.5 ? side * uHalfWidth : 0.0;
     vec2 n = aCorner.y < 1.5 ? nb : vec2(-dn.y, dn.x) / max(dnl, 1e-6);
     vec2 px = aCorner.x > 1.5 ? p1 + n * open : quad;
 
     vec2 ndc = (px / uResolution) * 2.0 - 1.0;
     ndc.y = -ndc.y;
-    // A zero-length segment is culled (its quad would have no direction), and
-    // so is a bevel that is not drawn: left as a triangle collapsed onto p1,
+    // Culled: a zero-length segment (its quad would have no direction), one with
+    // an end in a gap, and a bevel that is not drawn: left collapsed onto p1,
     // Mesa's llvmpipe dropped the whole draw (no line at all; CI, 2026-10-19).
-    bool cull = dl < 1e-6 || (aCorner.x > 1.5 && !beveled);
+    bool cull = aP0 == aP1 || dl < 1e-6 || aP0.x >= kGap || aP1.x >= kGap || (aCorner.x > 1.5 && !beveled);
     gl_Position = cull ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(ndc, 0.0, 1.0);
 
     // Distance along the centreline (so dashes don't shear across the width);
@@ -135,6 +140,10 @@ void main() {
     FragColor = uColor;
 }
 )";
+
+    // Both coordinates of a vertex inside a gap (StrokeVertices::kGap). A number,
+    // since GLSL need not carry a NaN through arithmetic.
+    inline constexpr float k_lineseg_gap = std::numeric_limits<float>::max();
 
     // k_lineseg_vert's aCorner per instance, drawn as GL_TRIANGLES: the
     // segment's quad, then the bevel at p1.

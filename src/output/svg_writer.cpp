@@ -431,9 +431,9 @@ static void emit_beveled_stroke(std::ostringstream& o, const PixelPath& p,
     if (opacity < 1.0f) o << "  </g>\n";
 }
 
-// One run of points (finite ones only) of `lp` as a stroke.
+// One run of points (finite ones only) of `lp` as a stroke of opacity `a`.
 static void emit_line_run(std::ostringstream& o, const SvgAxesData& d, const LinePlot& lp,
-                          const double* xs, const double* ys, std::size_t count, bool loop) {
+                          const double* xs, const double* ys, std::size_t count, bool loop, float a) {
     {
         PixelPath path;
         path.loop = loop && count >= 2;
@@ -443,7 +443,6 @@ static void emit_line_run(std::ostringstream& o, const SvgAxesData& d, const Lin
             path.x.push_back(d.layout.tr.to_px(sp.x[i]));
             path.y.push_back(d.layout.tr.to_py(sp.y[i]));
         }
-        const float a = lp.opts.color->a * lp.opts.alpha;
         std::ostringstream stroke;
         stroke << " stroke=\"" << rgb(*lp.opts.color) << "\" stroke-opacity=\"" << a
                << "\" stroke-width=\"" << lp.opts.linewidth << "\"";
@@ -465,8 +464,8 @@ static void emit_line_run(std::ostringstream& o, const SvgAxesData& d, const Lin
 }
 
 // SVG has no break in a polyline: a line is cut at each non-finite point into
-// runs, one stroke each (as the raster breaks it). A cut line is no longer
-// closed.
+// runs, one stroke each (as the raster breaks it). A looped line is cut open
+// after its first gap, so its closing segment is inside a run.
 static void emit_lines(std::ostringstream& o, const SvgAxesData& d,
                        std::span<const std::size_t> which) {
     for (const std::size_t k : which) {
@@ -476,19 +475,32 @@ static void emit_lines(std::ostringstream& o, const SvgAxesData& d,
         const double* y = lp.y.data();
         const std::size_t n = lp.x.size();
         const auto good = [&](std::size_t i) { return std::isfinite(x[i]) && std::isfinite(y[i]); };
+        const float opacity = lp.opts.color->a * lp.opts.alpha;
         std::size_t a = 0;
         while (a < n && good(a)) ++a;
         if (a == n) {  // no gap: the whole line
-            emit_line_run(o, d, lp, x, y, n, lp.opts.loop);
+            emit_line_run(o, d, lp, x, y, n, lp.opts.loop, opacity);
             continue;
         }
+        std::vector<double> rx, ry;
+        if (lp.opts.loop) {
+            for (std::size_t i = 0; i < n; ++i) {
+                rx.push_back(x[(a + 1 + i) % n]);
+                ry.push_back(y[(a + 1 + i) % n]);
+            }
+            x = rx.data();
+            y = ry.data();
+        }
+        // Where runs cross, a translucent line is painted once, as in the raster.
+        if (opacity < 1.0f) o << "  <g opacity=\"" << opacity << "\">\n";
         for (a = 0; a < n;) {
             while (a < n && !good(a)) ++a;
             std::size_t b = a;
             while (b < n && good(b)) ++b;
-            if (b - a >= 2) emit_line_run(o, d, lp, x + a, y + a, b - a, false);
+            if (b - a >= 2) emit_line_run(o, d, lp, x + a, y + a, b - a, false, 1.0f);
             a = b;
         }
+        if (opacity < 1.0f) o << "  </g>\n";
     }
 }
 

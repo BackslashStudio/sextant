@@ -496,6 +496,10 @@ namespace sextant {
                         b.open(Kind::Seg);
                         for (std::size_t k = 0; k < sp.segment_count(); ++k) {
                             const std::size_t j = k + 1 == sp.n ? 0 : k + 1;
+                            // A gap, as on a 2D axes.
+                            if (!std::isfinite(sp.x[k]) || !std::isfinite(sp.y[k]) || !std::isfinite(sp.x[j])
+                                || !std::isfinite(sp.y[j]))
+                                continue;
                             b.seg_uv(sp.x[k], sp.y[k], sp.x[j], sp.y[j], c, lp.opts.linewidth);
                         }
                         b.close();

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <vector>
 
 namespace sextant {
@@ -51,7 +52,7 @@ inline void step_vertices(const double* x, const double* y, std::size_t n,
                 put(ok ? x[b] : nan, ok ? y[a] : nan);
                 break;
             default: {
-                const double m = ok ? 0.5 * (x[a] + x[b]) : nan;
+                const double m = ok ? std::midpoint(x[a], x[b]) : nan;
                 put(m, ok ? y[a] : nan);
                 put(m, ok ? y[b] : nan);
                 break;
@@ -89,6 +90,56 @@ struct StrokePath {
         if (n < 2) return 0;
         return loop ? n : n - 1;
     }
+};
+
+// A StrokePath's vertices in the order the raster's buffer holds them. The
+// stroke shader takes a segment's joints from the vertices before and after it,
+// so a gap (non-finite points) is written as the run's last point again, one
+// kGap, and the next run's first point twice: both runs then end square.
+// Non-finite points at either end of the path are dropped. A looped path with
+// a gap starts after it and stays open, so the closing segment is inside a run.
+class StrokeVertices {
+public:
+    static constexpr std::size_t kGap = static_cast<std::size_t>(-1);
+
+    void build(const StrokePath& p) {
+        order_.clear();
+        const auto good = [&](std::size_t i) { return std::isfinite(p.x[i]) && std::isfinite(p.y[i]); };
+        std::size_t i = 0;
+        while (i < p.n && good(i)) ++i;
+        gaps_ = i < p.n;
+        size_ = p.n;
+        closed_ = p.loop && !gaps_;
+        if (!gaps_) return;
+        const std::size_t start = p.loop ? i + 1 : 0;
+        bool in_run = false;
+        for (std::size_t k = 0; k < p.n; ++k) {
+            i = (start + k) % p.n;
+            const bool ok = good(i);
+            if (ok && !in_run && !order_.empty()) {
+                order_.push_back(order_.back());
+                order_.push_back(kGap);
+                order_.push_back(i);
+            }
+            if (ok) order_.push_back(i);
+            in_run = ok;
+        }
+        size_ = order_.size();
+    }
+
+    std::size_t size() const { return size_; }
+    bool closed() const { return closed_; }
+    // The path's vertex at place k, or kGap.
+    std::size_t operator[](std::size_t k) const { return gaps_ ? order_[k] : k; }
+    std::size_t segment_count() const {
+        if (size_ < 2) return 0;
+        return closed_ ? size_ : size_ - 1;
+    }
+
+private:
+    std::vector<std::size_t> order_;   // empty without gaps
+    std::size_t size_ = 0;
+    bool gaps_ = false, closed_ = false;
 };
 
 // The stroke shader's miter limit, which is SVG's default stroke-miterlimit.

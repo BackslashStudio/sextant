@@ -2166,6 +2166,7 @@ void main() {
 
         std::vector<float> pts, dists;
         StrokePath path;
+        StrokeVertices verts;
         PaintOnce once;
         for (const std::size_t li : which) {
             const auto& lp = lines[li];
@@ -2179,9 +2180,11 @@ void main() {
             // The stroked vertices (the steps, if any); built on first use below.
             bool have_path = false;
             auto stroke_path = [&]() -> const StrokePath& {
-                if (!have_path)
+                if (!have_path) {
                     path.build(lp.x.data(), lp.y.data(), lp.x.size(), lp.opts.drawstyle,
                                lp.opts.loop);
+                    verts.build(path);
+                }
                 have_path = true;
                 return path;
             };
@@ -2191,7 +2194,6 @@ void main() {
             const bool precise = float_resolves_view(e.span_x, tr.sxspan(), tr.pw)
                                  && float_resolves_view(e.span_y, tr.syspan(), tr.ph);
             const bool usable = e.vbo != 0
-                                && e.segments > 0
                                 && e.data_generation != 0
                                 && e.data_generation == data_generation_
                                 && same_scales(e.tr, tr)
@@ -2202,8 +2204,12 @@ void main() {
                                         : (!precise && same_view(e.tr, tr)));
             if (!usable) {
                 const StrokePath& sp = stroke_path();
-                double xlo = tr.sx(sp.x[0]), xhi = xlo, ylo = tr.sy(sp.y[0]), yhi = ylo;
-                for (std::size_t i = 1; i < sp.n; ++i) {
+                const std::size_t n = verts.size();
+                const std::size_t first = n > 0 ? verts[0] : 0;
+                double xlo = tr.sx(sp.x[first]), xhi = xlo, ylo = tr.sy(sp.y[first]), yhi = ylo;
+                for (std::size_t k = 1; k < n; ++k) {
+                    const std::size_t i = verts[k];
+                    if (i == StrokeVertices::kGap) continue;
                     xlo = std::min(xlo, tr.sx(sp.x[i]));
                     xhi = std::max(xhi, tr.sx(sp.x[i]));
                     ylo = std::min(ylo, tr.sy(sp.y[i]));
@@ -2219,11 +2225,13 @@ void main() {
                 // Padded so instance i reads points [i, i+3]. An open path repeats
                 // its ends (butt caps); a looped path pads with the real neighbours
                 // across the seam (mitered).
-                const std::size_t n = sp.n;
                 pts.clear();
                 pts.reserve((n + 3) * 2);
-                auto emit = [&](std::size_t i) {
-                    if (e.data_space) {
+                auto emit = [&](std::size_t k) {
+                    const std::size_t i = verts[k];
+                    if (i == StrokeVertices::kGap) {
+                        pts.insert(pts.end(), 2, k_lineseg_gap);
+                    } else if (e.data_space) {
                         pts.push_back(static_cast<float>(tr.sx(sp.x[i]) - e.anchor_x));
                         pts.push_back(static_cast<float>(tr.sy(sp.y[i]) - e.anchor_y));
                     } else {
@@ -2231,12 +2239,14 @@ void main() {
                         pts.push_back(tr.to_py(sp.y[i]));
                     }
                 };
-                emit(lp.opts.loop ? n - 1 : 0);
-                for (std::size_t i = 0; i < n; ++i) emit(i);
-                if (lp.opts.loop) {
-                    emit(0);
-                    emit(1 % n);
-                } else emit(n - 1);
+                if (n > 0) {
+                    emit(verts.closed() ? n - 1 : 0);
+                    for (std::size_t k = 0; k < n; ++k) emit(k);
+                    if (verts.closed()) {
+                        emit(0);
+                        emit(1 % n);
+                    } else emit(n - 1);
+                }
 
                 if (e.vbo == 0) glGenBuffers(1, &e.vbo);
                 glBindBuffer(GL_ARRAY_BUFFER, e.vbo);
@@ -2244,7 +2254,7 @@ void main() {
                              static_cast<GLsizeiptr>(pts.size() * sizeof(float)),
                              pts.data(), GL_DYNAMIC_DRAW);
 
-                e.segments = static_cast<int>(sp.segment_count());
+                e.segments = static_cast<int>(verts.segment_count());
                 e.loop = lp.opts.loop;
                 e.drawstyle = lp.opts.drawstyle;
                 e.data_generation = data_generation_;
@@ -2301,12 +2311,20 @@ void main() {
                     // Accumulated in double from the same float positions the
                     // shader sees, so prefixes agree at joins.
                     const StrokePath& sp = stroke_path();
-                    const std::size_t n = sp.n;
+                    const std::size_t n = verts.size();
                     dists.clear();
                     dists.reserve(n);
                     double acc = 0.0;
                     float prev_x = 0.0f, prev_y = 0.0f;
-                    for (std::size_t i = 0; i < n; ++i) {
+                    bool run_start = true;   // each run starts the pattern anew, as its SVG element does
+                    for (std::size_t k = 0; k < n; ++k) {
+                        const std::size_t i = verts[k];
+                        if (i == StrokeVertices::kGap) {
+                            dists.push_back(0.0f);
+                            acc = 0.0;
+                            run_start = true;
+                            continue;
+                        }
                         float fx, fy;
                         if (e.data_space) {
                             fx = static_cast<float>(tr.sx(sp.x[i]) - e.anchor_x);
@@ -2317,10 +2335,11 @@ void main() {
                         }
                         const float px = m.scale[0] * fx + m.offset[0];
                         const float py = m.scale[1] * fy + m.offset[1];
-                        if (i > 0) {
+                        if (!run_start) {
                             const double dx = px - prev_x, dy = py - prev_y;
                             acc += std::sqrt(dx * dx + dy * dy);
                         }
+                        run_start = false;
                         dists.push_back(static_cast<float>(acc));
                         prev_x = px;
                         prev_y = py;
