@@ -47,7 +47,7 @@ fig->show();
 
 2. **Change a limit.** Under **Ticks → Limits**, tick off *Auto* for x and drag the
    high value, or click it and type one. Dragging the plot itself does the same
-   (**Edit → Navigate**).
+   when **Edit → Navigate** is on (the default).
 
    ![Dragging a limit](images/panels/five-minutes-2.gif)
 
@@ -183,6 +183,8 @@ plotting call takes, except per-point data: colour and alpha, width and line
 style, marker and size and outline (a line's markers too), bar width and edges, colormap with *Reversed*,
 `vmin`/`vmax` and the **Norm** (with its *Centre* or bounds), a heatmap's origin and
 contour levels, error-bar styling, the legend key and its name, and the colorbar.
+If bars have individual widths or colours, **Bar width** or **Color** indicates
+that the values are per bar instead of offering a single control for the series.
 A *Legend key* box with no name says so, since a key needs a name to be drawn.
 Beside *Visible*, a **Z-order** field (a whole number) moves the object up or down
 the draw order; in 3D a higher one draws over a lower one whatever their depth.

@@ -15,10 +15,11 @@ own page, **[3d.md](3d.md)**; every option struct and enum is tabulated in
 
 - [The model](#the-model)
 - [2D plot types](#2d-plot-types): [line](#line) · [scatter](#scatter) ·
-  [scatter_z](#scatter_z) · [bar](#bar) · [hist](#hist) · [heatmap and imshow](#heatmap-and-imshow) ·
+  [scatter_z](#scatter_z) · [bar](#bar) · [hist](#hist) · [ecdf](#ecdf) ·
+  [box_whisker](#box_whisker) · [violin](#violin) · [heatmap and imshow](#heatmap-and-imshow) ·
   [imshow_rgb](#imshow_rgb) · [heatmap_rec](#heatmap_rec) · [heatmap_tri](#heatmap_tri) · [hist2d](#hist2d) ·
-  [fill](#fill) · [stack](#stack) · [bar_stack](#bar_stack) · [quiver](#quiver) · [axline and axspan](#axline-and-axspan) ·
-  [shapes](#shapes) · [pie](#pie)
+  [hist_hex](#hist_hex) · [fill](#fill) · [stack](#stack) · [bar_stack](#bar_stack) · [quiver](#quiver) ·
+  [axline and axspan](#axline-and-axspan) · [shapes](#shapes) · [pie](#pie)
 - [Error bars](#error-bars)
 - [Contours](#contours): [on a heatmap](#contour-lines-on-a-heatmap) · [contour](#contour)
 - [Colormaps](#colormaps): [colour norms](#colour-norms)
@@ -139,7 +140,9 @@ ax->line(t, volts, {.color = sextant::Color::Blue,
 
 Line styles are `Solid`, `Dashed`, `Dotted`, `DashDot` and `None`. `None` draws
 no stroke at all, and a series set to it drops out of the legend. Dashing is
-honoured in the window, in PNG and in SVG alike.
+honoured in the window, in PNG and in SVG alike. A NaN or infinite coordinate
+breaks the line: the stretches on either side end squarely at their last finite
+points, and the dash pattern starts afresh after the gap.
 
 `loop = true` adds one closing segment from the last point back to the first. It
 adds no point, so limits, hover and the legend are unchanged, and a dash pattern
@@ -250,6 +253,21 @@ ax->bar(months, balance, {.color = sextant::Color::Blue,
 Negative heights draw downward from zero. Name the positions with
 [`set_xticks()`](#titles-legends-colorbars-and-ticks).
 
+**Per-bar widths and colours.** In [`BarOptions`](reference.md#baroptions),
+`widths` overrides `width` with full widths in **data units**, centred on the
+positions. Give finite, non-negative widths, or NaN to skip a bar and its error
+bars. `colors` overrides `color` without taking a cycle colour. The first colour
+supplies the legend key; `alpha` and the outline apply to all the bars. Give one
+entry per bar in each list you use, not a single value to repeat.
+
+```cpp
+auto fig = sextant::Figure::create();
+double x[]{1, 3, 6}, height[]{4, 2, 5};
+fig->axes()->bar(x, height, {.widths = {1, 2, 3},
+                             .colors = {sextant::Color::Blue, sextant::Color::Orange,
+                                        sextant::Color::Blue}});
+```
+
 **Horizontal and stacked bars.** `orientation = Orientation::Horizontal` lays the
 bars along x (matplotlib's `barh`: positions on y, `height` the length), and
 `bottom` sets where each bar starts, one value or one per bar; error bars hang off
@@ -287,8 +305,29 @@ sextant::hist(*ax, b, 40, {.color = sextant::Color::Orange, .width = 1.0f, .alph
 
 ![two overlaid densities](images/docs/hist.png)
 
-`BarOptions` says how the bars are *drawn*; `HistOptions` says what binning
-means (`density`, `cumulative`). Here `width` is read against the **bin** width.
+[`HistOptions`](reference.md#histoptions) chooses the bins. By default they are
+even over the data extent. Set `range` to bound them, or give `edges` instead of
+both `bins` and `range`: at least two finite, strictly increasing values. Each bin
+includes its left edge; only the last includes its right edge.
+
+```cpp
+auto fig = sextant::Figure::create();
+double times[]{0.5, 1, 2, 4};
+sextant::hist(*fig->axes(), times, 3, {.width = 1.0f},
+              {.cumulative = true, .edges = {0, 1, 3, 6}, .weights = {2, 1, 3, 1}});
+// Running totals: 2, 6, 7.
+```
+
+`weights` gives one weight per sample instead of counting each as one. Negative
+weights are allowed; infinite weights throw. Non-finite samples, NaN weights and
+samples outside the bins don't count. `density` divides each bin's total by the
+weight in range and the bin width, for unit area. `cumulative` adds up the bins
+from the left; with `density` it adds up their mass instead, ending at 1. Both
+density modes give zero heights for zero total weight.
+
+[`BarOptions`](reference.md#baroptions) says how the bars are *drawn*. `width`
+is a fraction of each **bin** width; `widths` overrides it in data units.
+Neither changes the density.
 
 **One wart worth knowing.** `hist()`'s default argument raises `width` to `1.0`
 so bins touch. If you pass your own `BarOptions` you get `BarOptions`' own
@@ -298,8 +337,94 @@ yourself whenever you pass bar options to `hist()`.
 `hist()` takes no error bars: a bin height is a count sextant derived, not
 something you measured. `BarOptions::orientation` and `bottom` apply to it too.
 The result is an ordinary bar: it reads back through `bar_data()` (bin centres and
-counts), picks as `PickKind::Bar` and is removed as one. Empty data or `bins < 1`
-adds nothing.
+heights), picks as `PickKind::Bar` and is removed as one. No finite samples, or
+`bins < 1` without `edges`, adds nothing. `hist()` also takes a `Plane2D` or
+[polar axes](#polar-axes).
+
+### ecdf
+
+For a cumulative distribution without choosing bins, use `ecdf()`. Like `hist()`,
+it is a free function in `<sextant/derived.h>`.
+
+```cpp
+Axes& ecdf(Axes& ax, std::span<const double> data,
+           LineOptions line_opts = {}, EcdfOptions opts = {});
+```
+
+```cpp
+auto fig = sextant::Figure::create();
+double times[]{4, 1, 2, 2, 8};
+sextant::ecdf(*fig->axes(), times, {.name = "fraction still waiting"},
+              {.complementary = true}).legend();
+```
+
+On `Axes` or `Plane2D` this adds one ordinary [line](#line), sorted by value.
+It sets `drawstyle` itself: `StepsPost` from 0 to 1, or `StepsPre` from 1 to 0
+for the complement. [`EcdfOptions`](reference.md#ecdfoptions) takes `weights`
+as for `hist()`. With no samples left it adds nothing; a zero total weight
+otherwise throws `std::invalid_argument`.
+
+### box_whisker
+
+```cpp
+BoxWhiskerParts box_whisker(Axes& ax, std::span<const double> data,
+                            const BoxWhiskerOptions& opts = {});
+BoxWhiskerParts box_whisker(Axes& ax, std::span<const std::vector<double>> groups,
+                            const BoxWhiskerOptions& opts = {});
+```
+
+```cpp
+auto fig = sextant::Figure::create();
+auto parts = sextant::box_whisker(*fig->axes(), {{1, 2, 2, 3, 9}, {2, 3, 4, 5, 6}},
+                                  {.means = true});
+```
+
+Give one sample or a vector of samples, one per group. Both `box_whisker()` and
+[`violin()`](#violin) are free functions on `Axes` and `Plane2D`. They skip
+non-finite observations and put the groups at 1, 2, … unless you give `positions`.
+Set `orientation = Orientation::Horizontal` to put those positions on y. `widths`
+takes one full width in data units or one per group. Each plot takes one cycle
+colour even if you give `colors` per group, and a `name` gives one legend key.
+
+The box spans the middle half of the observations, with a line at the median.
+The whiskers reach the outermost observations within `whis` (default 1.5) times
+the interquartile range of either box edge. Use `whis_percentiles = Range{5, 95}`
+for percentile limits instead. Points beyond the whiskers are drawn separately;
+see [`BoxWhiskerOptions`](reference.md#boxwhiskeroptions).
+
+The result is a [`BoxWhiskerParts`](reference.md#boxwhiskerparts), not the axes.
+Its `boxes`, `outliers` and
+`means` are lists of [object ids](#objects-and-ids) for ordinary scatters. One
+scatter holds all the boxes, or one per group with `colors`. Empty groups keep
+their box slots but contribute no markers. With no finite data all three lists
+are empty.
+
+### violin
+
+```cpp
+ViolinParts violin(Axes& ax, std::span<const double> data,
+                   const ViolinOptions& opts = {});
+ViolinParts violin(Axes& ax, std::span<const std::vector<double>> groups,
+                   const ViolinOptions& opts = {});
+```
+
+```cpp
+auto fig = sextant::Figure::create();
+auto parts = sextant::violin(*fig->axes(), {{1, 1, 2, 3, 5}, {1, 3, 4, 4, 5}},
+                             {.widths = {0.8}, .lines = false});
+```
+
+Give the groups as for [`box_whisker()`](#box_whisker). Each body mirrors a
+Gaussian kernel density from the group's minimum to its maximum, scaled to the
+group's own peak width. [`ViolinOptions`](reference.md#violinoptions) sets the
+number of density samples (`points`) and the smoothing (`bandwidth`, a multiple
+of the sample standard deviation). By default a dot marks the median and a
+capped line joins the extremes. Turn them off separately with `medians` and `lines`.
+
+In [`ViolinParts`](reference.md#violinparts), `bodies` holds one [fill](#fill)
+id per group, `lines` the scatter
+ids for the dots and ranges (one scatter, or one per group with `colors`). An
+empty or constant group keeps an empty fill; a constant group still has a median.
 
 ### heatmap and imshow
 
@@ -481,6 +606,31 @@ the smallest count above 0) and colorbar. Bins are numpy's: half-open, the last 
 including its upper edge; points outside or with a NaN are not counted. Unequal
 lengths, a bin count below 1, an empty range or unordered edges throw
 `std::invalid_argument`. Not on `Plane2D`.
+
+### hist_hex
+
+```cpp
+Axes& hist_hex(Axes& ax, std::span<const double> x, std::span<const double> y,
+               HistHexOptions opts = {});
+```
+
+```cpp
+auto fig = sextant::Figure::create();
+double x[]{1, 1, 2, 3, 3, 3}, y[]{1, 1, 2, 1, 1, 2};
+sextant::hist_hex(*fig->axes(), x, y, {.xbins = 4, .cmin = 1, .colorbar = true});
+```
+
+Like [`hist2d()`](#hist2d), but counting finite pairs in hexagons. This free
+function takes an `Axes` or a `Plane2D`. In [`HistHexOptions`](reference.md#histhexoptions),
+leave `ybins` unset for roughly regular hexagons in a square frame. `xrange` and
+`yrange` bound the **centres**, so a point just outside can still count. Bins
+are in data units even on a log axis. `cmin = 1` leaves out empty bins; if none
+remain, nothing is added.
+
+The result is one [heatmap_tri](#heatmap_tri). Hover shows the count, and
+`heatmap_tri_data()` gives six consecutive vertices per hexagon, each with that
+count, counter-clockwise from the lower right. The grid of centres comes first,
+then the grid offset half a step both ways, x slowest in each.
 
 ### fill
 
@@ -750,9 +900,16 @@ the call throws. Without box data in a direction, the box is `boxwidth` pixels
 across. Automatic limits widen to fit the bars, so nothing is clipped. Hovering a
 point shows its offsets: `y=2.5 box ±0.3 cap +0.6/-0.5`.
 
-The style fields (`color`, `linewidth`, `capsize`, `capstyle`, `boxwidth`,
-`box_alpha`) are in [reference.md](reference.md#errorbaroptions). An unset colour
-is the series' own (a bar's edge colour); for `scatter_z` it is black.
+By default the whisker crosses the box. Set `whisker_from_box = true` in
+[`ErrorBarOptions`](reference.md#errorbaroptions) to start it at the box edges;
+an end that doesn't reach past its edge gets neither stem nor cap. `box_line`
+draws a line across the box at the data point. Its width in pixels (0 for none)
+is independent of `linewidth`; `box_line_color` defaults to the error bar's colour.
+These options apply in 2D and on planes. For boxes and whiskers calculated from
+samples, see [`box_whisker()`](#box_whisker).
+
+An unset error bar colour is the series' own (a bar's edge colour); for
+`scatter_z` it is black.
 
 ---
 
@@ -907,8 +1064,24 @@ fig->suptitle("Experiment 7");     // one title over the whole subplot grid
 "Title" names an axis or the whole axes; "label" is the text under an individual
 tick. `fontsize` is in pixels as drawn.
 
-Limits are automatic until you set them. `set_xlim`/`set_ylim` pin them; error
-bars are included when they are automatic.
+**Limits.** `set_xlim()` and `set_ylim()` pin the limits. `set_xlim_auto()`
+and `set_ylim_auto()` let either axis follow the data again, error bars included,
+without changing its scale or ticks. This also undoes a pan or zoom on that axis.
+`Axes3D` has the same two calls and `set_zlim_auto()`; [polar axes](#polar-axes)
+have `set_rlim_auto()`.
+
+On 2D `Axes`, `set_xmargin()` and `set_ymargin()` set the padding at **each end**
+of the automatic limits as a fraction of the span (default 0.05). On a log axis
+that's a fraction of the span in decades. Fixed limits and heatmap extents aren't
+padded. A negative or non-finite margin throws `std::invalid_argument`.
+
+```cpp
+auto fig = sextant::Figure::create();
+double y[]{3, 1, 4, 2};
+auto ax = fig->axes();
+ax->line(y).set_xlim(1, 2);              // just the middle two points
+ax->set_xmargin(0).set_xlim_auto();      // all four, x from 0 to 3
+```
 
 **Legend.** A series appears in the legend when it has a non-empty `name` and
 `show_legend` is left `true`. `legend()` places it: `LegendOptions::anchor` puts
@@ -927,6 +1100,24 @@ bar, measured for its own numbers, stacked outward from the frame in plot order.
 `set_colorbar_style()` styles all of an axes' bars, and chooses the side with
 `ColorbarOptions::anchor` (`Left`, `Right`, `Top`, `Bottom`).
 
+**Automatic ticks.** On 2D `Axes`, `set_xtick_count()` and `set_ytick_count()`
+set a target, not an exact number (default 7; less than 1 throws). Linear steps
+round to convenient values; on log and symlog axes the count controls how many
+decades are skipped. Explicit positions take precedence.
+
+To make room for long labels, set `xtick_rotation` or `ytick_rotation` in
+[`AxesStyle`](reference.md#axesstyle). Give finite degrees counter-clockwise.
+The labels stay centred on their ticks. Rotation applies only to 2D `Axes`.
+
+```cpp
+auto fig = sextant::Figure::create();
+double days[]{1, 2, 3}, totals[]{20, 14, 18};
+fig->axes()->set_axes_style({.xtick_rotation = 45.0f})
+           .bar(days, totals)
+           .set_xticks(days, {"Monday", "Tuesday", "Wednesday"})
+           .set_ytick_count(5);
+```
+
 **Explicit ticks:**
 
 ```cpp
@@ -941,8 +1132,9 @@ constructor from `std::initializer_list` only in C++26. The labels are a
 `std::vector<std::string>`, so those *can* be written inline. An empty span goes
 back to automatic ticks; to hide an axis' ticks, see [Styling](#styling).
 
-`cla()` resets the axes completely: plot objects, limits, titles, styles, legend
-and ticks. To change the data of a live plot, use
+`cla()` resets the axes completely: plot objects, limits, margins, titles, styles,
+legend and ticks. A shared axis stays shared and keeps its limits and scale, but
+its margin and tick count reset for the whole group. To change a live plot, use
 [`set_*_data()`](#live-updates-and-threads) instead, which keeps everything else.
 
 > **Ordering gotcha.** `set_title(text, size)` stores its size in the axes style,
@@ -971,7 +1163,8 @@ On a log axis values <= 0 are clipped off the frame (a bar stands on its bottom
 edge) and ignored by the automatic limits, and `set_xlim()` / `set_ylim()` with an
 end <= 0 throw. Switching to `Log` drops set limits that reach 0 back to automatic.
 Ticks fall on the decades, labelled `10^3`; symlog adds 0 and the negative decades.
-A [heatmap](#heatmap-and-imshow) keeps its axes linear.
+A [heatmap](#heatmap-and-imshow) follows the scale: cells evenly spaced in data
+units have unequal widths on a log axis.
 
 ### Tick formats and minor ticks
 
@@ -1001,8 +1194,9 @@ top->set_xlim(2.0, 8.0);                // moves both
 
 Axes that share an axis hold **one set of limits and one scale**: `set_xlim()`,
 `set_xscale()`, pan, zoom and the panel's fields on any of them move them all, and
-automatic limits cover all their data. Tick positions, formats and titles stay per
-axes. Inner subplots hide their tick labels by themselves, as
+automatic limits cover all their data. The margin and automatic tick count are
+shared too. Tick positions you give explicitly, formats, label rotation and titles
+stay per axes. Inner subplots hide their tick labels by themselves, as
 `plt.subplots(sharex=True)`, and give the room back; frames along a shared axis stay
 aligned, even with a legend or colorbar beside one. There is no unsharing. Sharing
 an axes of another figure throws.
@@ -1272,7 +1466,8 @@ The plot kinds take the options of their `Axes` counterparts:
 |---|---|
 | `plot(theta, r)`, `plot(r)` | Lines, curved along θ: steps, `loop`, dashes, legend and colour cycle as on `Axes` |
 | `scatter(theta, r)`, `scatter_z(theta, r, z)` | Markers; `scatter_z` with a colorbar beside the frame (`set_colorbar_style()`) |
-| `bar(theta, height)` | Ring sectors, `width` and `bottom` as in 2D; horizontal bars throw |
+| `bar(theta, height)` | Ring sectors, `width`, `colors` and `bottom` as in 2D, `widths` in radians; horizontal bars throw |
+| [`sextant::hist(ax, theta, …)`](#hist) | Angles in radians, wrapped into one turn from the first edge (default 0 to 2π). To straddle zero, give increasing edges from 3π/2 to 5π/2, for example. Vertical bars only |
 | `fill(theta, r1, r2)`, `fill(theta, r)` | The area between two curves, or inside one (a radar chart's); `Orientation::Vertical` fills between two θ curves |
 | `shape_poly(theta, r)` | A filled polygon in data coordinates |
 | `text(s, theta, r)`, `annotate(theta, r, s, ttheta, tr)` | Texts at (θ, r), or with both coordinates as frame fractions or pixels; mixed spaces throw |
@@ -1280,9 +1475,12 @@ The plot kinds take the options of their `Axes` counterparts:
 Edges are straight in (θ, r), so they are arcs where θ changes; everything is cut to
 the r limits and the sector, markers at the rim.
 
-**The frame.** `set_rlim()`, `set_rmin()`, `set_rmax()` (r = 0 and the largest r by
-default; a negative r lowers rmin), `set_rticks()`, `set_rtick_format()`,
-`set_rlabel_position()`; `set_thetagrids()` (every 45° by default),
+**The frame.** `set_rlim()`, `set_rmin()` and `set_rmax()` set the radial limits.
+`set_rlim_auto()` follows the data again without changing the turn, direction or
+sector. By default r runs from 0 to the largest r, rounded out to a tick; a
+negative r lowers rmin. Set the rings and their labels with `set_rticks()`,
+`set_rtick_format()` and `set_rlabel_position()`. For θ there are
+`set_thetagrids()` (every 45° by default),
 `set_theta_zero_location()` / `set_theta_offset()`, `set_theta_direction()` (1
 counter-clockwise, -1 clockwise), and a sector with `set_thetamin()` /
 `set_thetamax()` / `set_thetalim()` (at most 360° apart). `rlim()`,
@@ -1448,7 +1646,8 @@ docked beside the plot. It always runs on its own thread.
 **Selecting a subplot.** Click a subplot to select it (it is outlined), or pick it
 in the menu bar. The panels edit the selected subplot, and navigation acts on it.
 
-**Navigating** is on by default. Use `Figure::create({.navigate = false})` to
+**Navigating** is on by default. Set `navigate` in [`FigureOptions`](reference.md#figureoptions)
+with `Figure::create({.navigate = false})` to
 start with it off, or toggle it with Edit → Navigate.
 In 2D, left-drag pans, the wheel zooms at the
 cursor, and Shift+drag draws a box to zoom to (a thin box zooms one axis, Esc
@@ -1845,8 +2044,12 @@ struct named after the kind (`LineData`, `ScatterData`, `ScatterZData`,
 `WedgeData`, `PieData`; in 3D `Bar3DData`, `SurfaceData`, `SurfaceTriData`,
 `IsosurfaceData`, `IsosurfaceTetData`, `VolumeData`, `Scatter3DData`, `Line3DData`,
 `Quiver3DData`), with fields named after the plotting
-call's arguments. `bar_data` covers `hist()` too (bin centres and heights), and `heatmap_data` covers `imshow()`, `imshow_rgb()`, `heatmap_rec()`
-and `hist2d()`. Texts and annotations read back the same way:
+call's arguments. `line_data()` covers `ecdf()` and `bar_data()` covers `hist()`
+(bin centres and heights). `BarData::bottom`, `widths` and `colors` are data,
+not style: change them with `set_bar_data(i, data)`. The span overload keeps them
+while the bar count stays the same. `heatmap_data()` covers `imshow()`,
+`imshow_rgb()`, `heatmap_rec()` and `hist2d()`, and `heatmap_tri_data()` covers
+`hist_hex()`. Texts and annotations read back the same way:
 `text_count()`, `text_data(i)` (`TextData`; in 3D `Text3DData`) and
 `set_text_data(i, …)`. An index past the count throws `std::out_of_range`.
 `hint_labels` are not read back.

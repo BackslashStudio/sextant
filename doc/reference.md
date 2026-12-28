@@ -15,10 +15,13 @@ For how these are used, see the [API guide](api.md) and [3D plots](3d.md).
   [FrameStats](#framestats)
 - [2D plot options](#2d-plot-options): [LineOptions](#lineoptions) ·
   [ScatterOptions](#scatteroptions) · [ScatterZOptions](#scatterzoptions) ·
-  [BarOptions](#baroptions) · [HistOptions](#histoptions) ·
+  [BarOptions](#baroptions) · [HistOptions](#histoptions) · [EcdfOptions](#ecdfoptions) ·
+  [BoxWhiskerOptions](#boxwhiskeroptions) · [BoxWhiskerParts](#boxwhiskerparts) ·
+  [ViolinOptions](#violinoptions) · [ViolinParts](#violinparts) ·
   [HeatmapOptions](#heatmapoptions) · [ImageOptions](#imageoptions) ·
   [HeatmapRecOptions](#heatmaprecoptions) · [HeatmapTriOptions](#heatmaptrioptions) ·
-  [ContourOptions](#contouroptions) · [Hist2dOptions](#hist2doptions) · [ColorNorm](#colornorm) ·
+  [ContourOptions](#contouroptions) · [Hist2dOptions](#hist2doptions) ·
+  [HistHexOptions](#histhexoptions) · [ColorNorm](#colornorm) ·
   [FillOptions](#filloptions) · [StackOptions](#stackoptions) · [BarStackOptions](#barstackoptions) ·
   [QuiverOptions](#quiveroptions) ·
   [AxLineOptions](#axlineoptions) · [AxSpanOptions](#axspanoptions) ·
@@ -65,7 +68,7 @@ Passed to `Figure::create()`.
 | `supersample` | `int` | `2` | Supersampling for window, PNG and the images of an SVG's 3D scenes, 1..4; 1 disables. Cost is quadratic. No effect on vector output |
 | `vsync` | `bool` | `true` | Cap the render loop at the display refresh rate. Turn off only to measure |
 | `theme` | `PanelTheme` | `Light` | Look of the window's panels (not the plot) |
-| `navigate` | `bool` | `true` | Whether Edit → Navigate starts switched on in the window. No effect on exports |
+| `navigate` | `bool` | `true` | Mouse navigation starts on; `false` starts the window with Edit → Navigate off. No effect on exports |
 
 ### FigureMargins
 
@@ -187,6 +190,9 @@ Returned by `Figure::frame_stats()`; cumulative since `show()`.
 
 ### LineOptions
 
+On `Axes`, a non-finite point breaks the line. Each run has square ends and starts
+its dash pattern anew, in the window, PNG and SVG.
+
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `color` | `std::optional<Color>` | unset | Unset = the axes' next [colour-cycle](api.md#the-model) colour, taken at the call |
@@ -246,7 +252,7 @@ Returned by `Figure::frame_stats()`; cumulative since `show()`.
 
 ### BarOptions
 
-Also the bar style of `sextant::hist()`.
+Also the bar style of `sextant::hist()`. On `PolarAxes` only `Vertical` is valid.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -263,15 +269,130 @@ Also the bar style of `sextant::hist()`.
 | `linewidth` | `float` | `0.5` | Edge width |
 | `errorbar` | `ErrorBarOptions` | | Hung off the bar's end; unset colour = `edgecolor` |
 | `hint_labels` | `std::vector<std::string>` | empty | |
+| `widths` | `std::vector<double>` | empty | Full thicknesses in data units (radians on polar axes), overriding `width`. Finite and >= 0, or NaN to skip the bar and its error bars |
+| `colors` | `std::vector<Color>` | empty | Fill colours instead of `color`, multiplied by `alpha`. The first supplies the legend key; the axes' colour cycle does not advance |
+
+`widths` and `colors` are data, like `bottom`. Unlike `bottom`, neither repeats a
+single entry: give one per bar or leave the vector empty. Read and replace them
+through `BarData` or `bar_options()` / `set_bar_options()`.
 
 ### HistOptions
 
-In `<sextant/derived.h>`; the binning of `sextant::hist()`.
+In `<sextant/derived.h>`; the binning of `sextant::hist()` on `Axes`, `Plane2D` and
+`PolarAxes`. The result is a bar. Omit `BarOptions` and `width` is 1 (bins touch);
+pass your own and it defaults to 0.8. `widths` overrides that fraction even for
+unequal bins. Neither setting changes the density.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `density` | `bool` | `false` | Normalize so the bars' area is 1 |
-| `cumulative` | `bool` | `false` | Each bin counts itself and every bin before it |
+| `density` | `bool` | `false` | Divide each bin's weight by the total in range and the bin width. With `cumulative`, divide the running total by the total in range only (last bin 1). A zero total gives zero heights in either case |
+| `cumulative` | `bool` | `false` | Running totals from the lowest bin |
+| `range` | `std::optional<Range>` | unset | Extent for even bins (10 by default); finite `lo < hi`. Unset = the samples' extent, widened by 0.5 each way for a single value; on polar axes, one turn from 0 |
+| `edges` | `std::vector<double>` | empty | Instead of `bins` and `range`: at least two finite, strictly increasing edges. Each bin includes its left edge; only the last includes its right edge |
+| `weights` | `std::vector<double>` | empty | One per sample, or empty for unit weights. Negative weights are allowed; NaN skips the sample, infinity throws |
+
+Polar angles wrap into one turn from the first edge, in radians. Non-finite
+samples are skipped. No samples left adds nothing; samples all outside the bins
+give zero heights.
+
+### EcdfOptions
+
+In `<sextant/derived.h>`; for `sextant::ecdf()` on `Axes` and `Plane2D`. The
+empirical cumulative distribution is one line, sorted by value. `ecdf()` sets
+`LineOptions::drawstyle` itself.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `weights` | `std::vector<double>` | empty | As in [HistOptions](#histoptions). No samples left adds nothing; otherwise a zero total throws |
+| `complementary` | `bool` | `false` | `true` draws 1 minus the distribution (`StepsPre`, from 1 to 0) instead of `StepsPost` from 0 to 1 |
+
+### BoxWhiskerOptions
+
+In `<sextant/derived.h>`; for `sextant::box_whisker()` on `Axes` and `Plane2D`.
+Each box spans the first to third quartiles of one group's finite observations,
+with a line at the median. Quartiles use linear interpolation. Whiskers reach the
+outermost observations within the bounds below, stopping no nearer than the box
+edges. Pixel lengths must be finite and nonnegative.
+
+Box edges and whisker ends are stored as offsets from the median, as are the
+range ends in `violin()`. On a log axis an end more than 15 decades below the
+median can appear too high.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `positions` | `std::vector<double>` | empty | One finite position per group; empty = 1, 2, … |
+| `widths` | `std::vector<double>` | empty | Full box widths in data units, one positive finite value or one per group. Empty = 0.15 times the span of the positions, clamped to [0.15, 0.5] |
+| `orientation` | `Orientation` | `Vertical` | `Horizontal` puts the positions along y |
+| `whis` | `double` | `1.5` | Reach beyond each quartile in multiples of the interquartile range; >= 0. Infinity reaches both extremes unless the quartiles coincide |
+| `whis_percentiles` | `std::optional<Range>` | unset | Percentile bounds instead of `whis`, e.g. `Range{5, 95}`; `0 <= lo <= hi <= 100` |
+| `capsize` | `float` | `6` | Total cap length; 0 = no caps |
+| `outliers` | `bool` | `true` | Mark observations beyond the whiskers |
+| `outlier_marker` | `MarkerStyle` | `Circle` | |
+| `outlier_size` | `float` | `6` | Marker diameter |
+| `outlier_color` | `std::optional<Color>` | unset | Unset = the group's colour |
+| `means` | `bool` | `false` | Mark each group's mean |
+| `mean_marker` | `MarkerStyle` | `Triangle` | |
+| `mean_size` | `float` | `8` | Marker diameter |
+| `mean_color` | `std::optional<Color>` | unset | Unset = the group's colour |
+| `colors` | `std::vector<Color>` | empty | One per group; empty = one cycle colour for all groups. Either way the plot takes one cycle colour |
+| `median_color` | `std::optional<Color>` | unset | Unset = the group's colour |
+| `median_linewidth` | `float` | `2` | 0 hides the median |
+| `linewidth` | `float` | `1` | Box outline and whiskers; 0 hides both and the fill |
+| `box_alpha` | `float` | `0.25` | Fill opacity multiplier in [0, 1]; 0 = outline only |
+| `name` | `std::string` | empty | Legend key on the first box only; empty = none |
+| `visible` | `bool` | `true` | As `LineOptions::visible`, for all parts |
+| `zorder` | `int` | `0` | As `LineOptions::zorder`, for all parts |
+
+### BoxWhiskerParts
+
+Returned by `sextant::box_whisker()`. Each field is a `std::vector<ObjectId>`
+of individually removable scatters. With no finite observations all three are
+empty and the colour cycle stays put.
+
+| Field | Meaning |
+|---|---|
+| `boxes` | One scatter for all boxes, or one per group with `colors`. Empty groups keep their place as NaN points |
+| `outliers`, `means` | One scatter per enabled series, or one per group with `colors`, in group order. Scatters with no points are omitted |
+
+### ViolinOptions
+
+In `<sextant/derived.h>`; for `sextant::violin()` on `Axes` and `Plane2D`. Each
+body mirrors a Gaussian kernel density from the group's minimum to its maximum,
+scaled to its own peak width. Non-finite samples are skipped. Pixel lengths must
+be finite and nonnegative.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `positions` | `std::vector<double>` | empty | One finite position per group; empty = 1, 2, … |
+| `widths` | `std::vector<double>` | empty | Full peak widths in data units, one positive finite value or one per group. Empty = 0.5 |
+| `orientation` | `Orientation` | `Vertical` | `Horizontal` puts the positions along y |
+| `points` | `int` | `100` | Equally spaced density samples including both ends; 2..65536 |
+| `bandwidth` | `std::optional<double>` | unset | Positive finite multiplier of the sample standard deviation (divisor `n - 1`). Unset = Scott's factor `n^(-1/5)` for `n` finite observations in the group |
+| `medians` | `bool` | `true` | Mark each median, even for a constant group |
+| `median_marker` | `MarkerStyle` | `Circle` | |
+| `median_size` | `float` | `6` | Marker diameter; 0 hides the marker |
+| `median_color` | `std::optional<Color>` | unset | Unset = the group's colour |
+| `lines` | `bool` | `true` | Join the minimum and maximum, independently of the median marker |
+| `linewidth` | `float` | `1` | Range line and caps; 0 hides both |
+| `line_color` | `std::optional<Color>` | unset | Unset = the group's colour |
+| `capsize` | `float` | `6` | Total cap length; 0 = no caps |
+| `body_alpha` | `float` | `0.3` | Opacity multiplier in [0, 1] for the body and its outline |
+| `edgecolor` | `std::optional<Color>` | unset | Outline colour; unset = the group's colour |
+| `edge_linewidth` | `float` | `0` | Outline width; 0 = none |
+| `colors` | `std::vector<Color>` | empty | As in [BoxWhiskerOptions](#boxwhiskeroptions) |
+| `name` | `std::string` | empty | Legend key on the first drawn body, else the first drawn scatter; empty = none |
+| `visible` | `bool` | `true` | As `LineOptions::visible`, for all parts |
+| `zorder` | `int` | `0` | As `LineOptions::zorder`, for all parts |
+
+### ViolinParts
+
+Returned by `sextant::violin()`. Both fields are `std::vector<ObjectId>`.
+No groups adds nothing; an empty group keeps its place.
+
+| Field | Meaning |
+|---|---|
+| `bodies` | One fill per group, a hidden empty fill for an empty or constant group |
+| `lines` | One scatter for the range lines and median markers, or one per group with `colors`, including empty groups. None with both off |
 
 ### HeatmapOptions
 
@@ -374,6 +495,33 @@ In `<sextant/derived.h>`; for `sextant::hist2d()`.
 | `name` | `std::string` | empty | Titles the colorbar |
 | `visible` | `bool` | `true` | As `LineOptions::visible` |
 | `zorder` | `int` | `0` | As `LineOptions::zorder` |
+
+### HistHexOptions
+
+In `<sextant/derived.h>`; for `sextant::hist_hex()` on `Axes` and `Plane2D`.
+Counts finite pairs in hexagons in data units. The ranges locate the centres:
+a point just outside can still fall in an edge hexagon. The result is one
+`heatmap_tri()`, or nothing if `cmin` removes every bin.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `xbins` | `int` | `100` | Steps along x; both bin counts must be positive |
+| `ybins` | `std::optional<int>` | unset | Steps along y; unset = `max(1, floor(xbins / sqrt(3)))` for roughly regular hexagons in a square frame |
+| `xrange`, `yrange` | `std::optional<Range>` | unset | Finite `lo < hi`. Unset = extent of the finite pairs, widened by 0.5 each way for one value, or [0, 1] for none. Both x ends expand by `1e-9` times the span |
+| `cmin` | `std::optional<double>` | unset | Omit counts below this; unset keeps zeros |
+| `cmap` | `Colormap` | `Viridis` | |
+| `norm` | `ColorNorm` | `linear()` | See [ColorNorm](#colornorm) |
+| `vmin`, `vmax` | `std::optional<float>` | unset | Extent of the retained counts, from the smallest positive count under `log()`, widened to bracket the centre under `two_slope()` |
+| `colorbar` | `bool` | `false` | |
+| `name` | `std::string` | empty | Titles the colorbar |
+| `visible` | `bool` | `true` | As `LineOptions::visible` |
+| `zorder` | `int` | `0` | As `LineOptions::zorder` |
+
+`heatmap_tri_data()` lists the `(xbins + 1) × (ybins + 1)` grid first, then the
+`xbins × ybins` grid offset by half a step on both axes (at most 2²² hexagons
+in all before filtering). Each grid runs x slowest, skipping omitted bins.
+Each hexagon has six consecutive vertices, counter-clockwise from the lower
+right, all with its count. The centre is midway between the top and bottom.
 
 ### ColorNorm
 
@@ -592,6 +740,12 @@ Error-bar **style**, the `errorbar` field of a 2D series' options.
 | `capstyle` | `CapStyle` | `Flat` | `Arrow` draws an open chevron pointing away from the point |
 | `boxwidth` | `float` | `10` | Box width across the whisker, for a direction without box data |
 | `box_alpha` | `float` | `0.25` | Box fill opacity, as a fraction of `color`'s; 0 = outline only |
+| `whisker_from_box` | `bool` | `false` | Start each whisker at the box edge instead of crossing the box. An end not beyond that edge draws neither stem nor cap |
+| `box_line` | `float` | `0` | Width of a stroke across the box at the point; finite and >= 0, 0 = off. Spans even a flat box, independently of `linewidth` |
+| `box_line_color` | `std::optional<Color>` | unset | Unset = the error bar's colour. The series' `alpha` applies too |
+
+The stroke is perpendicular to the axis with cap data, or with box data if
+there is no cap data. In either case y takes precedence over x.
 
 ---
 
@@ -653,11 +807,17 @@ Passed to `set_axes_style()` on `Axes` and `Axes3D`.
 | `minor_xtick_length`, `minor_ytick_length`, `minor_ztick_length` | `std::optional<float>` | unset | Likewise for `minor_tick_length` |
 | `xlabel_color`, `ylabel_color`, `zlabel_color` | `std::optional<Color>` | unset | Likewise for `label_color` |
 | `xlabel_fontsize`, `ylabel_fontsize`, `zlabel_fontsize` | `std::optional<float>` | unset | Likewise for `label_fontsize` |
+| `xtick_rotation`, `ytick_rotation` | `float` | `0` | Tick label angles in finite degrees counter-clockwise, centred on each tick. `Axes` only; ignored in 3D and polar |
 | `title_color`, `title_fontsize` | `Color`, `float` | `{0.15, …}`, `18` | Also set by `set_title()` |
 | `xtitle_color`, `xtitle_fontsize` | `Color`, `float` | `{0.15, …}`, `16.5` | |
 | `ytitle_color`, `ytitle_fontsize` | `Color`, `float` | `{0.15, …}`, `16.5` | |
 | `ztitle_color`, `ztitle_fontsize` | `Color`, `float` | `{0.15, …}`, `16.5` | 3D only |
 | `font_path` | `std::string` | empty | Titles and tick labels; absolute path to a .ttf/.ttc/.otf |
+
+On `Axes`, `set_xtick_count(n)` and `set_ytick_count(n)` target `n` automatic
+ticks (default 7, minimum 1). Linear steps round to convenient values; log and
+symlog axes thin the decades. Explicit tick positions take precedence. Like
+limits and margins, the target applies to the whole share group.
 
 ### Spine
 
@@ -684,6 +844,12 @@ value must be finite.
 | `base` | `double` | `10` | Log and symlog; > 1 |
 | `linthresh` | `double` | `1` | Symlog: the half-width of the linear part around 0; > 0 |
 | `linscale` | `double` | `1` | Symlog: the length of the linear part, in decades; > 0 |
+
+`set_xlim_auto()` and `set_ylim_auto()` restore automatic limits on `Axes` and
+`Axes3D`, as do `Axes3D::set_zlim_auto()` for z and `PolarAxes::set_rlim_auto()`
+for the radius. On `Axes`, `set_xmargin()` and `set_ymargin()` set the padding
+at each end as a fraction of the span in scale units (default 0.05, finite and
+nonnegative). Fixed limits and heatmap extents stay unpadded.
 
 ### GridOptions
 
@@ -1134,7 +1300,7 @@ field is a `std::vector` unless noted.
 | `LineData` | `x`, `y` (from `line(y)`, x is 0, 1, 2, …) |
 | `ScatterData` | `x`, `y`, `sizes` (empty = the options' `size`) |
 | `ScatterZData` | `x`, `y`, `z`, `sizes` |
-| `BarData` | `x`, `height` (from `sextant::hist()`, bin centres and heights), `bottom` (empty = every bar on 0) |
+| `BarData` | `x`, `height` (from `sextant::hist()`, bin centres and heights), `bottom` (empty = every bar on 0), `widths`, `colors` (`std::vector<Color>`). Empty `widths` or `colors` restores the uniform width or colour. The span overload of `set_bar_data()` keeps all three while the bar count stays the same |
 | `FillData` | `x`, `y1`, `y2`, `exclude` (`std::vector<bool>`, empty = none); for `Vertical`, `x` holds y and `y1`, `y2` the x curves |
 | `StackData` | `x` (y for a `Vertical` stack), `ys` (`std::vector<std::vector<double>>`, one per layer, bottom first, as given, not stacked) |
 | `BarStackData` | `x`, `heights` (`std::vector<std::vector<double>>`, one per layer, bottom first, as given, not stacked), `bottom` (as `BarData::bottom`) |

@@ -8,7 +8,7 @@
 <p align="center"><b>Plotting for C++ that never gets in the way.</b></p>
 
 <p align="center">
-  <a href="https://github.com/BackslashStudio/sextant/actions/runs/51815880661"><img src="https://img.shields.io/badge/CI-passing%20(v1.4.2)-brightgreen" alt="CI"></a>
+  <a href="https://github.com/BackslashStudio/sextant/actions/runs/52111722515"><img src="https://img.shields.io/badge/CI-passing%20(v1.5.0)-brightgreen" alt="CI"></a>
   <a href="https://github.com/BackslashStudio/sextant/releases/latest"><img src="https://img.shields.io/github/v/release/BackslashStudio/sextant" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/C%2B%2B-20-blue" alt="C++20">
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows | Linux | macOS">
@@ -100,14 +100,16 @@ int main() {
 | `line`              | Polylines, solid, dashed, dotted or dash-dot, any width, open or closed, optionally stepped, with markers. Millions of points. |
 | `scatter`           | Sixteen marker shapes, per-series colour and size, or a size per point (bubble charts).                                   |
 | `scatter_z`         | Scatter whose colour comes from a third value, with a colorbar.                                                           |
-| `bar`               | Bar charts, vertical or horizontal, positive or diverging, stacked with `bottom`.                                         |
+| `bar`               | Vertical or horizontal bars, with per-bar widths, colours and bases (`bottom`).                                         |
 | `bar_stack`         | Stacked bars from layers of heights, negative ones stacking downward; hover names the layer.                              |
-| `hist`              | Histograms: binning on top of the same bar plot, with `density` and `cumulative`.                                         |
+| `hist`              | Histograms with even or unequal bins, weights, density and cumulative counts.                                             |
+| `ecdf`              | Empirical cumulative distributions and their complements.                                                               |
+| `box_whisker`, `violin` | Compare groups with box plots or smoothed distributions.                                                            |
 | `heatmap`, `imshow` | Colour-mapped matrices over real coordinates or indices, with traced and labelled **contour lines**, on linear, log or symlog axes. |
 | `imshow_rgb`        | RGB and RGBA images, drawn as given.                                                                                      |
 | `heatmap_rec`       | Cells of any size, between given edges (matplotlib's `pcolormesh`).                                                       |
 | `heatmap_tri`       | Values on a triangle mesh, smoothly shaded (`tripcolor`).                                                                 |
-| `hist2d`            | Points binned into a heatmap, evenly or by edges.                                                                         |
+| `hist2d`, `hist_hex` | Count points in rectangular or hexagonal bins.                                                                         |
 | `contour`           | Contour lines or filled bands of a gridded z, with labels and a stepped colorbar.                                         |
 | `fill`              | The area between two curves, or down to a value; `Orientation::Vertical` fills across. Gaps, steps and crossings handled. |
 | `stack`             | Stacked areas with a zero, symmetric or streamgraph baseline.                                                             |
@@ -181,6 +183,7 @@ writes everything as vector.
 - **Decoration.** Titles, axis titles, legends inside or outside the frame,
   colorbars on any side, grids, a figure-wide suptitle, explicit ticks and tick
   labels, axes that cross at any point, per-axis fonts, colours and tick lengths.
+  In 2D, rotate tick labels, set a target tick count or adjust the margins around the data.
 - **Colormaps.** 26 of them: perceptual (Viridis, Plasma,
   Inferno, Magma, Cividis, Turbo), sequential, diverging and cyclic ones that wrap.
   `.reversed()` flips any, and `register_colormap()` adds your own.
@@ -271,7 +274,7 @@ while (!fig->wait_closed(1.0 / 60)) {   // until the window is closed
 
 - **A live window: `fig->show()`.** Pan, zoom, box-zoom with Shift+drag, orbit,
   hover for values, step back and forward through views, edit the plot and its
-  data, save from the File menu.
+  data, save from the File menu. Mouse navigation starts on by default.
 - **PNG: `fig->savefig("out.png")`.** Supersampled, at any DPI: `{.dpi = 192}`
   writes the same layout at twice the pixels.
 - **SVG: `fig->savefig("out.svg")`.** Vector, with each 3D group one embedded
