@@ -285,6 +285,17 @@ namespace sextant {
 
         std::shared_ptr<PolarAxes> add_subplot_polar(SubplotSpan span);
 
+        // Detach a subplot (including its twins), or just one twin. Retained
+        // handles keep their data. Null, foreign or detached handles throw
+        // std::invalid_argument. Vacated cells stay in the same fixed grid.
+        void remove_axes(const std::shared_ptr<Axes>& axes);
+        void remove_axes(const std::shared_ptr<Axes3D>& axes);
+        void remove_axes(const std::shared_ptr<PolarAxes>& axes);
+
+        // Detach all axes and forget the grid, its weights and the suptitle.
+        // Keep the window, size, appearance and event connections.
+        void clear();
+
         // Display. The window always runs on its own background thread.
         // pause: block the caller until ENTER is pressed on the console. The window
         // closes when this Figure is destroyed or close() is called. Use

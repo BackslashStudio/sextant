@@ -34,6 +34,34 @@ namespace lt {
             FigureLayout layout() const { return compute_figure_layout(fi->build_figure_snapshot(), W, H); }
         };
 
+        void test_detach() {
+            for (bool top_first : {true, false}) {
+                Column c;
+                auto removed = top_first ? c.top : c.bottom;
+                auto live = top_first ? c.bottom : c.top;
+                removed->sharey(*live);
+                auto twin = removed->twinx();
+                const Range both = live->xlim();
+                c.fig->remove_axes(removed);
+                const Range alone = live->xlim();
+                check(!same(both, alone) && !c.fi->find_slot_impl(live->cell_id())->xshare
+                      && !c.fi->find_slot_impl(live->cell_id())->yshare,
+                      "share: removing either member restores standalone auto limits and aspect freedom");
+                live->set_ylim(1, 2);
+                removed->set_xlim(40, 50).set_ylim(4, 5);
+                twin->set_xlim(60, 70);
+                check(same(live->xlim(), alone) && same(live->ylim(), {1, 2}),
+                      "share: neither a removed host nor its retained twin writes the survivor");
+                bool x = false, y = false;
+                try { removed->sharex(*live); } catch (const std::invalid_argument&) { x = true; }
+                try { live->sharey(*twin); } catch (const std::invalid_argument&) { y = true; }
+                check(x && y, "share: no rejoins from either direction");
+                c.fig->remove_axes(live);
+                live->set_xlim(0, 1);
+                check(same(removed->xlim(), {40, 50}), "share: both removal orders leave independent handles");
+            }
+        }
+
         void test_setters() {
             Column c;
             const Range x = c.top->xlim();
@@ -582,6 +610,7 @@ namespace lt {
 
     void test_share() {
         std::printf("\n[share groups: sharex / sharey]\n");
+        test_detach();
         test_setters();
         test_merge_and_refusals();
         test_lifetime();

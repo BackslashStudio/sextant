@@ -94,7 +94,7 @@ namespace lt {
 
     // The id an item labelled `label` gets directly inside panel window `w`, under
     // the figure id the shell pushes (for opening sections through window storage).
-    ImGuiID panel_item_id(ImGuiWindow* w, std::uint64_t figure_id, const char* label);
+    ImGuiID panel_item_id(ImGuiWindow* w, std::uint64_t figure_id, const char* label, int key = 0);
 
     // One 2D axes holding one line, in the public snapshot shape (for panel tests).
     sextant::FigureSnapshot one_line_snapshot(const std::vector<double>& x,

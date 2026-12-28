@@ -120,6 +120,8 @@ namespace sextant {
         // Click-to-select: the slot under the press (-1 = none), cleared on
         // release. Selection changes on release of a click that stayed in the cell.
         int press_slot = -1;
+        int press_key = 0; // selected layer at capture
+        int press_twin_x = 0, press_twin_y = 0; // navigation moves every layer
         // Whether the press was on the already-selected cell (only those navigate).
         bool press_on_selected = false;
         // Set by a selecting release, so the double-click completing it doesn't
@@ -142,6 +144,7 @@ namespace sextant {
         // Dragging a grid boundary. Captured at the press (`cols`: between columns;
         // `k`: the track after it), so each frame is computed from the press state.
         struct GridDrag {
+            std::uint64_t grid_epoch = 1;
             bool active = false;
             bool cols = true;
             int k = 0;
@@ -258,7 +261,8 @@ namespace sextant {
         Box3DStyle box3d_local;
         BoxAspect aspect_local;
 
-        // Figure-level, seeded once on the first frame (not per slot).
+        // Figure-level, seeded once per grid (not per slot).
+        std::uint64_t grid_epoch = 1;
         char suptitle_buf[256]{};
         SuptitleOptions suptitle_local;
         bool suptitle_synced = false;

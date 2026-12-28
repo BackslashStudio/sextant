@@ -309,10 +309,12 @@ namespace lt {
         return sextant::slot_view(ctx);
     }
 
-    ImGuiID panel_item_id(ImGuiWindow* w, std::uint64_t figure_id, const char* label) {
+    ImGuiID panel_item_id(ImGuiWindow* w, std::uint64_t figure_id, const char* label, int key) {
         // ImGui's own hashing, with the id push_figure_id() makes on top.
         w->IDStack.push_back(w->GetID(static_cast<int>(figure_id)));
+        if (key) w->IDStack.push_back(w->GetID(key));
         const ImGuiID id = w->GetID(label);
+        if (key) w->IDStack.pop_back();
         w->IDStack.pop_back();
         return id;
     }

@@ -66,6 +66,16 @@ namespace sextant {
         GridDrag  // a subplot-grid boundary was being dragged
     };
 
+    class Axes;
+    namespace detail {
+        // Adapter routing metadata, not part of the user-facing layer numbering.
+        // A side can acquire a new twin while an event waits for dispatch.
+        struct EventLayers {
+            int right = 0, top = 0;
+            static int key(const Axes& ax);
+        };
+    }
+
     // One flat record for every kind; the comments say which kinds fill a field.
     // Pixel coordinates are the figure's own: logical pixels, origin at the top
     // left of the plot area -- the frame savefig() writes at scale 1.
@@ -160,6 +170,7 @@ namespace sextant {
         // The cell under (x, y), or 0 outside every frame. Twins share the
         // host's identity; pick_twin distinguishes the layer on a pick.
         CellId cell_id = 0;
+        detail::EventLayers layers{};
     };
 
     using EventCallback = std::function<void(const Event&)>;

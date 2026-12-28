@@ -153,6 +153,7 @@ std::shared_ptr<A> Figure::Impl::add_impl(const char* who, const char* other,
         ax->d->next_twin_key = next_twin_key;
     }
     slots.push_back({rows, cols, first, last, ax});
+    grid = {rows, cols};
     return ax;
 }
 
@@ -176,11 +177,15 @@ std::shared_ptr<PolarAxes> Figure::Impl::add_subplot_polar_impl(int rows, int co
     pa->d->sheet.cell_id = allocate_cell_id();
     pa->d->sheet.owner = window_state.figure_id;
     slots.push_back({rows, cols, first, last, pa});
+    grid = {rows, cols};
     return pa;
 }
 
 FigureSnapshot Figure::Impl::build_figure_snapshot() const {
     FigureSnapshot fs;
+    fs.grid_epoch = grid_epoch;
+    fs.grid_rows = grid.rows;
+    fs.grid_cols = grid.cols;
     // Rebuilt from live Axes::Impl, so bump both generations.
     fs.generation      = next_snapshot_generation();
     fs.data_generation = next_snapshot_generation();
@@ -316,6 +321,7 @@ void Figure::Impl::apply_panel_edits_to_snapshot(FigureEdits* inv) {
             edit_box.journal(*edits, JournalViews{}, mark);
             return;
         }
+        if (edits->grid_epoch != prev->grid_epoch) return;
         FigureEdits undo;
         JournalViews views;
         auto next = patched(*prev, *edits, inv ? &undo : nullptr, &views);
@@ -330,6 +336,7 @@ void Figure::Impl::apply_panel_edits_to_snapshot(FigureEdits* inv) {
 
 std::shared_ptr<FigureSnapshot> Figure::Impl::patched(const FigureSnapshot& prev, const FigureEdits& edits,
                                                       FigureEdits* inv, JournalViews* views) const {
+    if (inv) inv->grid_epoch = prev.grid_epoch;
     // Shares plot buffers (CowVec); apply_plot_data_ops() clones on write.
     auto next = std::make_shared<FigureSnapshot>(prev);
     // New content, so a new generation.
@@ -400,13 +407,29 @@ std::shared_ptr<const FigureSnapshot> Figure::Impl::begin_panel_frame(FigureEdit
     return snap;
 }
 
+// Host-driven figures need a fresh snapshot after a structural change,
+// including a twin added directly through Axes between frames.
+void Figure::Impl::ensure_host_snapshot() {
+    ensure_any_axes();
+    const auto snap = snapshot_box.load();
+    if (snap && snap->grid_epoch == grid_epoch && snap->axes.size() == slots.size()) {
+        std::size_t i = 0;
+        for (; i < slots.size(); ++i) {
+            const auto s = slots[i].address();
+            const auto& old = snap->axes[i].slot;
+            if (s.cell_id != old.cell_id || s.twin_x != old.twin_x || s.twin_y != old.twin_y) break;
+        }
+        if (i == slots.size()) return;
+    }
+    apply_edits_and_publish();
+}
+
 std::shared_ptr<const FigureSnapshot> Figure::Impl::host_frame(FigureEdits* inverse) {
     if (open.load())
         throw std::logic_error(
             "Figure::Impl::host_frame(): the figure is shown, and its window thread "
             "drives it (close() it first)");
-    ensure_any_axes();
-    if (!snapshot_box.load()) apply_edits_and_publish();
+    ensure_host_snapshot();
     if (inverse) *inverse = FigureEdits{};
     return begin_panel_frame(inverse);
 }
@@ -416,10 +439,9 @@ FigureEdits Figure::Impl::apply_edits(FigureEdits edits) {
         throw std::logic_error(
             "Figure::Impl::apply_edits(): the figure is shown, and its window thread "
             "drives it (close() it first)");
-    ensure_any_axes();
-    if (!snapshot_box.load()) apply_edits_and_publish();
+    ensure_host_snapshot();
     FigureEdits inv;
-    if (edits.empty()) return inv;
+    if (edits.empty() || (edits.grid_epoch && edits.grid_epoch != grid_epoch)) return inv;
     // The host's thread drives the figure: nothing publishes in between.
     const auto prev = snapshot_box.load();
     stamp_figure_edits(edits, *prev);
@@ -619,6 +641,65 @@ std::shared_ptr<PolarAxes> Figure::add_subplot_polar(int index) {
 std::shared_ptr<PolarAxes> Figure::add_subplot_polar(SubplotSpan span) {
     const auto g = d->require_shape("Figure::add_subplot_polar");
     return d->add_subplot_polar_impl(g.rows, g.cols, span.first, span.last);
+}
+
+// -------------------------------------------------------------------------
+// Removal and clear
+// -------------------------------------------------------------------------
+void Figure::Impl::detach(Slot& slot) {
+    if (auto* host = slot.as2d()) {
+        for (auto* twin : {&host->d->twin_x, &host->d->twin_y}) {
+            if (!*twin) continue;
+            (*twin)->d->detach();
+            twin->reset();
+        }
+        host->d->detach();
+    }
+}
+
+template <class A>
+void Figure::Impl::remove_axes(const std::shared_ptr<A>& axes) {
+    // IDs are figure-local, and a twin has its host's ID. Match the handle.
+    for (auto it = slots.begin(); it != slots.end(); ++it) {
+        if (auto p = std::get_if<std::shared_ptr<A>>(&it->axes); p && *p == axes) {
+            detach(*it);
+            slots.erase(it);
+            // Retire the old snapshot's share membership before another
+            // panel patch can journal a removed layer's edits onto a survivor.
+            if (snapshot_box.load()) apply_edits_and_publish();
+            return;
+        }
+        if constexpr (std::is_same_v<A, Axes>) {
+            auto* host = it->as2d();
+            if (!host || !axes) continue;
+            for (auto* twin : {&host->d->twin_x, &host->d->twin_y}) {
+                if (*twin != axes) continue;
+                axes->d->detach();
+                twin->reset();
+                if (snapshot_box.load()) apply_edits_and_publish();
+                return;
+            }
+        }
+    }
+    throw std::invalid_argument("Figure::remove_axes: axes is not attached to this figure");
+}
+
+void Figure::remove_axes(const std::shared_ptr<Axes>& axes) { d->remove_axes(axes); }
+void Figure::remove_axes(const std::shared_ptr<Axes3D>& axes) { d->remove_axes(axes); }
+void Figure::remove_axes(const std::shared_ptr<PolarAxes>& axes) { d->remove_axes(axes); }
+
+void Figure::clear() {
+    for (auto& slot : d->slots) Impl::detach(slot);
+    d->slots.clear();
+    d->grid = {};
+    d->col_ratios.clear();
+    d->row_ratios.clear();
+    auto [journal, pending] = d->edit_box.reset_grid(++d->grid_epoch);
+    d->apply_figure_level(journal);
+    d->apply_figure_level(pending);
+    d->suptitle_text.clear();
+    d->suptitle_opts = {};
+    if (d->snapshot_box.load()) d->apply_edits_and_publish();
 }
 
 // -------------------------------------------------------------------------

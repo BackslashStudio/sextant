@@ -611,6 +611,8 @@ struct FigureEdits {
 
     // The figure stamps of the snapshot the panel drew; filled in by FigureEditBox.
     FigureStamps fig_seen = FigureStamps::any();
+    // Unlike field stamps this survives re-stamping an undo. Zero = unbound.
+    std::uint64_t grid_epoch = 0;
 
     // Must list every field above: a missing one is silently dropped when it
     // arrives without a per-axes edit.
@@ -2527,6 +2529,10 @@ void compose_axes_inverse(E& older, const E& newer) {
 }
 
 inline void compose_inverse(FigureEdits& older, const FigureEdits& newer) {
+    if (newer.grid_epoch && older.grid_epoch != newer.grid_epoch) {
+        if (older.grid_epoch) older = {};
+        older.grid_epoch = newer.grid_epoch;
+    }
     using edits_detail::keep_older;
     auto lane = [](auto& o, const auto& n) {
         for (const auto& [idx, e] : n) {

@@ -11,6 +11,7 @@ namespace {
     void fill_location(Event& e, const PointLocation& p) {
         e.axes = p.axes;
         e.cell_id = p.cell_id;
+        e.layers = p.layers;
         e.has_data = p.has_data;
         if (!p.has_data) return;
         e.xdata = p.x;
@@ -54,8 +55,14 @@ PointLocation locate_point(const FigureSnapshot& fsnap,
         loc.z = std::numeric_limits<double>::quiet_NaN();
         for (const AxesLayout::Twin& t : cell->twins) {
             if (fa->slot.key(t.layer) != cell->slot.key(t.layer)) continue;
-            if (t.layer == kLayerTwinX) loc.y2 = t.tr.to_data_y(y);
-            if (t.layer == kLayerTwinY) loc.x2 = t.tr.to_data_x(x);
+            if (t.layer == kLayerTwinX) {
+                loc.layers.right = cell->slot.twin_x;
+                loc.y2 = t.tr.to_data_y(y);
+            }
+            if (t.layer == kLayerTwinY) {
+                loc.layers.top = cell->slot.twin_y;
+                loc.x2 = t.tr.to_data_x(x);
+            }
         }
         return loc;
     }

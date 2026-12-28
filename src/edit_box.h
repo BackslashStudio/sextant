@@ -164,6 +164,7 @@ void stamp_view(E& e, const Snap& s) {
 // Every stamp and id of a whole edit, from snapshot `snap`: what
 // Figure::Impl::apply_edits() does to an edit (an undo) before applying it.
 inline void stamp_figure_edits(FigureEdits& f, const FigureSnapshot& snap) {
+    if (!f.grid_epoch) f.grid_epoch = snap.grid_epoch;
     for (auto& [idx, e] : f.per_axes)
         if (const RenderSnapshot* s = snap.find2d(idx)) {
             stamp_edit(e, *s);
@@ -224,9 +225,26 @@ public:
         stamp_from_drawn(slot_index, e);
     }
 
+    // Keep drawn_ until the panel starts its next frame: callbacks still
+    // running over the retired snapshot must not write to the new grid.
+    // Return figure edits in replay order: appearance survives a clear.
+    std::pair<FigureEdits, FigureEdits> reset_grid(std::uint64_t epoch) {
+        std::scoped_lock lk(mutex_);
+        grid_epoch_ = epoch;
+        // A render drain may still be patching the retired snapshot. Its
+        // appearance comes after the journal and before pending edits.
+        merge_figure_edits(journal_.figure, in_flight_);
+        in_flight_ = {};
+        auto edits = std::make_pair(std::move(journal_.figure), std::move(pending_));
+        pending_ = {};
+        journal_ = {};
+        return edits;
+    }
+
     // Figure-level edits (currently the suptitle).
     void update_figure(const std::function<void(FigureEdits&)>& fn) {
         std::scoped_lock lk(mutex_);
+        if (drawn_ && drawn_->grid_epoch != grid_epoch_) return;
         fn(pending_);
         if (drawn_) pending_.fig_seen = drawn_->stamps;
     }
@@ -235,6 +253,8 @@ public:
     // like update()'s, then merged into what is pending, the latest value winning.
     void push(FigureEdits edits) {
         std::scoped_lock lk(mutex_);
+        if ((drawn_ && drawn_->grid_epoch != grid_epoch_)
+            || (edits.grid_epoch && edits.grid_epoch != grid_epoch_)) return;
         if (drawn_) stamp_figure_edits(edits, *drawn_);
         for (auto& [idx, e] : edits.per_axes) merge_axes(slot_edit(idx), e);
         for (auto& [idx, e] : edits.per_axes3d) merge_axes(slot_edit3d(idx), e);
@@ -270,6 +290,9 @@ public:
     std::optional<FigureEdits> load_and_clear(DrainMark& mark) {
         std::scoped_lock lk(mutex_);
         mark = {col_discards_, row_discards_};
+        // Only the single render thread uses this drain; retain just the
+        // figure fields until its matching journal commit or a grid reset.
+        merge_figure_edits(in_flight_, pending_);
         return take_pending();
     }
 
@@ -293,6 +316,7 @@ public:
     // has overridden since then are left out.
     void journal(const FigureEdits& f, const JournalViews& views, const DrainMark& since) {
         std::scoped_lock lk(mutex_);
+        if (f.grid_epoch == grid_epoch_) in_flight_ = {};
         journal_locked(f, views, since.cols == col_discards_, since.rows == row_discards_);
     }
 
@@ -351,6 +375,7 @@ private:
         // FigureEdits::empty(): a figure-level edit has no per-axes entry.
         if (pending_.empty()) return std::nullopt;
         FigureEdits out = std::move(pending_);
+        out.grid_epoch = grid_epoch_;
         pending_ = FigureEdits{};
         return out;
     }
@@ -440,6 +465,7 @@ private:
 
     // Both lanes into one journal keyed by slot (a slot is one kind only).
     void journal_locked(const FigureEdits& f, const JournalViews& v, bool cols = true, bool rows = true) {
+        if (f.grid_epoch && f.grid_epoch != grid_epoch_) return;
         const auto view = [](const std::vector<JournalView>& vs, std::size_t i) {
             return i < vs.size() ? &vs[i] : nullptr;
         };
@@ -547,7 +573,9 @@ private:
 
     std::mutex      mutex_;
     std::uint64_t   col_discards_ = 0, row_discards_ = 0;   // DrainMark
+    std::uint64_t   grid_epoch_ = 1;
     FigureEdits     pending_;
+    FigureEdits     in_flight_;
     PlotDataJournal journal_;
     std::shared_ptr<const FigureSnapshot> drawn_;
 };

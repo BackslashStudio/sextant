@@ -125,22 +125,19 @@ struct Figure::Impl {
         check_ratios(who, row_ratios, rows, "rows");
     }
 
-    // Ensure at least one cell exists (for show/savefig/resize_to_frame).
-    // Unlike get_or_create_axes(), accepts a 3D slot 1.
+    // Show/export supply a default axes only on a pristine figure. An
+    // explicitly emptied figure must stay empty, even across a show().
     void ensure_any_axes() {
-        if (slots.empty()) {
-            check_ratios_for_shape("Figure", 1, 1);
-            auto ax = std::shared_ptr<Axes>(new Axes());
-            ax->d->cell_id = allocate_cell_id();
-            ax->d->next_twin_key = next_twin_key;
-            ax->d->owner = window_state.figure_id;
-            slots.push_back({1, 1, 1, 1, std::move(ax)});
-        }
+        if (slots.empty() && next_cell_id == 1 && grid_epoch == 1)
+            add_subplot_impl(1, 1, 1, 1);
     }
 
     // The implicit single-axes case (slot 1,1,1).
     Axes& get_or_create_axes() {
-        ensure_any_axes();
+        if (slots.empty()) {
+            const Shape g = grid_shape();
+            add_subplot_impl(g.rows ? g.rows : 1, g.cols ? g.cols : 1, 1, 1);
+        }
         if (slots.front().aspolar())
             throw std::invalid_argument(
                 "Figure::axes: this Figure's first cell holds a polar axes; "
@@ -153,12 +150,15 @@ struct Figure::Impl {
         return *ax;
     }
 
-    // The grid shape fixed by the first slot; rows = 0 if none yet.
+    // The fixed shape outlives the last occupied slot. Only clear starts a new grid.
     struct Shape { int rows = 0, cols = 0; };
-    Shape grid_shape() const {
-        if (slots.empty()) return {};
-        return { slots.front().rows, slots.front().cols };
-    }
+    Shape grid;
+    Shape grid_shape() const { return grid; }
+    std::uint64_t grid_epoch = 1;
+
+    template <class A> void remove_axes(const std::shared_ptr<A>& axes);
+    static void detach(Slot& slot);
+    void ensure_host_snapshot();
 
     static std::string describe(int first, int last) {
         return first == last

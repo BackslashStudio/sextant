@@ -26,6 +26,7 @@ namespace sextant {
 
 Axes::Axes() : d(std::make_unique<Impl>()) {}
 CellId Axes::cell_id() const { return d->cell_id; }
+int detail::EventLayers::key(const Axes& ax) { return ax.d->twin_key; }
 Axes::~Axes() {
     d->leave_groups();
     // A twin the caller still holds outlives its host as a plain axes.
@@ -77,15 +78,32 @@ unsigned long long next_share_id() {
 void Axes::Impl::leave_groups() {
     for (auto* g : {&xshare, &yshare}) {
         if (!*g) continue;
-        std::erase((*g)->members, this);
+        auto& members = (*g)->members;
+        std::erase(members, this);
+        if (members.size() == 1) {
+            Impl* last = members.front();
+            (g == &xshare ? last->xshare : last->yshare).reset();
+        }
         g->reset();
     }
+}
+
+void Axes::Impl::detach() {
+    // A retained twin becomes a standalone axes. Neither its setters nor
+    // cla() may reach the old host, even through the shared color cycle.
+    if (host) cycle = std::make_shared<ColorCycle>(*cycle);
+    next_twin_key = std::make_shared<int>(-1);
+    leave_groups();
+    owner = 0;
+    host = nullptr;
+    layer = twin_key = 0;
 }
 
 // Joins the two groups, everyone joining taking `other`'s shared fields.
 void Axes::Impl::share(Impl& other, bool x, const char* who) {
     if (this == &other) return;
-    if (!owner || owner != other.owner)
+    // A detached axes can still make its own twins, never join a live group.
+    if (owner != other.owner || (!owner && (!next_twin_key || next_twin_key != other.next_twin_key)))
         throw std::invalid_argument(std::string(who) + ": the two axes belong to different figures");
     std::shared_ptr<ShareGroup> Impl::* group = x ? &Impl::xshare : &Impl::yshare;
     const auto og = this->*group;

@@ -72,7 +72,7 @@ struct Axes::Impl {
 
     // The figure that made this axes (its process-unique figure id, never
     // reused, unlike an address); sharex() refuses another figure's axes. 0 for
-    // a plane's sheet, which never shares.
+    // a plane's sheet or a detached axes.
     std::uint64_t owner = 0;
     CellId cell_id = 0;
     // Hosts share their figure's descending counter, even if retained after close.
@@ -97,6 +97,7 @@ struct Axes::Impl {
     void adopt_shared_x();
     void adopt_shared_y();
     void leave_groups();
+    void detach();
     // A new ticks stamp for the x (y) axis, the same on every member of its
     // group: the scale is the group's, and each member replays its own copy of
     // a panel scale edit (FigureEditBox::journal_shared()), so one member's

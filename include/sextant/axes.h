@@ -833,6 +833,7 @@ namespace sextant {
         struct Impl;
         std::unique_ptr<Impl> d;
         friend class Figure;
+        friend struct detail::EventLayers;
         // A Plane2D holds an Axes::Impl rather than being an Axes.
         friend class Plane2D;
         // A PolarAxes is a hidden Axes with a polar frame.

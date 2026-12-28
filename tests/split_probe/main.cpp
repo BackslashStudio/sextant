@@ -180,7 +180,7 @@ namespace {
 
     // Piece areas of the worst-cut polygons: a large scene gives comparable sizes;
     // a shaving loop gives a long tail of near-zero areas.
-    void detail(int N, std::size_t budget) {
+    void report_piece_areas(int N, std::size_t budget) {
         const Scene sc = make_c6(N, true, true);
         const FigureSnapshot fs = snapshot_for(sc);
         const FigureLayout lay = compute_figure_layout(fs, W, H);
@@ -401,7 +401,7 @@ int main(int argc, char** argv) {
                         : "");
         std::fflush(stdout);
         if (r.st.bailed) {
-            detail(N, 3000);
+            report_piece_areas(N, 3000);
             std::fflush(stdout);
             break;
         }

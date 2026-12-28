@@ -1145,7 +1145,7 @@ FigLevel snap_level(const FigureSnapshot& s) {
 }
 
 GridShape snap_grid(const FigureSnapshot& s) {
-    if (s.axes.empty()) return {};
+    if (s.axes.empty()) return {s.grid_rows, s.grid_cols};
     return { s.axes.front().slot.rows, s.axes.front().slot.cols };
 }
 
@@ -1160,6 +1160,7 @@ StyleRead snapshot_style_edits(std::string_view text, const FigureSnapshot& snap
     check_header(root, "style file");
     Issues is;
     StyleRead out;
+    out.edits.grid_epoch = snap.grid_epoch;
     FigRead fr;
     read_doc(root, snap_level(snap), snap_grid(snap), snap_cells(snap), target, out.edits, is, fr);
     if (fr.size) is.add("figure.size: not applied from the window; use Resize to plot frame");

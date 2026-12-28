@@ -2029,6 +2029,9 @@ inline unsigned long long next_snapshot_generation() {
 // What SnapshotBox holds: every axes with its grid slot, captured together.
 struct FigureSnapshot {
     std::vector<FigureAxesSnapshot> axes;
+    // The grid may outlive its last cell. A clear retires even edits without a cell key.
+    std::uint64_t grid_epoch = 1;
+    int grid_rows = 0, grid_cols = 0;
 
     const FigureAxesSnapshot* find_cell(CellId id) const {
         if (id <= 0) return nullptr;

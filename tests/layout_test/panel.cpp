@@ -209,9 +209,9 @@ namespace lt {
         check(w != nullptr, label("the panel window is called Cosmetic"));
         // All names closed, then `name` alone open (in the window's storage).
         auto only = [&](const char* group) {
-            for (const char* g: groups) w->StateStorage.SetInt(panel_item_id(w, st.figure_id, g), 0);
-            for (const char* o: old) w->StateStorage.SetInt(panel_item_id(w, st.figure_id, o), 0);
-            if (group) w->StateStorage.SetInt(panel_item_id(w, st.figure_id, group), 1);
+            for (const char* g: groups) w->StateStorage.SetInt(panel_item_id(w, st.figure_id, g, st.selection.key()), 0);
+            for (const char* o: old) w->StateStorage.SetInt(panel_item_id(w, st.figure_id, o, st.selection.key()), 0);
+            if (group) w->StateStorage.SetInt(panel_item_id(w, st.figure_id, group, st.selection.key()), 1);
             frame();
             return frame();
         };
@@ -318,7 +318,7 @@ namespace lt {
         // window, which is null between frames).
         if (ImGuiWindow* w = ImGui::FindWindowByName(window_name))
             for (const char* s: sections)
-                w->StateStorage.SetInt(panel_item_id(w, st.figure_id, s), 1);
+                w->StateStorage.SetInt(panel_item_id(w, st.figure_id, s, st.selection.key()), 1);
 
         IdConflictScan out;
         for (float y = 2.0f; y < H; y += 3.0f) {
@@ -817,6 +817,40 @@ namespace lt {
         check(st.selection.slot == 1, "select: the selection is normalized before any panel draws");
         check(pulled_slot_view(fs, st).synced_generation == st.selection.generation,
               "select: and the slot view seeds on its first pull, with no panel drawn");
+
+        // Removing the captured axes must retire both pan and box zoom,
+        // whether selection falls to the other slot or a same-position replacement.
+        // Navigation also moves unselected twins: replace each with the host still selected.
+        for (int layer : {0, kLayerTwinX, kLayerTwinY}) for (bool box : {false, true}) {
+            auto before = fs;
+            auto& slot = before.axes.front().slot;
+            if (layer == kLayerTwinX) slot.twin_x = -2;
+            if (layer == kLayerTwinY) slot.twin_y = -2;
+            Selection sel;
+            PlotViewState pv;
+            pv.navigate_enabled = true;
+            PlotPointer input;
+            input.x = in1x;
+            input.y = in1y;
+            input.pressed = input.active = true;
+            input.shift = box;
+            auto capture = update_plot_selection(sel, pv, before, layout, input);
+            check(box ? capture.box : capture.drag, "select: capture on the original cell");
+            input.pressed = false;
+            const auto held = update_plot_selection(sel, pv, before, layout, input);
+            check(box ? held.box : held.drag, "select: unchanged layers keep the gesture");
+            auto after = before;
+            if (layer == kLayerTwinX) after.axes.front().slot.twin_x = -3;
+            else if (layer == kLayerTwinY) after.axes.front().slot.twin_y = -3;
+            else if (box) after.axes.front().slot.cell_id = 3;
+            else after.axes.erase(after.axes.begin());
+            const auto move = update_plot_selection(sel, pv, after, layout, input);
+            input.active = false;
+            input.released = input.dragged = true;
+            const auto end = update_plot_selection(sel, pv, after, layout, input);
+            check(!move.drag && !move.box && !end.box_done && sel.slot == (layer ? 1 : box ? 3 : 2),
+                  "select: a gesture cannot outlive its target");
+        }
 
         // ---- Hovering the other cell lets nothing through to navigation.
         PlotNavGate g = frame(in2x, in2y, idle);
@@ -2511,7 +2545,7 @@ namespace lt {
             auto open_sections = [&] {
                 if (ImGuiWindow* w = ImGui::FindWindowByName("Cosmetic"))
                     for (const char* s: {"Figure", "Axis", "Ticks", "Legend & colorbar"})
-                        w->StateStorage.SetInt(panel_item_id(w, st.figure_id, s), 1);
+                        w->StateStorage.SetInt(panel_item_id(w, st.figure_id, s, st.selection.key()), 1);
             };
             open_sections();
             frame();
@@ -2603,7 +2637,7 @@ namespace lt {
         const auto edit_row = [&](int edge, int row, int rows) {
             const std::string label = std::string("panel: ") + (st.selection.layer ? "twin " : "host ") + names[edge];
             auto* win = ImGui::FindWindowByName("Cosmetic");
-            auto* table = win ? ImGui::TableFindByID(panel_item_id(win, st.figure_id, "spines")) : nullptr;
+            auto* table = win ? ImGui::TableFindByID(panel_item_id(win, st.figure_id, "spines", st.selection.key())) : nullptr;
             check(table && table->CurrentRow + 1 == rows, label + " is in the spine table");
             if (!table || table->CurrentRow + 1 != rows) return;
             const float y = table->OuterRect.Min.y + table->OuterRect.GetHeight() * (float(row) + 0.5f) / float(rows);
@@ -2743,7 +2777,7 @@ namespace lt {
             auto open_sections = [&] {
                 if (ImGuiWindow* w = ImGui::FindWindowByName("Cosmetic"))
                     for (const char* s: {"View", "Figure", "Axis", "Ticks", "Legend & colorbar"})
-                        w->StateStorage.SetInt(panel_item_id(w, st.figure_id, s), 1);
+                        w->StateStorage.SetInt(panel_item_id(w, st.figure_id, s, st.selection.key()), 1);
             };
             open_sections();
             frame();

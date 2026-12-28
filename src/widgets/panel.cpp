@@ -1188,7 +1188,10 @@ void follow_program_limits(SlotViewState& v, const Snap& sn) {
 } // namespace
 
 const FigureAxesSnapshot* normalize_selection(Selection& sel, const FigureSnapshot& fsnap) {
-    if (fsnap.axes.empty()) return nullptr;
+    if (fsnap.axes.empty()) {
+        sel.select(0);
+        return nullptr;
+    }
     const FigureAxesSnapshot* fa = fsnap.find_cell(sel.slot);
     // Only the initial choice prefers grid position one, regardless of creation order.
     if (!sel.slot) {
@@ -1253,17 +1256,24 @@ PlotNavGate update_plot_selection(Selection& sel, PlotViewState& pv, const Figur
     // Navigation pulls the shared slot view itself, after any change made here.
     const FigureAxesSnapshot* cur = normalize_selection(sel, fsnap);
     const int selected = cur ? cur->slot.cell_id : -1;
-    if (selected < 0) {
+    // Pan and box zoom affect the whole cell. Even an unselected twin
+    // must not inherit an old gesture when replaced during the drag.
+    if (!cur || (pv.press_on_selected && (pv.press_key != sel.key()
+            || pv.press_twin_x != cur->slot.twin_x || pv.press_twin_y != cur->slot.twin_y))) {
         pv.press_slot = -1;
         pv.press_on_selected = false;
         pv.box.active = false;
-        return gate;
+        pv.selected_by_last_click = false;
+        if (!cur) return gate;
     }
 
     const AxesLayout* under = find_cell_at(layout, in.x, in.y);
     const int under_slot = under ? under->slot.cell_id : -1;
 
     if (in.pressed) {
+        pv.press_key         = sel.key();
+        pv.press_twin_x      = cur->slot.twin_x;
+        pv.press_twin_y      = cur->slot.twin_y;
         pv.press_slot        = under_slot;
         pv.press_on_selected = under_slot == selected;
         // A double-click whose first click selected this cell doesn't reset it.
@@ -1353,6 +1363,10 @@ GridDragOut update_grid_drag(PlotViewState& pv, const FigureSnapshot& fsnap,
                              const PlotPointer& in, float tol) {
     GridDragOut out;
     PlotViewState::GridDrag& g = pv.grid_drag;
+    if (g.grid_epoch != fsnap.grid_epoch) {
+        g.active = false;
+        g.grid_epoch = fsnap.grid_epoch;
+    }
     const GridTracks t = grid_tracks(fsnap, layout.suptitle_band, fig_w, fig_h);
 
     auto emit = [&](bool cols, const std::vector<float>& w) {
@@ -1447,15 +1461,23 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
     CosmeticRefs st{ cosmetic, slot_view(ctx), ctx.view };
 
     // Separate functions per kind; they share the Figure group.
+    if (cosmetic.grid_epoch != fsnap.grid_epoch) {
+        cosmetic.grid_epoch = fsnap.grid_epoch;
+        cosmetic.suptitle_synced = cosmetic.layout_synced = false;
+    }
     sync_figure_from_snapshot(st.cosmetic, fsnap);
     sync_layout_from_snapshot(st.cosmetic, fsnap);
 
+    // An active input owns its own text even after the local buffer was
+    // reseeded. Never reuse it for a replacement cell, even across clear().
+    ImGui::PushID(ctx.selection.key());
     int idx = cur->slot.cell_id;
 
     if (const RenderSnapshot3D* cur3d = cur->snap3d()) {
         track_resolved_limits(st.slot_view, st.view, idx, cur3d->xlim_auto, cur3d->ylim_auto,
                               cur3d->zlim_auto);
         draw_cosmetic_3d(st, *cur3d, fsnap, edit_box, idx);
+        ImGui::PopID();
         return;
     }
 
@@ -2014,7 +2036,7 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
         draw_legend_colorbar_group<AxesEdit>(
             st, !cell_colorbar_requests(*cur).empty(),
             [&](auto&& fn){ edit_box.update(idx, fn); });
-
+    ImGui::PopID();
 }
 
 namespace {

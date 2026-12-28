@@ -580,7 +580,8 @@ namespace sextant {
                 CellMeasure m = measure(fsnap.axes[i], prep[i]);
                 if (frozen && !m.is3d)
                     for (const CellMeasure& f: frozen->cells)
-                        if (f.slot.cell_id == m.slot.cell_id && !f.is3d) {
+                        if (f.slot.cell_id == m.slot.cell_id && !f.is3d
+                            && f.slot.twin_x == m.slot.twin_x && f.slot.twin_y == m.slot.twin_y) {
                             m.reach_l = f.reach_l;
                             m.reach_r = f.reach_r;
                             m.reach_t = f.reach_t;
@@ -1203,7 +1204,7 @@ namespace sextant {
 
     // grid_tracks() at a fractional figure size (the inverse solves between pixels).
     static GridTracks tracks_at(const FigureSnapshot& fsnap, float suptitle_band, float fig_w, float fig_h) {
-        int rows = 1, cols = 1;
+        int rows = std::max(1, fsnap.grid_rows), cols = std::max(1, fsnap.grid_cols);
         if (!fsnap.axes.empty()) {
             rows = std::max(1, fsnap.axes.front().slot.rows);
             cols = std::max(1, fsnap.axes.front().slot.cols);

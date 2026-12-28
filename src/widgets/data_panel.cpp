@@ -3139,6 +3139,8 @@ namespace sextant {
             ImGui::TextDisabled("This axes has no plot objects.");
             return requests;
         }
+        // Do not carry an active editor over to the next selection.
+        ImGui::PushID(idx);
         const std::vector<DataPanelTab> tabs = data_panel_tabs(tables, nplanes);
 
         // One op sink per table. The lane depends on the slot's kind, not the
@@ -3307,6 +3309,7 @@ namespace sextant {
             }
             ImGui::EndTabBar();
         }
+        ImGui::PopID();
         ImGui::PopID();
         return requests;
     }

@@ -547,6 +547,7 @@ namespace lt {
                 std::vector<Event> out;
                 collect_plot_events(tracker, in, {}, fs, layout, event_bit(EventKind::Pick), out);
                 check(out.size() == 1 && out[0].cell_id == ax->cell_id() && out[0].axes == (i ? 1 : 4)
+                      && out[0].layers.right == slot.twin_x && !out[0].layers.top
                       && out[0].pick_twin == layer && out[0].pick_object == ax->last_object(),
                       "identity: pick reports cell, legacy span position, layer and object");
                 AxesEdit e;
@@ -580,13 +581,22 @@ namespace lt {
         check(free_hit.axes == -1 && free_hit.cell_id == a->cell_id() && !miss.cell_id && !miss.has_data,
               "identity: non-grid hit differs from stale layout or no hit");
 
-        // Simulate a replacement in the same layer without a public removal API.
+        // Replace just the twin and keep the old handle alive.
         const int old = fs.axes[0].slot.twin_x;
         Selection selection;
         selection.select(a->cell_id());
         selection.select_layer(kLayerTwinX, old);
-        ta.reset();
-        fi.find_slot_impl(a->cell_id())->twin_x.reset();
+        const auto retired = ta;
+        fi.host_frame();
+        fig->remove_axes(retired);
+        fi.edit_box.update(old, [](AxesEdit& e) {
+            e.xmin = -30; e.xmax = 30; e.xlim_auto = false;
+        });
+        fi.apply_panel_edits_to_snapshot();
+        fi.apply_edits_and_publish();
+        retired->set_xlim(50, 60).set_title("retired");
+        check(a->title().empty() && same(a->xlim(), {0, 10}) && same(retired->ylim(), {0, 10}),
+              "identity: removing a twin severs its host and share links without clearing its limits");
         ta = a->twinx();
         fi.edit_box.update(old, [&](AxesEdit& e) { e = bad; });
         fi.apply_edits_and_publish();
@@ -604,6 +614,84 @@ namespace lt {
               && fs.find2d(a->cell_id()) && ta->cell_id() == a->cell_id(),
               "identity: all projections keep their cell across cla");
         check(Figure::create()->axes()->cell_id() != 0, "identity: implicit axes have an id");
+
+        auto rejects = [](auto fn) {
+            try { fn(); } catch (const std::invalid_argument&) { return true; }
+            return false;
+        };
+        check(rejects([&] { fig->remove_axes(Figure::create()->axes()); })
+              && rejects([&] { fig->remove_axes(retired); })
+              && rejects([&] { fig->remove_axes(std::shared_ptr<Axes>{}); }),
+              "identity: a foreign, detached or null handle is not a member");
+        a->line(kX1, kY1);
+        const auto before = fi.host_frame();
+        CellId delivered = 0;
+        fig->connect(EventKind::MouseDown, [&](const Event& e) { delivered = e.cell_id; });
+        Event event;
+        event.kind = EventKind::MouseDown;
+        event.cell_id = a->cell_id();
+        fi.events->push(event);
+        fi.edit_box.update(a->cell_id(), [&](AxesEdit& e) { e = bad; });
+        fig->remove_axes(a);
+        auto replacement = fig->add_subplot(SubplotSpan{4, 5});
+        const auto after = fi.host_frame();
+        fig->dispatch_events();
+        check(before->find2d(delivered) && delivered == a->cell_id() && !after->find_cell(delivered)
+              && !after->find2d(before->find_cell(delivered)->slot.twin_x)
+              && after->find2d(replacement->cell_id())->ylim_auto && fig->add_subplot(1) == b,
+              "identity: replacing a span retires its layers, not its neighbours; old edits and events keep their IDs");
+        check(a->xlim().hi >= 10 && rejects([&] { fig->remove_axes(ta); }),
+              "identity: detached host retains data and its twin is no longer attached");
+        a->set_title("old"); ta->set_title("old twin");
+        check(replacement->title().empty(), "identity: old setters cannot reach a replacement");
+        fig->remove_axes(box); fig->remove_axes(polar);
+        fig->remove_axes(b); fig->remove_axes(replacement);
+        const auto empty = fi.host_frame();
+        check(empty->axes.empty() && compute_figure_layout(*empty, W, H).cells.empty()
+              && rejects([&] { fig->add_subplot(1, 1, 1); })
+              && rejects([&] { fig->remove_axes(box); }) && rejects([&] { fig->remove_axes(polar); }),
+              "identity: removing the last axes leaves a blank but fixed grid");
+        fig->render_svg();
+        check(fi.slots.empty(), "identity: export leaves the grid empty");
+        auto implicit = fig->axes();
+        check(implicit == fig->add_subplot(1), "identity: explicit axes access uses the retained shape");
+        fig->suptitle("old");
+        fig->set_col_ratios({1, 2, 3, 4, 5});
+        fig->resize(700, 500);
+        fig->set_background(Color::Red);
+        fi.host_frame();
+        FigureEdits change;
+        change.suptitle = "edited";
+        change.col_ratios = std::vector<float>{5, 4, 3, 2, 1};
+        change.margins = FigureMargins{31, 32, 33, 34};
+        const auto inverse = fi.apply_edits(change);
+        change.margins.reset();
+        change.background = Color::Blue;
+        fi.edit_box.push(change);
+        FigureEditBox::DrainMark mark;
+        const auto in_flight = fi.edit_box.load_and_clear(mark);
+        fi.edit_box.update_figure([](FigureEdits& e) { e.row_gap = 23.0f; });
+        const auto id = fi.window_state.figure_id;
+        fig->clear();
+        fi.edit_box.journal(*in_flight, {}, mark);
+        fi.edit_box.update_figure([](FigureEdits& e) { e.suptitle = "late"; });
+        check(fi.host_frame()->axes.empty() && rejects([&] { fig->add_subplot(1); }),
+              "identity: clear leaves no grid or implicit axes");
+        auto fresh = fig->add_subplot(2, 5, 1);
+        fi.edit_box.push(inverse);
+        check(fi.apply_edits(inverse).empty(), "identity: pre-clear undo is stale even on another five-column grid");
+        fi.apply_edits_and_publish();
+        const auto cleared = fi.snapshot_box.load();
+        delivered = 0;
+        event.cell_id = fresh->cell_id();
+        fi.events->push(event);
+        fig->dispatch_events();
+        check(cleared->suptitle.empty() && cleared->col_ratios.empty() && delivered == fresh->cell_id()
+              && same(cleared->background, Color::Blue) && cleared->margins.left == 31 && cleared->row_gap == 23
+              && rejects([&] { fig->remove_axes(implicit); })
+              && delivered > replacement->cell_id() && id == fi.window_state.figure_id
+              && fi.opts.width == 700 && fi.opts.height == 500,
+              "identity: clear retires pending and journaled edits, preserving size, window, listeners and ID sequence");
     }
 
     void test_twin() {
