@@ -1,5 +1,6 @@
 #include "sextant/figure.h"
 #include "figure_impl.h"
+#include "axes_rect.h"
 #include "axes_impl.h"
 #include "axes3d_impl.h"
 #include "window_thread.h"
@@ -114,6 +115,7 @@ Figure::Impl::Slot* Figure::Impl::find_or_reserve_slot(const char* who, int rows
             + describe(first, last) + ")");
 
     for (auto& s : slots) {
+        if (s.index < 0) continue;
         if (s.index == first && s.last == last) return &s;   // the same request again
         const AxesSlot have{ s.rows, s.cols, s.index, s.last };
         const bool disjoint = req.row1() < have.row0() || have.row1() < req.row0()
@@ -145,15 +147,25 @@ std::shared_ptr<A> Figure::Impl::add_impl(const char* who, const char* other,
                 + other + " axes");
         return *p;
     }
+    return make_cell<A>(rows, cols, first, last);
+}
+
+template <class A>
+std::shared_ptr<A> Figure::Impl::make_cell(int rows, int cols, int first, int last,
+                                          std::optional<AxesRect> rect) {
+    if (rect) check_axes_rect(*rect);
     auto ax = std::shared_ptr<A>(new A());
-    ax->d->mathtext = opts.mathtext;
-    ax->d->cell_id = allocate_cell_id();
-    if constexpr (std::is_same_v<A, Axes>) {
-        ax->d->owner = window_state.figure_id;
-        ax->d->next_twin_key = next_twin_key;
-    }
+    auto& state = [&]() -> auto& {
+        if constexpr (std::is_same_v<A, PolarAxes>) return ax->d->sheet;
+        else return *ax->d;
+    }();
+    state.mathtext = opts.mathtext;
+    state.cell_id = allocate_cell_id();
+    state.rect = rect;
+    if constexpr (!std::is_same_v<A, Axes3D>) state.owner = window_state.figure_id;
+    if constexpr (std::is_same_v<A, Axes>) state.next_twin_key = next_twin_key;
     slots.push_back({rows, cols, first, last, ax});
-    grid = {rows, cols};
+    if (!rect) grid = {rows, cols};
     return ax;
 }
 
@@ -172,13 +184,7 @@ std::shared_ptr<PolarAxes> Figure::Impl::add_subplot_polar_impl(int rows, int co
             + (first == last ? " already holds a " : " already hold a ")
             + (s->as3d() ? "3D" : "2D") + " axes");
     }
-    auto pa = std::shared_ptr<PolarAxes>(new PolarAxes());
-    pa->d->sheet.mathtext = opts.mathtext;
-    pa->d->sheet.cell_id = allocate_cell_id();
-    pa->d->sheet.owner = window_state.figure_id;
-    slots.push_back({rows, cols, first, last, pa});
-    grid = {rows, cols};
-    return pa;
+    return make_cell<PolarAxes>(rows, cols, first, last);
 }
 
 FigureSnapshot Figure::Impl::build_figure_snapshot() const {
@@ -414,12 +420,25 @@ void Figure::Impl::ensure_host_snapshot() {
     const auto snap = snapshot_box.load();
     if (snap && snap->grid_epoch == grid_epoch && snap->axes.size() == slots.size()) {
         std::size_t i = 0;
+        std::shared_ptr<FigureSnapshot> moved;
         for (; i < slots.size(); ++i) {
             const auto s = slots[i].address();
             const auto& old = snap->axes[i].slot;
             if (s.cell_id != old.cell_id || s.twin_x != old.twin_x || s.twin_y != old.twin_y) break;
+            if (s.rect != old.rect) {
+                if (!moved) moved = std::make_shared<FigureSnapshot>(*snap);
+                moved->axes[i].slot.rect = s.rect;
+            }
         }
-        if (i == slots.size()) return;
+        if (i == slots.size()) {
+            // A move changes the fit, not the cached measurements or data. Do
+            // not drain the edit box: begin_panel_frame captures the inverse.
+            if (moved) {
+                moved->generation = next_snapshot_generation();
+                snapshot_box.store(std::move(moved));
+            }
+            return;
+        }
     }
     apply_edits_and_publish();
 }
@@ -534,13 +553,13 @@ SvgRender Figure::Impl::render_svg(const SvgExportOptions& o, int w, int h) {
     raster.batch = [this, ss = opts.supersample](const SvgRasterContext::Batch& batch) {
         if (open.load() && window_thread) {
             bool unserved = false;
-            batch([&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi, bool last) {
+            batch([&](const RenderSnapshot3D& group, const Projector3D& proj, SvgRasterTarget target, float dpi, bool last) {
                 auto img = render_via_window([&](RenderDevice&, DataRenderer& data) {
                     // The window's export renderer persists across documents.
                     // Retire meshes once, not between groups of the same SVG.
                     RgbaImage image;
                     try {
-                        image = render_svg_group(data, group, proj, dpi, ss);
+                        image = render_svg_group(data, group, proj, target, dpi, ss);
                     } catch (...) {
                         data.end_frame();
                         throw;
@@ -557,8 +576,8 @@ SvgRender Figure::Impl::render_svg(const SvgExportOptions& o, int w, int h) {
         }
         // One headless session for all groups the window didn't serve.
         render_headless([&](RenderDevice&, DataRenderer& data) {
-            batch([&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi, bool) {
-                return render_svg_group(data, group, proj, dpi, ss);
+            batch([&](const RenderSnapshot3D& group, const Projector3D& proj, SvgRasterTarget target, float dpi, bool) {
+                return render_svg_group(data, group, proj, target, dpi, ss);
             });
             return RgbaImage{};
         }, true);
@@ -594,8 +613,17 @@ std::shared_ptr<Figure> Figure::create(FigureOptions opts) {
 }
 
 std::shared_ptr<Axes> Figure::axes() {
-    d->get_or_create_axes();   // throws if slot 1 holds a 3D axes
-    return std::get<std::shared_ptr<Axes>>(d->slots.front().axes);
+    return d->get_or_create_axes();
+}
+
+std::shared_ptr<Axes> Figure::add_axes(AxesRect rect) {
+    return d->make_cell<Axes>(0, 0, -1, -1, rect);
+}
+std::shared_ptr<Axes3D> Figure::add_axes3d(AxesRect rect) {
+    return d->make_cell<Axes3D>(0, 0, -1, -1, rect);
+}
+std::shared_ptr<PolarAxes> Figure::add_axes_polar(AxesRect rect) {
+    return d->make_cell<PolarAxes>(0, 0, -1, -1, rect);
 }
 
 std::shared_ptr<Axes> Figure::add_subplot(int rows, int cols, int index) {

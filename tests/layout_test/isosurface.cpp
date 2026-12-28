@@ -1028,8 +1028,8 @@ namespace lt {
             const auto before = draw(scene);
             const auto extractions = renderer.isosurface_extractions();
             SvgRasterContext raster;
-            raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& p, float dpi) {
-                return render_svg_group(renderer, group, p, dpi, 1);
+            raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& p, SvgRasterTarget target, float dpi) {
+                return render_svg_group(renderer, group, p, target, dpi, 1);
             };
             SvgSaveReport report;
             const auto both = render_figure_svg(scene, W, H, {}, &report, nullptr, raster);
@@ -1054,7 +1054,7 @@ namespace lt {
             const auto newer = snapshot();
             int nested = 0;
             raster.axes = {ax.get()};
-            raster.draw = [&](const RenderSnapshot3D&, const Projector3D&, float) {
+            raster.draw = [&](const RenderSnapshot3D&, const Projector3D&, SvgRasterTarget, float) {
                 if (!render_figure_svg(newer, W, H, vector).empty()) ++nested;
                 return RgbaImage{1, 1, {0, 0, 0, 0}};
             };

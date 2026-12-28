@@ -43,6 +43,8 @@ out float vDist;                        // logical px along the polyline
 uniform vec2  uResolution;
 TO_PX
 uniform float uHalfWidth;   // logical pixels
+uniform float uTexel;       // logical pixels per texel, zero unless undersampling a plane
+out float vAcross;
 uniform float uDistScale;   // aDist was measured at a different zoom; rescale
 const float kMiterLimit = 4.0;
 const float kGap = 3.4e38;  // a vertex at k_lineseg_gap: no segment there
@@ -51,7 +53,7 @@ const float kGap = 3.4e38;  // a vertex at k_lineseg_gap: no segment there
 // offset of the left corners (1/cos(theta/2) along the bisector); false for a
 // bevel or a path end (a zero-length neighbour), where each side keeps its own
 // normal.
-bool miter_joint(vec2 a, vec2 j, vec2 b, out vec2 off) {
+bool miter_joint(vec2 a, vec2 j, vec2 b, float radius, out vec2 off) {
     off = vec2(0.0);
     vec2 da = j - a, db = b - j;
     float la = length(da), lb = length(db);
@@ -65,7 +67,7 @@ bool miter_joint(vec2 a, vec2 j, vec2 b, out vec2 off) {
     if (den <= 1.0 / kMiterLimit) return false;   // too sharp, or den gone negative
     // The inner corner slides tan(theta/2) half widths along both segments; past
     // half the shorter one a quad would fold over itself.
-    if (uHalfWidth * sqrt(max(1.0 - den * den, 0.0)) > 0.5 * min(la, lb) * den) return false;
+    if (radius * sqrt(max(1.0 - den * den, 0.0)) > 0.5 * min(la, lb) * den) return false;
     off = m / den;                                // 1/cos(theta/2)
     return true;
 }
@@ -83,13 +85,16 @@ void main() {
     // A path end repeats its point. Compared as stored: a GPU may round to_px()
     // of two equal points differently, which would pass for a corner.
     bool first = aPrev == aP0, last = aNext == aP1;
+    // Include texel centres up to half a texel outside the stroke. The
+    // fragment shader weights them by overlap, not the expanded width.
+    float radius = uHalfWidth + 0.5 * uTexel;
     vec2 o0, o1;
-    if (first || !miter_joint(pp, p0, p1, o0)) o0 = nb;
-    bool bevel = last || !miter_joint(p0, p1, pn, o1);
+    if (first || !miter_joint(pp, p0, p1, radius, o0)) o0 = nb;
+    bool bevel = last || !miter_joint(p0, p1, pn, radius, o1);
     if (bevel) o1 = nb;
 
     float t = min(aCorner.x, 1.0);
-    vec2 quad = mix(p0, p1, t) + mix(o0, o1, t) * (aCorner.y * uHalfWidth);
+    vec2 quad = mix(p0, p1, t) + mix(o0, o1, t) * (aCorner.y * radius);
 
     // The bevel: p1 and the two segments' corners on the outer side. None for
     // a miter, at the end of the path, or at an exact reversal (no area).
@@ -98,7 +103,8 @@ void main() {
     float turn = (d.x * dn.y - d.y * dn.x) / (max(dl, 1e-6) * max(dnl, 1e-6));   // sin of the turn
     float side = turn > 0.0 ? -1.0 : 1.0;
     bool beveled = bevel && !last && dnl > 1e-6 && abs(turn) > 1e-4;
-    float open = aCorner.y > 0.5 ? side * uHalfWidth : 0.0;
+    float open = aCorner.y > 0.5 ? side * radius : 0.0;
+    vAcross = aCorner.x > 1.5 ? open : aCorner.y * radius;
     vec2 n = aCorner.y < 1.5 ? nb : vec2(-dn.y, dn.x) / max(dnl, 1e-6);
     vec2 px = aCorner.x > 1.5 ? p1 + n * open : quad;
 
@@ -124,6 +130,9 @@ void main() {
     inline constexpr char k_lineseg_frag[] = R"(
 #version 410 core
 in float vDist;
+in float vAcross;
+uniform float uHalfWidth;
+uniform float uTexel;
 uniform vec4  uColor;
 uniform vec4  uDash;        // on, off, on, off — logical px
 uniform float uDashPeriod;  // sum of uDash; <= 0 for a solid stroke
@@ -138,6 +147,11 @@ void main() {
         if (!on) discard;
     }
     FragColor = uColor;
+    if (uTexel > 0.0) {
+        float lo = max(-uHalfWidth, vAcross - 0.5 * uTexel);
+        float hi = min( uHalfWidth, vAcross + 0.5 * uTexel);
+        FragColor.a *= clamp((hi - lo) / uTexel, 0.0, 1.0);
+    }
 }
 )";
 

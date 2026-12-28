@@ -1,4 +1,5 @@
 #include "polar_axes_impl.h"
+#include "axes_rect.h"
 #include "object_remove.h"
 #include "polar_geometry.h"
 #include "read_back.h"
@@ -36,6 +37,11 @@ namespace {
 PolarAxes::PolarAxes() : d(std::make_unique<Impl>()) {}
 
 CellId PolarAxes::cell_id() const { return d->sheet.cell_id; }
+AxesRect PolarAxes::position() const { return free_position(d->sheet.rect); }
+PolarAxes& PolarAxes::set_position(AxesRect rect) {
+    set_free_position(d->sheet.rect, rect);
+    return *this;
+}
 PolarAxes::~PolarAxes() = default;
 
 PolarAxes& PolarAxes::plot(std::span<const double> theta, std::span<const double> r, LineOptions opts) {
@@ -311,12 +317,14 @@ PolarAxes& PolarAxes::set_colorbar_style(ColorbarOptions opts) {
 PolarAxes& PolarAxes::cla() {
     const bool mathtext = d->sheet.mathtext;
     const CellId cell = d->sheet.cell_id;
+    const auto rect = d->sheet.rect;
     const std::uint64_t owner = d->sheet.owner;
     std::shared_ptr<ColorCycle> cycle = std::move(d->sheet.cycle);
     const ObjectId id = d->id;
     *d = Impl{};
     d->sheet.mathtext = mathtext;
     d->sheet.cell_id = cell;
+    d->sheet.rect = rect;
     d->sheet.owner = owner;
     *cycle = ColorCycle{};
     d->sheet.cycle = std::move(cycle);

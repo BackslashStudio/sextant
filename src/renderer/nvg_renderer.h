@@ -17,6 +17,9 @@ struct NVGcontext;
 namespace sextant {
 struct Tick;
 
+// Maximum stroke extent plus the NanoVG antialiasing fringe at unit transform.
+float nvg_dash_padding(float linewidth);
+
 // Only draw_hint() sizes a box of its own; everything else is measured and
 // positioned by figure_layout.h.
 struct BoxSize { float w = 0.0f, h = 0.0f; };
@@ -37,13 +40,13 @@ public:
     // spokes, the outline and their labels in pass 3.
     void draw_polar_background(const PolarPlan& plan, const Color& fill);
     void draw_polar_frame(const PolarPlan& plan, const AxesStyle& style,
-                          bool grid_enabled, const GridOptions& grid_opts);
+                          bool grid_enabled, const GridOptions& grid_opts, const PlotRect* viewport = nullptr);
 
     // A 3D box from plan_box3d(): panes in pass 1 (they are back walls, so no
     // depth test is needed), frame and annotation in pass 3.
     void draw_box3d_panes(const Box3DPlan& plan, const RenderSnapshot3D& snap,
                           const PlotRect& frame);
-    void draw_box3d_frame(const Box3DPlan& plan, const RenderSnapshot3D& snap);
+    void draw_box3d_frame(const CellLayout& cell, const Box3DPlan& plan, const RenderSnapshot3D& snap);
     void draw_title3d(const CellLayout& cell, const RenderSnapshot3D& snap);
 
     // Positions come from compute_figure_layout() via CellLayout.
@@ -66,19 +69,20 @@ public:
 
     // Ticks, labels and (if grid_enabled) grid lines.
     void draw_ticks(const CellLayout& cell, const AxesStyle& style,
-                    bool grid_enabled, const GridOptions& grid_opts);
+                    bool grid_enabled, const GridOptions& grid_opts, const PlotRect* viewport = nullptr);
 
     void draw_titles(const CellLayout& cell, const RenderSnapshot& snap);
 
     // Texts from plan_texts()/plan_texts3d(): over the frame furniture, under
     // the legend and colorbar. `frame` is what clip_to_frame scissors to.
-    void draw_texts(const std::vector<TextDraw>& texts, const PlotRect& frame);
+    void draw_texts(const std::vector<TextDraw>& texts, const PlotRect& frame,
+                    const PlotRect* viewport = nullptr);
 
     // The legend in its reserved box; call only when cell.has_legend().
     void draw_legend(const CellLayout& cell, const LegendOptions& opts);
 
     // One colorbar from cell.colorbars; the caller loops.
-    void draw_colorbar(const ColorbarBox& box, const ColorbarOptions& opts);
+    void draw_colorbar(const CellLayout& cell, const ColorbarBox& box, const ColorbarOptions& opts);
 
     // Whole-figure title centered above the entire subplot grid.
     void draw_suptitle(int fig_w, float top_offset,

@@ -943,8 +943,8 @@ namespace lt {
             RenderDevice dev;
             DataRenderer renderer;
             SvgRasterContext provider;
-            provider.draw = [&](const RenderSnapshot3D& group, const Projector3D& projection, float dpi) {
-                return render_svg_group(renderer, group, projection, dpi, 1);
+            provider.draw = [&](const RenderSnapshot3D& group, const Projector3D& projection, SvgRasterTarget target, float dpi) {
+                return render_svg_group(renderer, group, projection, target, dpi, 1);
             };
             const auto compare = [&](int red, const std::string& what) {
                 front.generation = ++front.data_generation; // new sheet data on the same renderer

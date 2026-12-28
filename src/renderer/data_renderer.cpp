@@ -1304,6 +1304,15 @@ void main() {
                              "MARKER_COLOR", k_scatter3d_shade);
     }
 
+    PixelRect DataRenderer::scene_pixels(const PlotRect& pr, float win_w, float win_h) const {
+        const float s = pixel_ratio_;
+        if (fill_target_) return {0, 0, target_w_, target_h_};
+        const int w = target_w_ ? target_w_ : static_cast<int>(std::lround(win_w * s));
+        const int h = target_h_ ? target_h_ : static_cast<int>(std::lround(win_h * s));
+        return pixel_clip(pr.x * s, (win_h - pr.y - pr.h) * s,
+                          (pr.x + pr.w) * s, (win_h - pr.y) * s, w, h);
+    }
+
     // Scissor to this axes' plot rect, converting logical to framebuffer pixels
     // and rounding outward.
     void DataRenderer::begin_pass(const PlotRect& pr, float win_h) const {
@@ -1324,13 +1333,13 @@ void main() {
         const float s = pixel_ratio_;
         const float x0 = pr.x * s;
         const float y0 = (win_h - pr.y - pr.h) * s; // GL origin is bottom-left
-        const float x1 = cell_w_ ? static_cast<float>(cell_w_) : (pr.x + pr.w) * s;
-        const float y1 = cell_h_ ? static_cast<float>(cell_h_) : (win_h - pr.y) * s;
+        const float x1 = (pr.x + pr.w) * s;
+        const float y1 = (win_h - pr.y) * s;
         glEnable(GL_SCISSOR_TEST);
-        glScissor(static_cast<int>(std::floor(x0)),
-                  static_cast<int>(std::floor(y0)),
-                  static_cast<int>(std::ceil(x1) - std::floor(x0)),
-                  static_cast<int>(std::ceil(y1) - std::floor(y0)));
+        const auto r = fill_target_ ? PixelRect{0, 0, target_w_, target_h_}
+                     : pixel_clip(x0, y0, x1, y1, target_w_ ? target_w_ : std::numeric_limits<int>::max(),
+                                  target_h_ ? target_h_ : static_cast<int>(std::lround(win_h * s)));
+        glScissor(r.x, r.y, r.w, r.h);
 
         // Set blending explicitly: NanoVG leaves premultiplied blending behind,
         // while the data shaders emit straight alpha. Colors use straight alpha;
@@ -1852,7 +1861,8 @@ void main() {
             loc(lineseg_program_, "uResolution"), loc(lineseg_program_, "uColor"),
             loc(lineseg_program_, "uScale"), loc(lineseg_program_, "uOffset"),
             loc(lineseg_program_, "uHalfWidth"), loc(lineseg_program_, "uDash"),
-            loc(lineseg_program_, "uDashPeriod"), loc(lineseg_program_, "uDistScale")
+            loc(lineseg_program_, "uDashPeriod"), loc(lineseg_program_, "uDistScale"),
+            loc(lineseg_program_, "uTexel")
         };
         quiver_u_ = {
             loc(quiver_program_, "uResolution"), loc(quiver_program_, "uAlpha"),
@@ -3883,7 +3893,8 @@ void main() {
         std::vector<PlaneRaster> rasters(planes.size());
         for (const std::size_t pi: order) {
             const PlaneSnapshot& pl = planes[pi];
-            rasters[pi] = plane_raster(proj, pl.orient, pl.offset);
+            const int cap = plane_cap_ ? plane_cap_ : plane_raster_cap(pr);
+            rasters[pi] = plane_raster(proj.transform(), pl.orient, pl.offset, cap, plane_raster_cap(pr));
             if (peel_.active || pass == ScenePass::Partial) continue; // already prepared
             const CacheKey key{axes_index_, static_cast<int>(pi), -1};
             render_plane_raster(pl, static_cast<int>(pi), rasters[pi],
@@ -4012,8 +4023,25 @@ void main() {
     };
 
     bool DataRenderer::draw_scene3d(const RenderSnapshot3D& snap, const Projector3D& proj,
-                                    const PlotRect& pr, float win_w, float win_h, EventChannel* live_events) {
+                                    const PlotRect& pr, float win_w, float win_h, EventChannel* live_events,
+                                    float plane_extent) {
         plane_failed_ = false;
+        const float extent = plane_extent > 0 ? plane_extent : std::max(win_w, win_h);
+        const int nominal = plane_raster_cap(pr);
+        const int canvas_cap = plane_raster_cap({0, 0, extent, extent});
+        plane_cap_ = std::min(nominal, canvas_cap);
+        if (plane_cap_ < nominal && !snap.planes.empty()) {
+            // Match the unclipped sheet when possible, so subpixel strokes are
+            // not prematurely reduced to less than a texel. Bound the extra
+            // storage independently of the figure and of a free cell's extent.
+            int max_texture = 0;
+            glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
+            const int ss = std::max(1, static_cast<int>(std::ceil(pixel_ratio_ - 1e-3f)));
+            const int budget = std::min(max_texture, 4096) / ss;
+            plane_cap_ = std::min(nominal, std::max(canvas_cap, budget));
+        }
+        const auto [ox, oy, pixel_w, pixel_h] = scene_pixels(pr, win_w, win_h);
+        if (pixel_w == 0 || pixel_h == 0) return true;
         struct Group {
             SceneOrder opaque, translucent;
             std::vector<VolumeItem> volumes;
@@ -4079,12 +4107,6 @@ void main() {
         errors(snap.scatter3d, 0);
         errors(snap.lines3d, snap.scatter3d.size());
 
-        // Plot rect in framebuffer pixels, rounded as begin_pass()'s scissor.
-        const float s = pixel_ratio_;
-        const int ox = static_cast<int>(std::floor(pr.x * s));
-        const int oy = static_cast<int>(std::floor((win_h - pr.y - pr.h) * s));
-        const int px1 = cell_w_ ? cell_w_ : static_cast<int>(std::ceil((pr.x + pr.w) * s));
-        const int py1 = cell_h_ ? cell_h_ : static_cast<int>(std::ceil((win_h - pr.y) * s));
         const int layers = peel_layer_count();
         bool peel_ok = true;
         // Resolve every program before drawing any group. A late failure must
@@ -4100,7 +4122,7 @@ void main() {
                 if (count > 1) multi = true;
             }
             // Without peel targets even overlapping volumes march singly.
-            if (multi && layers > 0) peel_ok = ensure_peel_targets(px1 - ox, py1 - oy, true);
+            if (multi && layers > 0) peel_ok = ensure_peel_targets(pixel_w, pixel_h, true);
             if (multi && (layers == 0 || !peel_ok)) {
                 single = true;
                 multi = false;
@@ -4148,7 +4170,7 @@ void main() {
                                 g.translucent.planes.size() == g.opaque.planes.size();
             // Decide before drawing opaque texels: on allocation failure the
             // fallback needs to sample both passes with the ray compositor.
-            if (!direct && layers > 0 && peel_ok) peel_ok = ensure_peel_targets(px1 - ox, py1 - oy);
+            if (!direct && layers > 0 && peel_ok) peel_ok = ensure_peel_targets(pixel_w, pixel_h);
             const bool sorted = !direct && (layers == 0 || !peel_ok);
             draw_scene_pass(snap, proj, pr, win_w, win_h,
                             sorted ? ScenePass::SortedOpaque : ScenePass::Opaque, g.opaque);
@@ -4172,7 +4194,7 @@ void main() {
                 }
             }
             if (sorted) {
-                if (!volumes.empty()) copy_sorted_depth(ox, oy, px1 - ox, py1 - oy);
+                if (!volumes.empty()) copy_sorted_depth(ox, oy, pixel_w, pixel_h);
                 draw_sorted3d(snap, proj, pr, win_w, win_h, g.translucent, volumes, ox, oy);
             } else {
                 peel_translucent3d(snap, proj, pr, win_w, win_h, g.translucent, layers, ox, oy, volumes);
@@ -4739,7 +4761,8 @@ void main() {
                                              const Projector3D& proj, std::span<const std::size_t> order) {
         for (const auto pi : order) {
             const PlaneSnapshot& pl = planes[pi];
-            const PlaneRaster r = plane_raster(proj, pl.orient, pl.offset);
+            const PlaneRaster r = plane_raster(proj.transform(), pl.orient, pl.offset, plane_cap_,
+                                                plane_raster_cap(proj.frame()));
             const CacheKey key{axes_index_, static_cast<int>(pi), -1};
             render_plane_raster(pl, static_cast<int>(pi), r, plane_raster_cache_[key]);
         }
@@ -5223,22 +5246,28 @@ void main() {
 
         // Premultiplied accumulation from straight-alpha sources: alpha must
         // accumulate coverage (see begin_pass()).
-        // The sheet's scissor must match its rounded-up viewport, not the
-        // fractional display or export scale of the scene it will land in.
+        // Keep the sheet's scissor on its physical viewport. Styling is in
+        // nominal logical pixels, even when the texture samples fewer pixels.
         const float scene_ratio = pixel_ratio_;
-        const int scene_w = cell_w_, scene_h = cell_h_;
-        set_pixel_ratio(static_cast<float>(ss));
+        const int scene_w = target_w_, scene_h = target_h_;
+        const bool scene_fill = fill_target_;
+        set_pixel_ratio(static_cast<float>(ss) * raster.sample_ratio, c.w, c.h, true);
         plane_index_ = plane_index;
         const bool earlier_failure = plane_failed_;
         plane_failed_ = false;
+        // Only undersampled sheets need fractional stroke coverage. Restore
+        // the ordinary hard edges for subsequent full-density draws.
+        const bool undersampled = pixel_ratio_ < 1.0f;
+        if (undersampled) glProgramUniform1f(lineseg_program_, lineseg_u_.texel, 1.0f / pixel_ratio_);
         draw_plots(pl.sheet, raster.tr, {0.0f, 0.0f, raster.tr.pw, raster.tr.ph});
+        if (undersampled) glProgramUniform1f(lineseg_program_, lineseg_u_.texel, 0.0f);
         // A rejected source leaves the other plots drawable. Retry this sheet
         // next frame, but keep the failure for SVG's document-wide fallback.
         c.valid = true;
         c.data_generation = plane_failed_ ? 0 : data_generation_;
         plane_failed_ = earlier_failure || plane_failed_;
         plane_index_ = -1;
-        set_pixel_ratio(scene_ratio, scene_w, scene_h);
+        set_pixel_ratio(scene_ratio, scene_w, scene_h, scene_fill);
 
         glBindFramebuffer(GL_FRAMEBUFFER, static_cast<unsigned>(prev_fbo));
         glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);

@@ -724,12 +724,11 @@ static void emit_heatmap_cells(std::ostringstream& o, const SvgAxesData& d, cons
     // rows separate, so each pixel column and row is looked up once.
     const float ex0 = tr.to_px(hp.x_edge(0)), ex1 = tr.to_px(hp.x_edge(hp.cols));
     const float ey0 = tr.to_py(hp.y_edge(0)), ey1 = tr.to_py(hp.y_edge(hp.rows));
-    const int X0 = static_cast<int>(std::floor(std::max(std::min(ex0, ex1), tr.px)));
-    const int X1 = static_cast<int>(std::ceil(std::min(std::max(ex0, ex1), tr.px + tr.pw)));
-    const int Y0 = static_cast<int>(std::floor(std::max(std::min(ey0, ey1), tr.py)));
-    const int Y1 = static_cast<int>(std::ceil(std::min(std::max(ey0, ey1), tr.py + tr.ph)));
-    if (X1 <= X0 || Y1 <= Y0) return;
-    const int W = X1 - X0, H = Y1 - Y0;
+    const auto [X0, Y0, W, H] = pixel_clip(std::max(std::min(ex0, ex1), tr.px),
+                                           std::max(std::min(ey0, ey1), tr.py),
+                                           std::min(std::max(ex0, ex1), tr.px + tr.pw),
+                                           std::min(std::max(ey0, ey1), tr.py + tr.ph), d.width, d.height);
+    if (!W || !H) return;
 
     std::vector<int> col_of(static_cast<std::size_t>(W)), row_of(static_cast<std::size_t>(H));
     for (int i = 0; i < W; ++i) {
@@ -779,12 +778,10 @@ static void emit_heatmap_tri(std::ostringstream& o, const SvgAxesData& d, const 
             ly = std::min(ly, q.y[k]);
             hy = std::max(hy, q.y[k]);
         }
-    const int X0 = static_cast<int>(std::floor(std::max<double>(lx, tr.px)));
-    const int X1 = static_cast<int>(std::ceil(std::min<double>(hx, tr.px + tr.pw)));
-    const int Y0 = static_cast<int>(std::floor(std::max<double>(ly, tr.py)));
-    const int Y1 = static_cast<int>(std::ceil(std::min<double>(hy, tr.py + tr.ph)));
-    if (X1 <= X0 || Y1 <= Y0) return;
-    const int W = X1 - X0, H = Y1 - Y0;
+    const auto [X0, Y0, W, H] = pixel_clip(std::max<double>(lx, tr.px), std::max<double>(ly, tr.py),
+                                           std::min<double>(hx, tr.px + tr.pw),
+                                           std::min<double>(hy, tr.py + tr.ph), d.width, d.height);
+    if (!W || !H) return;
 
     const std::vector<float> t = rasterize_heatmap_tri(p, tr, X0, Y0, W, H);
     const std::uint8_t* lut = colormaps::get(p.opts.cmap);
@@ -1731,7 +1728,8 @@ static void emit_colorbar(std::ostringstream& o, const SvgAxesData& d, std::size
 // -------------------------------------------------------------------------
 // Public entry points
 // -------------------------------------------------------------------------
-static void emit_defs(std::ostringstream& o, const std::vector<SvgAxesData>& axes) {
+static void emit_defs(std::ostringstream& o, const SvgFigureData& fd) {
+    const auto& axes = fd.axes;
     o << "<defs>\n";
     for (std::size_t i = 0; i < axes.size(); ++i) {
         const auto& d = axes[i];
@@ -1742,9 +1740,13 @@ static void emit_defs(std::ostringstream& o, const std::vector<SvgAxesData>& axe
             for (std::size_t k = 0; k < x.size(); ++k) o << x[k] << "," << y[k] << " ";
             o << "\"/></clipPath>\n";
         } else {
+            const auto& frame = d.layout.frame;
+            const auto r = d.layout.slot.is_free()
+                ? figure_intersection(frame, static_cast<float>(fd.width), static_cast<float>(fd.height))
+                : frame;
             o << "  <clipPath id=\"plotArea" << i << "\">"
-              << "<rect x=\"" << d.layout.frame.x << "\" y=\"" << d.layout.frame.y
-              << "\" width=\"" << d.layout.frame.w << "\" height=\"" << d.layout.frame.h << "\"/>"
+              << "<rect x=\"" << r.x << "\" y=\"" << r.y
+              << "\" width=\"" << r.w << "\" height=\"" << r.h << "\"/>"
               << "</clipPath>\n";
         }
 
@@ -1890,6 +1892,14 @@ static void emit_plane3d(std::ostringstream& o, const PlanePlanItem& p, float al
 
 // 3D cell: panes and grid clipped to the frame, then the frame and annotation
 // unclipped (they sit in the margin).
+static void begin_decoration_clip(std::ostringstream& o, const SvgAxesData& d, std::size_t idx) {
+    if (d.layout.slot.is_free()) o << "  <g clip-path=\"url(#cellDecoration" << idx << ")\">\n";
+}
+
+static void end_decoration_clip(std::ostringstream& o, const SvgAxesData& d) {
+    if (d.layout.slot.is_free()) o << "  </g>\n";
+}
+
 static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t idx) {
     const Box3DPlan& plan = *d.box3d;
 
@@ -1969,7 +1979,7 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
     };
     auto image = d.raster3d.begin();
     const auto emit_image = [&] {
-        const auto& frame = d.layout.frame;
+        const auto& frame = d.raster3d_frame;
         o << "  <image x=\"" << frame.x << "\" y=\"" << frame.y
           << "\" width=\"" << frame.w << "\" height=\"" << frame.h
           << "\" preserveAspectRatio=\"none\" xlink:href=\"data:image/png;base64,"
@@ -2231,6 +2241,7 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
         o << "  </g>\n";
     }
 
+    begin_decoration_clip(o, d, idx);
     emit_polys(o, plan.axis_lines, "none", &d.axes_style.spine_color,
                d.axes_style.spine_linewidth, false);
     for (const bool minor : {true, false})
@@ -2238,6 +2249,7 @@ static void emit_box3d(std::ostringstream& o, const SvgAxesData& d, std::size_t 
             emit_polys(o, run.marks, "none", &run.color, run.linewidth, false);
     emit_box3d_labels(o, plan.tick_labels);
     emit_box3d_labels(o, plan.axis_titles);
+    end_decoration_clip(o, d);
 }
 
 // A 2D cell's layers: its own axes, then its twins.
@@ -2310,12 +2322,21 @@ static void emit_polar(std::ostringstream& o, const SvgAxesData& d, std::size_t 
         if (plan.rlabels && !plan.rings.empty()) labels(plan.rings, tick_look(st, TickAxis::Y));
     }
     emit_texts(o, d.texts, idx);
+    begin_decoration_clip(o, d, idx);
     emit_titles(o, d);
     emit_legend(o, d, idx);
     emit_colorbar(o, d, idx);
+    end_decoration_clip(o, d);
 }
 
-static void emit_one_axes(std::ostringstream& o, const SvgAxesData& d, std::size_t idx) {
+static void emit_one_axes(std::ostringstream& o, const SvgFigureData& fd, std::size_t idx) {
+    const auto& d = fd.axes[idx];
+    if (d.layout.slot.is_free()) {
+        const auto r = figure_intersection(d.layout.cell, static_cast<float>(fd.width), static_cast<float>(fd.height));
+        o << "  <defs><clipPath id=\"cellDecoration" << idx << "\"><rect x=\"" << r.x
+          << "\" y=\"" << r.y << "\" width=\"" << r.w << "\" height=\"" << r.h
+          << "\"/></clipPath></defs>\n";
+    }
     if (d.layout.polar) {
         emit_polar(o, d, idx);
         return;
@@ -2323,11 +2344,15 @@ static void emit_one_axes(std::ostringstream& o, const SvgAxesData& d, std::size
     if (d.box3d) {
         emit_box3d(o, d, idx);
         // The axes title uses the shared 2D path; axis titles are in the plan.
+        begin_decoration_clip(o, d, idx);
         emit_titles(o, d);
+        end_decoration_clip(o, d);
         emit_texts(o, d.texts, idx);
         // Legend and colorbar, as in 2D.
+        begin_decoration_clip(o, d, idx);
         emit_legend(o, d, idx);
         emit_colorbar(o, d, idx);
+        end_decoration_clip(o, d);
         return;
     }
 
@@ -2358,21 +2383,29 @@ static void emit_one_axes(std::ostringstream& o, const SvgAxesData& d, std::size
         // After the grid, as in NanoVG: an interior axis line goes over the grid.
         emit_interior_axes(o, *l);
     }
+    begin_decoration_clip(o, d, idx);
     for (const SvgAxesData* l : layers_of(d)) emit_titles(o, *l);
+    end_decoration_clip(o, d);
     for (const SvgAxesData* l : layers_of(d)) emit_texts(o, l->texts, idx);
+    begin_decoration_clip(o, d, idx);
     emit_legend(o, d, idx);
     emit_colorbar(o, d, idx);
+    end_decoration_clip(o, d);
 }
 
 std::string svg_document(const SvgFigureData& fd) {
     std::ostringstream o;
+    const bool has_free = std::ranges::any_of(fd.axes, [](const auto& a) { return a.layout.slot.is_free(); });
+    // A distant origin and a large extent can nearly cancel. Preserve the
+    // visible difference in both the data geometry and its clip definitions.
+    if (has_free) o.precision(std::numeric_limits<float>::max_digits10);
 
     o << "<svg xmlns=\"http://www.w3.org/2000/svg\""
       << " xmlns:xlink=\"http://www.w3.org/1999/xlink\""
       << " width=\"" << fd.width << "\" height=\"" << fd.height << "\""
       << " viewBox=\"0 0 " << fd.width << " " << fd.height << "\">\n";
 
-    emit_defs(o, fd.axes);
+    emit_defs(o, fd);
 
     // Figure background (nothing at alpha 0: the file stays transparent).
     if (fd.background.a > 0.0f)
@@ -2397,8 +2430,14 @@ std::string svg_document(const SvgFigureData& fd) {
                   so.font_path, fsz);
     }
 
+    if (has_free) {
+        o << "  <defs><clipPath id=\"figureArea\"><rect width=\"" << fd.width
+          << "\" height=\"" << fd.height << "\"/></clipPath></defs>\n"
+          << "  <g clip-path=\"url(#figureArea)\">\n";
+    }
     for (std::size_t i = 0; i < fd.axes.size(); ++i)
-        emit_one_axes(o, fd.axes[i], i);
+        emit_one_axes(o, fd, i);
+    if (has_free) o << "  </g>\n";
 
     o << "</svg>\n";
     return std::move(o).str();

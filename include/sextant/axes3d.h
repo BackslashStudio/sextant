@@ -997,6 +997,11 @@ namespace sextant {
         // This cell's stable identity in its Figure (see Event::cell_id).
         CellId cell_id() const;
 
+        // The free cell's whole rectangle, not its data frame. Both calls throw
+        // std::invalid_argument for grid axes.
+        AxesRect position() const;
+        Axes3D& set_position(AxesRect rect);
+
         // ----------------------------------------------------------------
         // Plot types
         // ----------------------------------------------------------------

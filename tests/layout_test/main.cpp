@@ -27,6 +27,7 @@ namespace {
         {"text_metrics", test_text_metrics},
         {"text_metrics", test_missing_font_fallback},
         {"text_metrics", test_concurrent_measurement},
+        {"free_cells", test_free_cells},
         {"layout", test_font_size_drives_layout},
         {"layout", test_absent_decorations_cost_nothing},
         {"layout", test_wide_tick_labels},

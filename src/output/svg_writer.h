@@ -90,6 +90,7 @@ namespace sextant {
         // One transparent PNG covering layout.frame per raster zorder group, in
         // ascending zorder (a vector: MSVC's std::map move constructor can throw).
         std::vector<std::pair<int, std::vector<std::uint8_t>>> raster3d;
+        PlotRect raster3d_frame{};
         // Set when the painter hit its bound (the tail is plain depth order);
         // written into the file as an XML comment.
         std::string scene3d_warning;

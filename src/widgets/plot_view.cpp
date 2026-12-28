@@ -125,7 +125,8 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
         const PlotFbo::Bound bound(plot_fbo);
         data.polar().set_nav_active(polar_drag_);
         data.set_volume_supersample(plot_fbo.supersample());
-        render_frame(dev, data, fsnap, render_w, render_h, pixel_ratio, nullptr, &fl, pv.events);
+        render_frame(dev, data, fsnap, render_w, render_h, pixel_ratio, nullptr, &fl, pv.events,
+                     plot_fbo.render_width(), plot_fbo.render_height());
         data.polar().set_nav_active(false);
     }
 

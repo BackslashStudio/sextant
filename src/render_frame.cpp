@@ -33,7 +33,8 @@ std::vector<AxesLayout> axes_layouts(const FigureLayout& layout) {
 void render_frame(RenderDevice& dev, DataRenderer& data,
                   const FigureSnapshot& fsnap, int target_w, int target_h,
                   float pixel_ratio, std::vector<AxesLayout>* out_layout,
-                  const FigureLayout* given, EventChannel* live_events)
+                  const FigureLayout* given, EventChannel* live_events,
+                  int framebuffer_w, int framebuffer_h)
 {
     // FigureOptions::mathtext for every label measured and drawn below.
     const MathTextScope math(fsnap.mathtext, fsnap.math_font);
@@ -44,15 +45,17 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
     // Layout stays in logical pixels; only the viewport and device-pixel ratio
     // know about the display scale and supersampling.
     const float ratio = std::isfinite(pixel_ratio) && pixel_ratio > 0.0f ? pixel_ratio : 1.0f;
-    glViewport(0, 0, static_cast<int>(std::lround(iw * ratio)),
-               static_cast<int>(std::lround(ih * ratio)));
+    const int vp_w = static_cast<int>(std::lround(iw * ratio));
+    const int vp_h = static_cast<int>(std::lround(ih * ratio));
+    glViewport(0, 0, vp_w, vp_h);
     glClearColor(fsnap.background.r, fsnap.background.g, fsnap.background.b,
                  fsnap.background.a);
     // Always clear depth too (the targets already have a depth attachment).
     glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     // Pixel-sized GL state (scissor, line widths) is scaled by hand.
-    data.set_pixel_ratio(ratio);
+    data.set_pixel_ratio(ratio, framebuffer_w > 0 ? std::min(vp_w, framebuffer_w) : vp_w,
+                         framebuffer_h > 0 ? std::min(vp_h, framebuffer_h) : vp_h);
 
     // Figure geometry, shared with the SVG path.
     const FigureLayout fresh  = given ? FigureLayout{} : compute_figure_layout(fsnap, iw, ih);
@@ -90,6 +93,10 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
     // Pass 2 — GLSL data. 2D: in call order; 3D: depth-tested scene.
     for (std::size_t i = 0; i < layout.cells.size(); ++i) {
         const auto& c = layout.cells[i];
+        if (c.slot.is_free()) {
+            const auto visible = figure_intersection(c.frame, static_cast<float>(iw), static_cast<float>(ih));
+            if (visible.w == 0 || visible.h == 0) continue;
+        }
         if (const RenderSnapshot3D* s3 = fsnap.axes[i].snap3d()) {
             data.set_frame_key(fsnap.data_generation, c.slot.cell_id);
             // draw_scene3d() owns the ordering across all 3D kinds.
@@ -143,34 +150,43 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
 
     // Pass 3 — NanoVG: borders, ticks, labels, texts, legend, colorbar, suptitle.
     dev.begin_nvg_frame(iw, ih, ratio);
+    const PlotRect canvas{0, 0, static_cast<float>(iw), static_cast<float>(ih)};
     for (std::size_t i = 0; i < layout.cells.size(); ++i) {
         const auto& c = layout.cells[i];
+        const auto* text_viewport = c.slot.is_free() ? &canvas : nullptr;
         if (const RenderSnapshot3D* s3 = fsnap.axes[i].snap3d()) {
             // Annotation is drawn in pixel space over the scene. Contours
             // first: over the scene, under the box furniture (as in SVG).
             nvg.draw_contours3d(c, *s3, data.contour_cache(), fsnap.data_generation, c.slot.cell_id);
-            nvg.draw_box3d_frame(box_plans[i], *s3);
+            nvg.draw_box3d_frame(c, box_plans[i], *s3);
             nvg.draw_title3d(c, *s3);
             // Texts over the box furniture, under the legend.
             if (!s3->texts.empty())
-                nvg.draw_texts(plan_texts3d(s3->texts, c.box3d->proj, c.frame), c.frame);
+                nvg.draw_texts(plan_texts3d(s3->texts, c.box3d->proj, c.frame), c.frame, text_viewport);
             // Legend then colorbar, beside the frame, as in 2D.
             if (c.has_legend())   nvg.draw_legend(c, s3->legend_opts);
             // The axes' colorbar styling applies to every bar.
-            for (const auto& cb : c.colorbars) nvg.draw_colorbar(cb, s3->colorbar_opts);
+            for (const auto& cb : c.colorbars) nvg.draw_colorbar(c, cb, s3->colorbar_opts);
             continue;
         }
         const RenderSnapshot& snap = *fsnap.axes[i].snap2d();
+        const auto dash_clip = [iw, ih](float width) {
+            const float pad = nvg_dash_padding(width);
+            return PlotRect{-pad, -pad, iw + 2 * pad, ih + 2 * pad};
+        };
+        const PlotRect clip = dash_clip(snap.grid_opts.linewidth);
+        const auto* viewport = c.slot.is_free() ? &clip : nullptr;
         if (c.polar) {
-            if (snap.axis_on) nvg.draw_polar_frame(*c.polar, snap.axes_style, snap.grid_enabled, snap.grid_opts);
+            if (snap.axis_on) nvg.draw_polar_frame(*c.polar, snap.axes_style, snap.grid_enabled,
+                                                  snap.grid_opts, viewport);
             // Texts at their unit points (c.tr maps the unit box, as in pass 2).
             if (!snap.texts.empty()) {
                 const std::vector<TextPlot> ts = polar_texts(snap, c.polar->map);
-                if (!ts.empty()) nvg.draw_texts(plan_texts(ts, c.tr, c.frame), c.frame);
+                if (!ts.empty()) nvg.draw_texts(plan_texts(ts, c.tr, c.frame), c.frame, text_viewport);
             }
             nvg.draw_titles(c, snap);
             if (c.has_legend()) nvg.draw_legend(c, snap.legend_opts);
-            for (const auto& cb : c.colorbars) nvg.draw_colorbar(cb, snap.colorbar_opts);
+            for (const auto& cb : c.colorbars) nvg.draw_colorbar(c, cb, snap.colorbar_opts);
             continue;
         }
         const auto& twins = fsnap.axes[i].twins;
@@ -185,11 +201,13 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
         // Axes::set_axis_visible(false) skips a layer's border, ticks and grid.
         if (snap.axis_on) {
             nvg.draw_axes_border(c.frame, drawn_frame_style(fsnap.axes[i], c));
-            nvg.draw_ticks(c, drawn_style(snap.axes_style, c), snap.grid_enabled, snap.grid_opts);
+            nvg.draw_ticks(c, drawn_style(snap.axes_style, c), snap.grid_enabled, snap.grid_opts, viewport);
         }
         for (std::size_t k = 0; k < twins.size(); ++k) {
             const RenderSnapshot& t = twins[k].snap;
-            if (t.axis_on) nvg.draw_ticks(c.twins[k], drawn_style(t.axes_style, c.twins[k]), t.grid_enabled, t.grid_opts);
+            const PlotRect twin_clip = dash_clip(t.grid_opts.linewidth);
+            if (t.axis_on) nvg.draw_ticks(c.twins[k], drawn_style(t.axes_style, c.twins[k]), t.grid_enabled,
+                                          t.grid_opts, c.slot.is_free() ? &twin_clip : nullptr);
         }
         nvg.draw_titles(c, snap);
         for (std::size_t k = 0; k < twins.size(); ++k) nvg.draw_titles(c.twins[k], twins[k].snap);
@@ -198,12 +216,12 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
         const auto draw_texts_of = [&](const RenderSnapshot& s, const CoordTransform& tr) {
             if (!s.pies.empty())
                 nvg.draw_texts(plan_texts(pie_texts(s.pies, s.axes_style.label_fontsize), tr, c.frame), c.frame);
-            if (!s.texts.empty()) nvg.draw_texts(plan_texts(s.texts, tr, c.frame), c.frame);
+            if (!s.texts.empty()) nvg.draw_texts(plan_texts(s.texts, tr, c.frame), c.frame, text_viewport);
         };
         draw_texts_of(snap, c.tr);
         for (std::size_t k = 0; k < twins.size(); ++k) draw_texts_of(twins[k].snap, c.twins[k].tr);
         if (c.has_legend())   nvg.draw_legend(c, snap.legend_opts);
-        for (const auto& cb : c.colorbars) nvg.draw_colorbar(cb, snap.colorbar_opts);
+        for (const auto& cb : c.colorbars) nvg.draw_colorbar(c, cb, snap.colorbar_opts);
     }
     nvg.draw_suptitle(iw, layout.suptitle_band, fsnap.suptitle, fsnap.suptitle_opts);
     dev.end_nvg_frame();

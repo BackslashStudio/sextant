@@ -33,13 +33,12 @@ namespace sextant {
     // parent's limits (the box face), so content outside them is clipped. No GL
     // here, so it is testable without a context.
     struct PlaneRaster {
-        // Raster size in logical pixels: the size the plane would have filling the
-        // subplot frame. Pixel sizes on a plane (linewidth, marker size) are pixels
-        // of this raster. Camera-independent.
+        // Sheet allocation, which can be smaller than the nominal sheet for a
+        // large, clipped cell. The nominal sheet still defines artist pixel sizes.
         int w = 1, h = 1;
+        float sample_ratio = 1.0f;
 
-        // The plane's 2D transform (parent limits on the in-plane axes onto
-        // [0,w] x [0,h]), used by the ordinary 2D draw calls.
+        // Map parent limits onto the nominal sheet for ordinary 2D draw calls.
         CoordTransform tr;
 
         // The quad in parent data space; corner 0 is (u_min, v_min), running u
@@ -48,7 +47,7 @@ namespace sextant {
         float uv[4][2];
         int normal_axis = 2;
 
-        // Box units per raster pixel (square). Shared with the SVG writer so stroke
+        // Box units per nominal sheet pixel (square). Shared with SVG so stroke
         // widths on a plane match in both outputs.
         double box_per_px = 1.0;
 
@@ -60,7 +59,7 @@ namespace sextant {
     int plane_raster_cap(const PlotRect& frame);
 
     PlaneRaster plane_raster(const Transform3D& tf, PlaneOrientation orient,
-                             double offset, int max_dim);
+                             double offset, int max_dim, int nominal_dim = 0);
 
     // Preferred overload: the cap comes from the projector's frame.
     PlaneRaster plane_raster(const Projector3D& proj, PlaneOrientation orient,
@@ -144,6 +143,7 @@ namespace sextant {
     struct PlaneImageOptions {
         bool affine = false;
         std::function<float(int zorder)> dpi{};
+        std::optional<PlotRect> viewport{}; // bounds a free cell's raster allocations
     };
     struct PlanePlanItem {
         // Which form this item took; exactly one payload is populated. One ordered

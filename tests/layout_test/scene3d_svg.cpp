@@ -910,15 +910,16 @@ namespace lt {
         std::filesystem::remove(path);
         SvgRasterContext provider;
         int draws = 0;
-        provider.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
+        provider.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj,
+                            SvgRasterTarget target, float dpi) {
             ++draws;
             // A peel accumulation target also has no depth attachment. Only
             // inject the plane fault once the volume group has succeeded.
             if (!group.planes.empty()) {
                 const TargetFault fault(Fault::Plane);
-                return render_svg_group(renderer, group, proj, dpi, 1);
+                return render_svg_group(renderer, group, proj, target, dpi, 1);
             }
-            return render_svg_group(renderer, group, proj, dpi, 1);
+            return render_svg_group(renderer, group, proj, target, dpi, 1);
         };
         const char* layers = std::getenv("SEXTANT_PEEL_LAYERS");
         if (!layers || std::atoi(layers) != 0) {
@@ -1090,7 +1091,7 @@ namespace lt {
             SvgRasterContext stub;
             stub.axes = {a.get(), b.get()};
             int calls = 0;
-            stub.draw = [&](const RenderSnapshot3D&, const Projector3D&, float) {
+            stub.draw = [&](const RenderSnapshot3D&, const Projector3D&, SvgRasterTarget, float) {
                 if (++calls == 4) return RgbaImage{};
                 return RgbaImage{1, 1, {255, 0, 0, 255}};
             };
@@ -1114,8 +1115,9 @@ namespace lt {
         {
             GLContext ctx({.width = 16, .height = 16, .title = "plane", .visible = false});
             DataRenderer renderer;
-            provider.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
-                return render_svg_group(renderer, group, proj, dpi, 2);
+            provider.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj,
+                                SvgRasterTarget target, float dpi) {
+                return render_svg_group(renderer, group, proj, target, dpi, 2);
             };
             const auto rule = SvgExportOptions{}.vectorize(left).raster_res(120);
             {

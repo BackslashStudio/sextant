@@ -55,7 +55,7 @@ namespace sextant {
 
     int plane_raster_cap(const PlotRect& frame) {
         const double d = std::ceil(std::max(frame.w, frame.h));
-        return std::max(1, static_cast<int>(d));
+        return static_cast<int>(std::min(std::max(1.0, d), static_cast<double>(std::numeric_limits<int>::max())));
     }
 
     PlaneRaster plane_raster(const Projector3D& proj, PlaneOrientation orient,
@@ -65,7 +65,7 @@ namespace sextant {
     }
 
     PlaneRaster plane_raster(const Transform3D& tf, PlaneOrientation orient,
-                             double offset, int max_dim) {
+                             double offset, int max_dim, int nominal_dim) {
         const Axis3Map m = axis_map(orient);
         const double lo[3] = {tf.xmin, tf.ymin, tf.zmin};
         const double hi[3] = {tf.xmax, tf.ymax, tf.zmax};
@@ -80,15 +80,15 @@ namespace sextant {
         const double su = std::fabs(side[m.u]), sv = std::fabs(side[m.v]);
         const double big = std::max(su, sv);
         const int cap = std::max(1, max_dim);
-        auto scale = [&](double s) {
-            if (big <= 0.0) return cap;
-            return std::clamp(static_cast<int>(std::lround(cap * (s / big))), 1, cap);
+        const int nominal = std::max(cap, nominal_dim);
+        const auto scale = [&](double s, int dim) {
+            if (big <= 0.0) return dim;
+            return std::clamp(static_cast<int>(std::lround(dim * (s / big))), 1, dim);
         };
-        r.w = scale(su);
-        r.h = scale(sv);
-        // One raster pixel in box units, from the longer side, so both directions
-        // agree despite rounding.
-        r.box_per_px = big > 0.0 ? big / static_cast<double>(cap) : 0.0;
+        r.w = scale(su, cap);
+        r.h = scale(sv, cap);
+        r.sample_ratio = static_cast<float>(cap) / static_cast<float>(nominal);
+        r.box_per_px = big > 0.0 ? big / static_cast<double>(nominal) : 0.0;
 
         // The plane's 2D transform, limits as declared, so a reversed axis mirrors
         // the raster (and the quad below uses the same values).
@@ -98,8 +98,8 @@ namespace sextant {
         r.tr.ymax = hi[m.v];
         r.tr.px = 0.0f;
         r.tr.py = 0.0f;
-        r.tr.pw = static_cast<float>(r.w);
-        r.tr.ph = static_cast<float>(r.h);
+        r.tr.pw = static_cast<float>(scale(su, nominal));
+        r.tr.ph = static_cast<float>(scale(sv, nominal));
         r.tr.win_w = r.tr.pw;
         r.tr.win_h = r.tr.ph;
         // The in-plane axes keep the parent's scales: the 2D kinds place through them.
@@ -799,14 +799,13 @@ namespace sextant {
         // Inverse homography by intersecting each pixel ray with the box-space
         // plane. This also works when a corner is behind the perspective eye.
         bool warp_image(PlanePlanItem& item, const PlanePlanItem& src, const PlaneRaster& raster,
-                        const Projector3D& proj, Axis3Map axes, double scale, bool& reduced) {
+                        const Projector3D& proj, const PlotRect& clip, Axis3Map axes, double scale, bool& reduced) {
             std::vector<Vec3> ring;
             for (const auto& p: raster.p) ring.push_back(proj.transform().to_box(p.x, p.y, p.z));
             std::vector<Px3> outline;
             proj.project_polygon(ring, outline);
             if (outline.size() < 3) return false;
-            const auto& frame = proj.frame();
-            float x0 = frame.x + frame.w, y0 = frame.y + frame.h, x1 = frame.x, y1 = frame.y;
+            float x0 = clip.x + clip.w, y0 = clip.y + clip.h, x1 = clip.x, y1 = clip.y;
             for (const auto& p: outline) {
                 item.outline.push_back(p.x);
                 item.outline.push_back(p.y);
@@ -815,12 +814,16 @@ namespace sextant {
                 x1 = std::max(x1, p.x);
                 y1 = std::max(y1, p.y);
             }
-            // Bound the allocation by the frame, not the near plane's projection.
-            x0 = std::floor(std::max(x0, frame.x));
-            y0 = std::floor(std::max(y0, frame.y));
-            x1 = std::ceil(std::min(x1, frame.x + frame.w));
-            y1 = std::ceil(std::min(y1, frame.y + frame.h));
+            // Bound the allocation by the visible frame, not the near plane's projection.
+            x0 = std::max(x0, clip.x);
+            y0 = std::max(y0, clip.y);
+            x1 = std::min(x1, clip.x + clip.w);
+            y1 = std::min(y1, clip.y + clip.h);
             if (x1 <= x0 || y1 <= y0) return false;
+            x0 = std::floor(x0);
+            y0 = std::floor(y0);
+            x1 = std::ceil(x1);
+            y1 = std::ceil(y1);
             item.rect = {x0, y0, x1 - x0, y1 - y0};
             const double h = vec3_axis(ring[0], axes.h);
             const double width = vec3_axis(ring[2] - ring[0], axes.u);
@@ -858,6 +861,7 @@ namespace sextant {
             int front;
             bool affine;
             double scale;
+            PlotRect clip;
             PlanePlanItem src{};
             bool reduced = false;
 
@@ -879,7 +883,7 @@ namespace sextant {
                 if (src.rgba.empty()) return;
                 PlanePlanItem item;
                 item.plot = src.plot;
-                if (warp_image(item, src, raster, proj, axis_map(pl.orient), scale, reduced))
+                if (warp_image(item, src, raster, proj, clip, axis_map(pl.orient), scale, reduced))
                     emit(std::move(item), true, reduced);
                 src = {};
             }
@@ -948,7 +952,13 @@ namespace sextant {
         void append_geometry_items(std::vector<PlanePlanItem>& out, const PlaneSnapshot& pl,
                                    std::size_t pi, float depth, const Projector3D& proj,
                                    const PlaneImageOptions& images) {
-            const PlaneRaster raster = plane_raster(proj, pl.orient, pl.offset);
+            const auto& frame = proj.frame();
+            const auto clip = images.viewport ? figure_intersection(frame, images.viewport->w, images.viewport->h)
+                                              : frame;
+            if (clip.w <= 0 || clip.h <= 0) return;
+            // The source spans the whole sheet even for a clipped destination.
+            // size_image() applies the allocation budget after DPI scaling.
+            const auto raster = plane_raster(proj, pl.orient, pl.offset);
             // Reject the bounded sheet itself, not just each primitive: data
             // outside the limits can otherwise survive as unordered layers.
             const int front = plane_front_corners(proj, raster.p);
@@ -957,13 +967,12 @@ namespace sextant {
             if (g.empty()) return;
             const float dpi = images.dpi ? images.dpi(pl.opts.zorder) : 192.0f;
             PlaneImages layers{out, pl, pi, depth, proj, raster, front, images.affine,
-                               std::min(dpi, std::numeric_limits<float>::max()) / 96.0};
+                               std::min(dpi, std::numeric_limits<float>::max()) / 96.0, clip};
 
             const Transform3D& tf = proj.transform();
             auto to_box = [&](const Vec3& p) { return tf.to_box(p.x, p.y, p.z); };
 
-            // A pixel on a plane is a pixel of its raster (`box_per_px`), matching
-            // what the raster path draws.
+            // Styles use the nominal sheet scale, regardless of sampling caps.
             const double ref = raster.box_per_px;
 
             // The plane's normal in box space (axis-aligned, unchanged by data -> box).

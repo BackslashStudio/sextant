@@ -154,6 +154,31 @@ namespace lt {
             check(threw, "share: an axes of a figure that is gone is not the new figure's");
         }
 
+        void test_free_share_preflight() {
+            auto fig = Figure::create();
+            const AxesRect rect{0, 0, 1, 1};
+            auto a = fig->add_axes(rect);
+            auto b = fig->add_axes(rect);
+            auto c = fig->add_axes(rect);
+            a->set_xlim(0, 10);
+            b->sharex(*c).set_aspect(1, Adjustable::Datalim);
+            auto& fi = detail::FigureAccess::impl(*fig);
+            const auto frame = fi.host_frame();
+            fi.edit_box.update(a->cell_id(), [&](AxesEdit& e) {
+                e.lim_seen = frame->axes[0].snap2d()->limit_stamps;
+                e.xmin = 3; e.xmax = 8; e.xlim_auto = false;
+            });
+            fi.host_frame(); // pan drawn, but not yet replayed on the caller
+            auto cell = fig->add_axes(rect);
+            bool rejected = false;
+            try { detail::CellSharing::join(*cell, *a, *b); }
+            catch (const std::invalid_argument&) { rejected = true; }
+            fig->remove_axes(cell);
+            fi.apply_edits_and_publish();
+            check(rejected && same(a->xlim(), {3, 8}),
+                  "share: a refused second link preserves the first target's pending pan");
+        }
+
         // Panel edits: the render thread's patch moves every member, the caller's
         // replay agrees, and undo puts the group back.
         void test_edits() {
@@ -613,6 +638,7 @@ namespace lt {
         test_detach();
         test_setters();
         test_merge_and_refusals();
+        test_free_share_preflight();
         test_lifetime();
         test_edits();
         test_inner_labels();

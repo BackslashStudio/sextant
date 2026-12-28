@@ -328,9 +328,9 @@ void place() {
         const float x1 = (pr.x + pr.w) * s;
         const float y1 = (win_h - pr.y) * s;
         glEnable(GL_SCISSOR_TEST);
-        glScissor(static_cast<int>(std::floor(x0)), static_cast<int>(std::floor(y0)),
-                  static_cast<int>(std::ceil(x1) - std::floor(x0)),
-                  static_cast<int>(std::ceil(y1) - std::floor(y0)));
+        const auto r = pixel_clip(x0, y0, x1, y1, target_w_ ? target_w_ : std::numeric_limits<int>::max(),
+                                  target_h_ ? target_h_ : static_cast<int>(std::lround(win_h * s)));
+        glScissor(r.x, r.y, r.w, r.h);
         glEnable(GL_BLEND);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glDisable(GL_DEPTH_TEST);

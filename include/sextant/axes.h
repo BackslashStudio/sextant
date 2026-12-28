@@ -11,6 +11,13 @@
 #include <memory>
 
 namespace sextant {
+    namespace detail {
+        // Adapter setup: validate both links before changing either group's stamps.
+        struct CellSharing {
+            static void join(Axes& cell, Axes& x, Axes& y);
+        };
+    }
+
     // Part of its Figure's object graph: any thread, one call at a time per graph,
     // window open or not (see Figure).
     class SEXTANT_API Axes {
@@ -19,6 +26,11 @@ namespace sextant {
 
         // This cell's stable identity in its Figure (see Event::cell_id).
         CellId cell_id() const;
+
+        // The free cell's whole rectangle (shared with its twins), not its data frame.
+        // Both calls throw std::invalid_argument for grid axes.
+        AxesRect position() const;
+        Axes& set_position(AxesRect rect);
 
         // ----------------------------------------------------------------
         // Plot methods — all return *this for chaining
@@ -834,6 +846,7 @@ namespace sextant {
         std::unique_ptr<Impl> d;
         friend class Figure;
         friend struct detail::EventLayers;
+        friend struct detail::CellSharing;
         // A Plane2D holds an Axes::Impl rather than being an Axes.
         friend class Plane2D;
         // A PolarAxes is a hidden Axes with a polar frame.

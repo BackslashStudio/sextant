@@ -1,4 +1,5 @@
 #include "axes3d_impl.h"
+#include "axes_rect.h"
 #include "object_remove.h"
 #include "axis_limits.h"
 #include "read_back.h"
@@ -20,6 +21,11 @@ namespace sextant {
     }
 
     CellId Axes3D::cell_id() const { return d->cell_id; }
+    AxesRect Axes3D::position() const { return free_position(d->rect); }
+    Axes3D& Axes3D::set_position(AxesRect rect) {
+        set_free_position(d->rect, rect);
+        return *this;
+    }
     Axes3D::~Axes3D() = default;
 
     namespace {
@@ -1032,8 +1038,10 @@ namespace sextant {
     Axes3D& Axes3D::cla() {
         const bool mathtext = d->mathtext;
         const CellId id = d->cell_id;
+        const auto rect = d->rect;
         *d = Impl{}; // reset to defaults; as Axes::cla(), planes go with their ids
         d->cell_id = id;
+        d->rect = rect;
         d->mathtext = mathtext;
         return *this;
     }

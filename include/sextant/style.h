@@ -9,6 +9,12 @@
 #include <span>
 
 namespace sextant {
+
+    // Whole-cell position in figure fractions, measured from the bottom left.
+    struct AxesRect {
+        double left, bottom, width, height;
+        bool operator==(const AxesRect&) const = default;
+    };
     struct SEXTANT_API Color {
         float r = 0.0f, g = 0.0f, b = 0.0f, a = 1.0f;
 

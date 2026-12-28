@@ -187,6 +187,8 @@ namespace lt {
 
     void test_concurrent_measurement();
 
+    void test_free_cells(); // free_cells.cpp
+
     // layout.cpp
     void test_font_size_drives_layout();
 

@@ -1953,6 +1953,8 @@ struct AxesSlot {
     int last = 0;
     CellId cell_id = 1;
     int twin_x = 0, twin_y = 0;
+    std::optional<AxesRect> rect = std::nullopt;
+    bool is_free() const { return rect.has_value(); }
 
     int key(int layer) const {
         if (layer == 0) return cell_id;

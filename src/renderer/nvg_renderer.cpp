@@ -15,11 +15,74 @@
 #include <cstring>
 
 namespace sextant {
-    // Begins a path for one straight segment, split into the "on" runs of its
-    // LineStyle (NanoVG has no dasharray; data lines dash in the shader). The
-    // caller strokes. LineStyle::None emits an empty path.
+    float nvg_dash_padding(float linewidth) {
+        // NanoVG clamps strokeWidth in nvgStroke() before tessellation.
+        return std::clamp(linewidth, 0.0f, 200.0f) + 2.0f;
+    }
+
+    class CellDecorationClip {
+    public:
+        CellDecorationClip(NVGcontext* vg, const CellLayout& cell) : vg_(cell.slot.is_free() ? vg : nullptr) {
+            if (vg_) {
+                nvgSave(vg_);
+                nvgIntersectScissor(vg_, cell.cell.x, cell.cell.y, cell.cell.w, cell.cell.h);
+            }
+        }
+        ~CellDecorationClip() { if (vg_) nvgRestore(vg_); }
+    private:
+        NVGcontext* vg_;
+    };
+
+    // Free cells can extend far outside the canvas. Clip before expanding a
+    // dashed path, carrying its phase over the invisible parts and vertices.
+    static void clipped_dash(NVGcontext* vg, float x0, float y0, float x1, float y1,
+                             const PlotRect& clip, const DashPattern& d, double& phase, bool& pen) {
+        const double dx = static_cast<double>(x1) - x0, dy = static_cast<double>(y1) - y0;
+        const double len = std::hypot(dx, dy);
+        if (!(len > 0) || !std::isfinite(len)) return;
+        double lo = 0, hi = 1;
+        const auto intersect = [&](double start, double delta, double low, double high) {
+            if (!delta) return low <= start && start <= high;
+            double a = (low - start) / delta, b = (high - start) / delta;
+            if (a > b) std::swap(a, b);
+            lo = std::max(lo, a);
+            hi = std::min(hi, b);
+            return lo < hi;
+        };
+        if (intersect(x0, dx, clip.x, clip.x + clip.w) && intersect(y0, dy, clip.y, clip.y + clip.h)) {
+            if (lo > 0) pen = false;
+            const double start = lo * len;
+            double t = 0;
+            const double end = (hi - lo) * len;
+            const double x = x0 + dx * lo, y = y0 + dy * lo;
+            double offset = std::fmod(phase + std::fmod(start, d.period), d.period);
+            int arm = 0;
+            while (offset >= d.seg[arm]) offset -= d.seg[arm++];
+            double left = d.seg[arm] - offset;
+            while (t < end) {
+                const double next = std::min(end, t + left);
+                if (next <= t) break;
+                if (arm % 2 == 0) {
+                    if (!pen) nvgMoveTo(vg, static_cast<float>(x + dx * (t / len)),
+                                            static_cast<float>(y + dy * (t / len)));
+                    nvgLineTo(vg, static_cast<float>(x + dx * (next / len)),
+                                  static_cast<float>(y + dy * (next / len)));
+                    pen = next == end && hi == 1 && next - t < left;
+                } else {
+                    pen = false;
+                }
+                t = next;
+                arm = (arm + 1) % d.count;
+                left = d.seg[arm];
+            }
+        } else {
+            pen = false;
+        }
+        phase = std::fmod(phase + len, d.period);
+    }
+
     static void begin_styled_segment(NVGcontext* vg, float x0, float y0,
-                                     float x1, float y1, LineStyle ls) {
+                                     float x1, float y1, LineStyle ls, const PlotRect* clip = nullptr) {
         nvgBeginPath(vg);
         if (ls == LineStyle::None) return;
 
@@ -31,6 +94,12 @@ namespace sextant {
             return;
         }
 
+        if (clip) {
+            double phase = 0;
+            bool pen = false;
+            clipped_dash(vg, x0, y0, x1, y1, *clip, d, phase, pen);
+            return;
+        }
         const float ux = (x1 - x0) / len, uy = (y1 - y0) / len;
         // `on` tracks arm parity; count is even, so wrapping keeps them in step.
         int i = 0;
@@ -38,7 +107,8 @@ namespace sextant {
         float t = 0.0f;
         while (t < len) {
             const float end = std::min(t + d.seg[i], len);
-            if (on && end > t) {
+            if (end <= t) break;
+            if (on) {
                 nvgMoveTo(vg, x0 + ux * t, y0 + uy * t);
                 nvgLineTo(vg, x0 + ux * end, y0 + uy * end);
             }
@@ -51,13 +121,20 @@ namespace sextant {
     // A polyline split into the "on" runs of its LineStyle, the dash phase
     // carried across vertices; the caller strokes.
     static void begin_styled_polyline(NVGcontext* vg, const std::vector<float>& x,
-                                      const std::vector<float>& y, LineStyle ls) {
+                                      const std::vector<float>& y, LineStyle ls, const PlotRect* clip) {
         nvgBeginPath(vg);
         if (ls == LineStyle::None || x.size() < 2) return;
         const DashPattern d = dash_pattern(ls);
         if (!d.dashed()) {
             nvgMoveTo(vg, x[0], y[0]);
             for (std::size_t i = 1; i < x.size(); ++i) nvgLineTo(vg, x[i], y[i]);
+            return;
+        }
+        if (clip) {
+            double phase = 0;
+            bool pen = false;
+            for (std::size_t i = 1; i < x.size(); ++i)
+                clipped_dash(vg, x[i - 1], y[i - 1], x[i], y[i], *clip, d, phase, pen);
             return;
         }
         int seg = 0;
@@ -71,6 +148,7 @@ namespace sextant {
             float t = 0.0f;
             while (t < len) {
                 const float end = std::min(t + left, len);
+                if (end <= t) break;
                 if (on) {
                     if (!pen) nvgMoveTo(vg, x[i] + dx * (t / len), y[i] + dy * (t / len));
                     nvgLineTo(vg, x[i] + dx * (end / len), y[i] + dy * (end / len));
@@ -240,7 +318,7 @@ namespace sextant {
     // Grid (rings then spokes), the outline in spine_color, then the θ labels
     // (spokes) and r labels (rings) centred where layout put them.
     void NvgRenderer::draw_polar_frame(const PolarPlan& plan, const AxesStyle& style,
-                                       bool grid_enabled, const GridOptions& grid_opts) {
+                                       bool grid_enabled, const GridOptions& grid_opts, const PlotRect* viewport) {
         std::vector<float> x, y;
         if (grid_enabled) {
             const auto& gc = grid_opts.color;
@@ -252,13 +330,13 @@ namespace sextant {
             for (const PolarGridLine& g: plan.rings) {
                 if (g.value >= plan.map.rmax) continue;   // the outline is drawn below
                 plan.ring(g.value, x, y);
-                begin_styled_polyline(vg_, x, y, grid_opts.linestyle);
+                begin_styled_polyline(vg_, x, y, grid_opts.linestyle, viewport);
                 stroke();
             }
             for (const PolarGridLine& g: plan.spokes) {
                 const double t = g.value * kPolarDeg;
                 begin_styled_segment(vg_, plan.cx, plan.cy, plan.px(t, plan.map.rmax),
-                                     plan.py(t, plan.map.rmax), grid_opts.linestyle);
+                                     plan.py(t, plan.map.rmax), grid_opts.linestyle, viewport);
                 stroke();
             }
         }
@@ -366,7 +444,9 @@ namespace sextant {
         nvgRestore(vg_);
     }
 
-    void NvgRenderer::draw_box3d_frame(const Box3DPlan& plan, const RenderSnapshot3D& snap) {
+    void NvgRenderer::draw_box3d_frame(const CellLayout& cell, const Box3DPlan& plan,
+                                      const RenderSnapshot3D& snap) {
+        const CellDecorationClip clip(vg_, cell);
         const auto& st = snap.axes_style;
 
         // Unscissored: labels and titles sit in the frame's margin.
@@ -389,6 +469,7 @@ namespace sextant {
     // The axes title only; the 3D axis titles come from the plan.
     void NvgRenderer::draw_title3d(const CellLayout& cell, const RenderSnapshot3D& snap) {
         if (font_ == -1 || snap.title.empty()) return;
+        const CellDecorationClip clip(vg_, cell);
         const auto& style = snap.axes_style;
         const auto& c = style.title_color;
         nvgFontFaceId(vg_, font_for_path(style.font_path));
@@ -519,8 +600,14 @@ namespace sextant {
     }
 
     void NvgRenderer::draw_ticks(const CellLayout& cell, const AxesStyle& style,
-                                 bool grid_enabled, const GridOptions& grid_opts) {
+                                 bool grid_enabled, const GridOptions& grid_opts, const PlotRect* viewport) {
         const PlotRect& r = cell.frame;
+        const auto xgrid = [&](float px) {
+            begin_styled_segment(vg_, px, r.y, px, r.y + r.h, grid_opts.linestyle, viewport);
+        };
+        const auto ygrid = [&](float py) {
+            begin_styled_segment(vg_, r.x, py, r.x + r.w, py, grid_opts.linestyle, viewport);
+        };
         const auto& xticks = cell.xticks;
         const auto& yticks = cell.yticks;
 
@@ -547,7 +634,7 @@ namespace sextant {
                 const float px = cell.tr.to_px(v);
                 if (px < r.x || px > r.x + r.w) continue;
                 if (grid_enabled && cell.xgrid && grid_opts.minor) {
-                    begin_styled_segment(vg_, px, r.y, px, r.y + r.h, grid_opts.linestyle);
+                    xgrid(px);
                     nvgStrokeColor(vg_, nvgRGBAf(mc.r, mc.g, mc.b, mc.a));
                     nvgStrokeWidth(vg_, grid_opts.linewidth);
                     nvgStroke(vg_);
@@ -564,7 +651,7 @@ namespace sextant {
                 const float py = cell.tr.to_py(v);
                 if (py < r.y || py > r.y + r.h) continue;
                 if (grid_enabled && cell.ygrid && grid_opts.minor) {
-                    begin_styled_segment(vg_, r.x, py, r.x + r.w, py, grid_opts.linestyle);
+                    ygrid(py);
                     nvgStrokeColor(vg_, nvgRGBAf(mc.r, mc.g, mc.b, mc.a));
                     nvgStrokeWidth(vg_, grid_opts.linewidth);
                     nvgStroke(vg_);
@@ -597,7 +684,7 @@ namespace sextant {
 
             // Grid line, dashed via begin_styled_segment().
             if (grid_enabled && cell.xgrid) {
-                begin_styled_segment(vg_, px, r.y, px, r.y + r.h, grid_opts.linestyle);
+                xgrid(px);
                 const auto& gc = grid_opts.color;
                 nvgStrokeColor(vg_, nvgRGBAf(gc.r, gc.g, gc.b, gc.a));
                 nvgStrokeWidth(vg_, grid_opts.linewidth);
@@ -630,7 +717,7 @@ namespace sextant {
 
             // Grid line
             if (grid_enabled && cell.ygrid) {
-                begin_styled_segment(vg_, r.x, py, r.x + r.w, py, grid_opts.linestyle);
+                ygrid(py);
                 const auto& gc = grid_opts.color;
                 nvgStrokeColor(vg_, nvgRGBAf(gc.r, gc.g, gc.b, gc.a));
                 nvgStrokeWidth(vg_, grid_opts.linewidth);
@@ -670,6 +757,7 @@ namespace sextant {
 
     // Anchors come from the layout, sized from each title's font metrics.
     void NvgRenderer::draw_titles(const CellLayout& cell, const RenderSnapshot& snap) {
+        const CellDecorationClip clip(vg_, cell);
         if (font_ == -1) return;
 
         nvgFontFaceId(vg_, font_for_path(snap.axes_style.font_path));
@@ -704,7 +792,8 @@ namespace sextant {
         }
     }
 
-    void NvgRenderer::draw_texts(const std::vector<TextDraw>& texts, const PlotRect& frame) {
+    void NvgRenderer::draw_texts(const std::vector<TextDraw>& texts, const PlotRect& frame,
+                                 const PlotRect* viewport) {
         auto rgba = [](const Color& c) { return nvgRGBAf(c.r, c.g, c.b, c.a); };
         for (const TextDraw& t: texts) {
             nvgSave(vg_);
@@ -714,9 +803,13 @@ namespace sextant {
             if (t.shaft.size() >= 4 && t.linewidth > 0.0f) {
                 nvgStrokeColor(vg_, rgba(t.arrow_color));
                 nvgStrokeWidth(vg_, t.linewidth);
+                const float pad = nvg_dash_padding(t.linewidth);
+                const PlotRect clip = viewport ? PlotRect{viewport->x - pad, viewport->y - pad,
+                                                          viewport->w + 2 * pad, viewport->h + 2 * pad}
+                                               : PlotRect{};
                 for (std::size_t i = 0; i + 3 < t.shaft.size(); i += 2) {
                     begin_styled_segment(vg_, t.shaft[i], t.shaft[i + 1], t.shaft[i + 2], t.shaft[i + 3],
-                                         t.linestyle);
+                                         t.linestyle, viewport ? &clip : nullptr);
                     nvgStroke(vg_);
                 }
             }
@@ -775,6 +868,7 @@ namespace sextant {
     // Entries, box size and constants come from figure_layout.h.
     void NvgRenderer::draw_legend(const CellLayout& cell, const LegendOptions& opts) {
         if (font_ == -1 || cell.legend_entries.empty()) return;
+        const CellDecorationClip clip(vg_, cell);
 
         const PlotRect& box = cell.legend;
         const auto& entries = cell.legend_entries;
@@ -912,7 +1006,8 @@ namespace sextant {
         }
     }
 
-    void NvgRenderer::draw_colorbar(const ColorbarBox& box, const ColorbarOptions& opts) {
+    void NvgRenderer::draw_colorbar(const CellLayout& cell, const ColorbarBox& box, const ColorbarOptions& opts) {
+        const CellDecorationClip clip(vg_, cell);
         if (box.stepped()) {
             draw_stepped_colorbar(box, opts);
             return;

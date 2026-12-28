@@ -207,10 +207,7 @@ void DataRenderer::draw_live_scene(const RenderSnapshot3D& snap, const Projector
     const float fw = static_cast<float>(w), fh = static_cast<float>(h);
     const auto draw = [&] { return draw_scene3d(snap, proj, frame, fw, fh, &events); };
     const float s = pixel_ratio_;
-    const int x = static_cast<int>(std::floor(frame.x * s));
-    const int y = static_cast<int>(std::floor((fh - frame.y - frame.h) * s));
-    const int width = static_cast<int>(std::ceil((frame.x + frame.w) * s)) - x;
-    const int height = static_cast<int>(std::ceil((fh - frame.y) * s)) - y;
+    const auto [x, y, width, height] = scene_pixels(frame, fw, fh);
     if (width <= 0 || height <= 0 || live_volume_failed_) {
         draw();
         return;

@@ -1,4 +1,5 @@
 #include "axes_impl.h"
+#include "axes_rect.h"
 #include "object_remove.h"
 #include "pie_geometry.h"
 #include "axis_limits.h"
@@ -26,12 +27,20 @@ namespace sextant {
 
 Axes::Axes() : d(std::make_unique<Impl>()) {}
 CellId Axes::cell_id() const { return d->cell_id; }
+AxesRect Axes::position() const { return free_position(d->cell().rect); }
+Axes& Axes::set_position(AxesRect rect) {
+    set_free_position(d->cell().rect, rect);
+    return *this;
+}
 int detail::EventLayers::key(const Axes& ax) { return ax.d->twin_key; }
 Axes::~Axes() {
     d->leave_groups();
     // A twin the caller still holds outlives its host as a plain axes.
     for (auto* t : {&d->twin_x, &d->twin_y})
-        if (*t) (*t)->d->host = nullptr;
+        if (*t) {
+            (*t)->d->rect = d->rect;
+            (*t)->d->host = nullptr;
+        }
 }
 
 // ---------------------------------------------------------------------------
@@ -91,7 +100,10 @@ void Axes::Impl::leave_groups() {
 void Axes::Impl::detach() {
     // A retained twin becomes a standalone axes. Neither its setters nor
     // cla() may reach the old host, even through the shared color cycle.
-    if (host) cycle = std::make_shared<ColorCycle>(*cycle);
+    if (host) {
+        cycle = std::make_shared<ColorCycle>(*cycle);
+        rect = host->rect;
+    }
     next_twin_key = std::make_shared<int>(-1);
     leave_groups();
     owner = 0;
@@ -99,19 +111,16 @@ void Axes::Impl::detach() {
     layer = twin_key = 0;
 }
 
-// Joins the two groups, everyone joining taking `other`'s shared fields.
-void Axes::Impl::share(Impl& other, bool x, const char* who) {
-    if (this == &other) return;
+bool Axes::Impl::check_share(const Impl& other, bool x, const char* who) const {
+    if (this == &other) return false;
     // A detached axes can still make its own twins, never join a live group.
     if (owner != other.owner || (!owner && (!next_twin_key || next_twin_key != other.next_twin_key)))
         throw std::invalid_argument(std::string(who) + ": the two axes belong to different figures");
     std::shared_ptr<ShareGroup> Impl::* group = x ? &Impl::xshare : &Impl::yshare;
-    const auto og = this->*group;
-    auto& tg = other.*group;
-    if (og && og == tg) return;
+    const auto& og = this->*group;
+    const auto& tg = other.*group;
+    if (og && og == tg) return false;
 
-    // Everyone joining takes other's scale (copy_shared_x/y()).
-    const std::vector<Impl*> joining = og ? og->members : std::vector<Impl*>{this};
     // An axes new to sharing on this axis whose other axis is shared too can
     // no longer widen one under Datalim (set_aspect()).
     const auto boxed_in = [&](const Impl& m) { return m.aspect.datalim() && (x ? m.yshare : m.xshare); };
@@ -119,7 +128,25 @@ void Axes::Impl::share(Impl& other, bool x, const char* who) {
         throw std::invalid_argument(
             std::string(who) + ": both axes of an axes with a Datalim aspect would be shared, "
             "leaving none to widen");
+    return true;
+}
 
+void detail::CellSharing::join(Axes& cell, Axes& x, Axes& y) {
+    cell.d->check_share(*x.d, true, "Axes::sharex");
+    cell.d->check_share(*y.d, false, "Axes::sharey");
+    // Two individually legal links can still box in the same target.
+    if (cell.d->aspect.datalim() || (&x == &y && x.d->aspect.datalim()))
+        throw std::invalid_argument("add_axes: Datalim needs an unshared axis");
+    cell.sharex(x).sharey(y);
+}
+
+// Joins the two groups, everyone joining taking `other`'s shared fields.
+void Axes::Impl::share(Impl& other, bool x, const char* who) {
+    if (!check_share(other, x, who)) return;
+    const auto group = x ? &Impl::xshare : &Impl::yshare;
+    const auto og = this->*group;
+    auto& tg = other.*group;
+    const std::vector<Impl*> joining = og ? og->members : std::vector<Impl*>{this};
     if (!tg) {
         tg = std::make_shared<ShareGroup>();
         tg->id = next_share_id();
@@ -1250,6 +1277,7 @@ Axes& Axes::cla() {
     const bool mathtext = d->mathtext;
     const std::uint64_t owner = d->owner;
     const CellId cell_id = d->cell_id;
+    const auto rect = d->rect;
     auto next_twin_key = d->next_twin_key;
     const int twin_key = d->twin_key;
     auto xs = std::move(d->xshare), ys = std::move(d->yshare);
@@ -1261,6 +1289,7 @@ Axes& Axes::cla() {
     d->mathtext = mathtext;
     d->owner = owner;
     d->cell_id = cell_id;
+    d->rect = rect;
     d->next_twin_key = std::move(next_twin_key);
     d->twin_key = twin_key;
     d->xshare = std::move(xs);

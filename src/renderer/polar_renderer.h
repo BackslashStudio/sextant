@@ -23,7 +23,11 @@ public:
     PolarRenderer& operator=(const PolarRenderer&) = delete;
 
     // As DataRenderer::set_pixel_ratio() (the scissor needs it).
-    void set_pixel_ratio(float ratio) { pixel_ratio_ = ratio > 0.0f ? ratio : 1.0f; }
+    void set_pixel_ratio(float ratio, int w, int h) {
+        pixel_ratio_ = ratio > 0.0f ? ratio : 1.0f;
+        target_w_ = w;
+        target_h_ = h;
+    }
 
     // While true (a window's drag or wheel on a polar cell), a dashed stroke
     // keeps the dash lengths measured at the last r limits, scaled with the
@@ -114,6 +118,7 @@ private:
 
     Uniforms line_u_, area_u_, marker_u_, markerz_u_;
     float pixel_ratio_ = 1.0f;
+    int target_w_ = 0, target_h_ = 0;
     bool nav_active_ = false;
     std::uint64_t frame_ = 1;
     std::unordered_map<ObjectId, Entry> cache_;

@@ -539,8 +539,8 @@ void draw_layout_fields(CosmeticRefs& st, const FigureSnapshot& fsnap,
 
     // Grid weights, read from the snapshot every frame (they are journaled, so
     // no local copy is needed). Boundary drags edit the same values.
-    const int grid_rows = fsnap.axes.empty() ? 1 : std::max(1, fsnap.axes.front().slot.rows);
-    const int grid_cols = fsnap.axes.empty() ? 1 : std::max(1, fsnap.axes.front().slot.cols);
+    const int grid_rows = fsnap.grid_rows;
+    const int grid_cols = fsnap.grid_cols;
     auto ratio_row = [&](const char* id, const char* label, int n, bool cols) {
         if (n <= 1) return;
         std::vector<float> w = grid_weights(cols ? fsnap.col_ratios : fsnap.row_ratios, n);
@@ -1324,6 +1324,7 @@ GridBoundary find_grid_boundary(const FigureSnapshot& fsnap, const GridTracks& t
     auto crossed = [&](bool col_boundary, int k, int other) {
         for (const auto& fa : fsnap.axes) {
             const AxesSlot& s = fa.slot;
+            if (s.is_free()) continue;
             if (col_boundary) {
                 if (s.col0() < k && k <= s.col1() && s.row0() <= other && other <= s.row1())
                     return true;
@@ -1421,6 +1422,7 @@ GridDragOut update_grid_drag(PlotViewState& pv, const FigureSnapshot& fsnap,
         float m = 0.0f;
         for (const CellLayout& c : layout.cells) {
             const AxesSlot& s = c.slot;
+            if (s.is_free()) continue;
             if (b.cols && s.col0() == track && s.col1() == track)
                 m = std::max(m, c.reserved.left + c.reserved.right);
             if (!b.cols && s.row0() == track && s.row1() == track)
@@ -2050,7 +2052,7 @@ void live_plot_size(const FigureContext& ctx, int& w, int& h) {
 // Only grid-facing interfaces (frame sizing, display and style files) use positions.
 int selected_grid_index(const FigureContext& ctx) {
     const auto* fa = ctx.snap.find_cell(ctx.selection.slot);
-    return fa ? fa->slot.index : -1;
+    return fa ? fa->slot.index : 1;
 }
 
 // The figure size for a frame of w x h on the selected slot, with the view's
@@ -2068,7 +2070,15 @@ void size_mode_fields(const FigureContext& ctx, SaveDialogState::SizeMode& mode,
     int m = (mode == SaveDialogState::SizeMode::PlotFrame) ? 1 : 0;
     if (ImGui::RadioButton("Figure", &m, 0)) mode = SaveDialogState::SizeMode::Figure;
     ImGui::SameLine();
+    const bool free = selected_grid_index(ctx) < 0;
+    ImGui::BeginDisabled(free);
     if (ImGui::RadioButton("Plot frame", &m, 1)) mode = SaveDialogState::SizeMode::PlotFrame;
+    ImGui::EndDisabled();
+    if (free && !*frame_hint) {
+        ImGui::TextDisabled("Plot-frame sizing is only available for grid axes.");
+        return;
+    }
+    if (free) mode = SaveDialogState::SizeMode::Figure;
 
     ImGui::InputInt("Width",  w);
     ImGui::InputInt("Height", h);
@@ -2112,8 +2122,8 @@ void open_save_dialog(SaveDialogState& st, const FigureContext& ctx) {
 }
 
 void open_resize_dialog(ResizeDialogState& st, const FigureContext& ctx) {
-    // Prefill with the selected axes' current frame.
-    if (!st.open) {
+    // Only grid axes can be resized by frame size.
+    if (!st.open && selected_grid_index(ctx) >= 0) {
         int lw = 0, lh = 0;
         live_plot_size(ctx, lw, lh);
         if (lw > 0 && lh > 0) {
@@ -2219,7 +2229,7 @@ std::optional<ResizeRequest> draw_resize_dialog(FigureContext& ctx, ResizeDialog
     size_mode_fields(ctx, mode, &st.frame_w, &st.frame_h, "");
 
     std::optional<ResizeRequest> req;
-    ImGui::BeginDisabled(st.frame_w <= 0 || st.frame_h <= 0);
+    ImGui::BeginDisabled(st.frame_w <= 0 || st.frame_h <= 0 || selected_grid_index(ctx) < 0);
     if (ImGui::Button("Apply")) {
         req = resolve_resize_request(st, ctx);
         st.open = false;

@@ -1,5 +1,7 @@
 #pragma once
 #include "sextant/style.h"   // SuptitleOptions, for suptitle_band_height()
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace sextant {
@@ -8,6 +10,27 @@ struct PlotRect {
     float x, y;   // top-left in window pixels (y=0 at top)
     float w, h;
 };
+
+// Bounding pixel rectangle, rounded outward only after clipping. The input
+// y coordinates and the output origin must use the same convention.
+struct PixelRect { int x, y, w, h; };
+
+inline PixelRect pixel_clip(double x0, double y0, double x1, double y1, int w, int h) {
+    x0 = std::max(0.0, x0);
+    y0 = std::max(0.0, y0);
+    x1 = std::min(x1, static_cast<double>(w));
+    y1 = std::min(y1, static_cast<double>(h));
+    if (!(x1 > x0 && y1 > y0)) return {};
+    const int x = static_cast<int>(std::floor(x0)), y = static_cast<int>(std::floor(y0));
+    return {x, y, static_cast<int>(std::ceil(x1)) - x, static_cast<int>(std::ceil(y1)) - y};
+}
+
+inline PlotRect figure_intersection(const PlotRect& r, float w, float h) {
+    if (r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h) return r;
+    const float x = std::max(0.0f, r.x), y = std::max(0.0f, r.y);
+    return {x, y, std::max(0.0f, std::min(w, r.x + r.w) - x),
+                  std::max(0.0f, std::min(h, r.y + r.h) - y)};
+}
 
 // Height of the figure-wide suptitle band (0 when there is none), derived from
 // the font size; 36 px at the 21 px default. Shared by raster and SVG paths.

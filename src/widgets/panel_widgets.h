@@ -400,7 +400,8 @@ namespace sextant {
     inline bool axes_selector(const char* label, const FigureSnapshot& fsnap,
                               int& selected_slot_index) {
         auto entry_label = [](const FigureAxesSnapshot& fa) {
-            std::string s = "Axis " + std::to_string(fa.slot.index);
+            std::string s = fa.slot.is_free() ? "Free " + std::to_string(fa.slot.cell_id)
+                                              : "Axis " + std::to_string(fa.slot.index);
             if (fa.is_3d()) s += " (3D)";
             // Lists 3D cells alongside 2D ones (both have titles).
             const std::string& title = visit_cell(

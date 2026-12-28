@@ -1115,6 +1115,7 @@ using SnapCell = CellRef<RenderSnapshot, RenderSnapshotPolar, RenderSnapshot3D>;
 std::vector<SnapCell> snap_cells(const FigureSnapshot& s) {
     std::vector<SnapCell> out;
     for (const FigureAxesSnapshot& fa : s.axes) {
+        if (fa.slot.is_free()) continue; // this format matches grid positions
         SnapCell c;
         c.slot = fa.slot;
         if (const RenderSnapshotPolar* p = fa.snappolar()) {
@@ -1145,8 +1146,10 @@ FigLevel snap_level(const FigureSnapshot& s) {
 }
 
 GridShape snap_grid(const FigureSnapshot& s) {
-    if (s.axes.empty()) return {s.grid_rows, s.grid_cols};
-    return { s.axes.front().slot.rows, s.axes.front().slot.cols };
+    if (s.grid_rows && s.grid_cols) return {s.grid_rows, s.grid_cols};
+    for (const auto& a : s.axes)
+        if (!a.slot.is_free()) return {a.slot.rows, a.slot.cols};
+    return {};
 }
 
 } // namespace
@@ -1184,6 +1187,7 @@ struct Figure::Impl::StyleFile {
     static std::vector<ImplCell> cells(Figure::Impl& d) {
         std::vector<ImplCell> out;
         for (auto& s : d.slots) {
+            if (s.index < 0) continue;
             ImplCell c;
             c.slot = s.address();
             if (PolarImpl* p = polar_impl(s)) {

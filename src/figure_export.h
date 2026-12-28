@@ -34,25 +34,30 @@ void export_figure_png(RenderDevice& dev, DataRenderer& data,
 // null lays the figure out afresh.
 
 class Projector3D;
+struct SvgRasterTarget {
+    float w, h;           // cropped image extent
+    float plane_extent;   // sampling reference shared with the full-figure renderer
+};
 // The caller owns the GL context. No provider (or an empty result) means
 // vector fallback unless a visible volume requires raster output. Handles
 // are in snapshot order, for resolving builder rules.
 struct SvgRasterContext {
     float dpi = 96.0f;
     std::vector<const Axes3D*> axes{};
-    using Draw = std::function<RgbaImage(const RenderSnapshot3D&, const Projector3D&, float)>;
+    using Draw = std::function<RgbaImage(const RenderSnapshot3D&, const Projector3D&, SvgRasterTarget, float)>;
     Draw draw{}; // already-current context
     // Synchronous: a second call resumes at the first group that returned
     // an empty image. No call if GL is unavailable or all groups are vector.
     // Only the last group across all axes completes the export renderer's frame.
-    using BatchDraw = std::function<RgbaImage(const RenderSnapshot3D&, const Projector3D&, float, bool last)>;
+    using BatchDraw = std::function<RgbaImage(const RenderSnapshot3D&, const Projector3D&, SvgRasterTarget,
+                                               float, bool last)>;
     using Batch = std::function<void(const BatchDraw&)>;
     std::function<void(const Batch&)> batch{};
 };
 
 // Render only a group's data on the current context, with straight alpha for SVG.
 RgbaImage render_svg_group(DataRenderer& data, const RenderSnapshot3D& group,
-                           const Projector3D& proj, float dpi, int supersample);
+                           const Projector3D& proj, SvgRasterTarget target, float dpi, int supersample);
 std::string render_figure_svg(const FigureSnapshot& fsnap,
                               int width, int height,
                               const SvgExportOptions& opts = {},

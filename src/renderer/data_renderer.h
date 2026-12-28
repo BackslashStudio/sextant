@@ -43,11 +43,12 @@ public:
     // Framebuffer pixels per logical pixel (the supersample factor), set per
     // frame. A separately rasterized cell fills its target exactly, even
     // when rounding the two dimensions gives slightly different scales.
-    void set_pixel_ratio(float ratio, int cell_w = 0, int cell_h = 0) {
-        cell_w_ = cell_w;
-        cell_h_ = cell_h;
+    void set_pixel_ratio(float ratio, int target_w = 0, int target_h = 0, bool fill_target = false) {
+        target_w_ = target_w;
+        target_h_ = target_h;
+        fill_target_ = fill_target;
         pixel_ratio_ = ratio > 0.0f ? ratio : 1.0f;
-        polar_->set_pixel_ratio(pixel_ratio_);
+        polar_->set_pixel_ratio(pixel_ratio_, target_w, target_h);
     }
 
     // The snapshot/axes the following draws belong to: the cache key. Set per
@@ -93,7 +94,8 @@ public:
     // False if a plane or peel target was unavailable; SVG retries in vector mode.
     // A refused volume texture queues a live message or throws on export.
     bool draw_scene3d(const RenderSnapshot3D& snap, const Projector3D& proj,
-                      const PlotRect& pr, float win_w, float win_h, EventChannel* live_events = nullptr);
+                      const PlotRect& pr, float win_w, float win_h, EventChannel* live_events = nullptr,
+                      float plane_extent = 0.0f);
 
     // Per-renderer override (0 = use default, negative = force whole objects).
     // Positive counts are scoped to a PNG export by PeelLayerScope.
@@ -198,6 +200,7 @@ private:
 
     // Common per-draw GL state for the data pass (see begin_pass() in the .cpp).
     void begin_pass(const PlotRect& pr, float win_h) const;
+    PixelRect scene_pixels(const PlotRect& pr, float win_w, float win_h) const;
     void end_pass() const;
 
     // Render one plane's contents into its own framebuffer via the 2D draw
@@ -288,7 +291,9 @@ private:
     void draw_quiver(const QuiverPlot& p, int index, const CoordTransform& tr, const PlotRect& pr);
 
     float pixel_ratio_ = 1.0f;
-    int cell_w_ = 0, cell_h_ = 0;
+    int target_w_ = 0, target_h_ = 0;
+    bool fill_target_ = false;
+    int plane_cap_ = 0; // for the current scene, independent of a cropped target
     bool plane_failed_ = false;
     std::unique_ptr<PolarRenderer> polar_;
 
@@ -843,7 +848,7 @@ private:
     struct LineUniforms   { int resolution = -1, color = -1, scale = -1, offset = -1; };
     struct SegUniforms    { int resolution = -1, color = -1, scale = -1, offset = -1,
                                 half_width = -1, dash = -1, dash_period = -1,
-                                dist_scale = -1; };
+                                dist_scale = -1, texel = -1; };
     SegUniforms    lineseg_u_{};
     struct QuiverUniforms { int resolution = -1, alpha = -1, scale = -1, offset = -1,
                                 width = -1, head_width = -1, head_length = -1; };

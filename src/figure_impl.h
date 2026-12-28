@@ -42,6 +42,11 @@ struct Figure::Impl {
             if (const Axes* a = as2d()) {
                 if (a->d->twin_x) slot.twin_x = a->d->twin_x->d->twin_key;
                 if (a->d->twin_y) slot.twin_y = a->d->twin_y->d->twin_key;
+                slot.rect = a->d->rect;
+            } else if (const Axes3D* a3 = as3d()) {
+                slot.rect = a3->d->rect;
+            } else {
+                slot.rect = aspolar()->d->sheet.rect;
             }
             return slot;
         }
@@ -133,21 +138,20 @@ struct Figure::Impl {
     }
 
     // The implicit single-axes case (slot 1,1,1).
-    Axes& get_or_create_axes() {
-        if (slots.empty()) {
-            const Shape g = grid_shape();
-            add_subplot_impl(g.rows ? g.rows : 1, g.cols ? g.cols : 1, 1, 1);
-        }
-        if (slots.front().aspolar())
-            throw std::invalid_argument(
-                "Figure::axes: this Figure's first cell holds a polar axes; "
-                "reach it through the add_subplot_polar() that created it");
-        Axes* ax = slots.front().as2d();
-        if (!ax)
+    std::shared_ptr<Axes> get_or_create_axes() {
+        for (const Slot& s : slots) {
+            if (s.index < 0) continue;
+            if (const auto* ax = std::get_if<std::shared_ptr<Axes>>(&s.axes)) return *ax;
+            if (s.aspolar())
+                throw std::invalid_argument(
+                    "Figure::axes: this Figure's first grid cell holds a polar axes; "
+                    "reach it through the add_subplot_polar() that created it");
             throw std::invalid_argument(
                 "Figure::axes: this Figure's first cell holds a 3D axes; "
                 "reach it through the add_subplot3d() that created it");
-        return *ax;
+        }
+        const Shape g = grid_shape();
+        return add_subplot_impl(g.rows ? g.rows : 1, g.cols ? g.cols : 1, 1, 1);
     }
 
     // The fixed shape outlives the last occupied slot. Only clear starts a new grid.
@@ -159,6 +163,9 @@ struct Figure::Impl {
     template <class A> void remove_axes(const std::shared_ptr<A>& axes);
     static void detach(Slot& slot);
     void ensure_host_snapshot();
+
+    template <class A> std::shared_ptr<A> make_cell(int rows, int cols, int first, int last,
+                                                   std::optional<AxesRect> rect = std::nullopt);
 
     static std::string describe(int first, int last) {
         return first == last

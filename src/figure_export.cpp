@@ -121,6 +121,11 @@ struct SvgGroup {
 
 using SvgGroups = std::map<int, SvgGroup>;
 
+std::string svg_cell_name(const AxesSlot& slot) {
+    return slot.is_free() ? "free cell " + std::to_string(slot.cell_id)
+                          : "subplot " + std::to_string(slot.index);
+}
+
 // Volumes have no vector representation. Resolve them before asking for GL,
 // using the whole scene's limits even when other groups will be vector.
 SvgGroups volume_groups(const FigureAxesSnapshot& cell, std::size_t i, const Transform3D& tf,
@@ -132,7 +137,7 @@ SvgGroups volume_groups(const FigureAxesSnapshot& cell, std::size_t i, const Tra
         const int z = v.opts.zorder;
         const auto mode = modes.resolve(i, z);
         if (mode.vector) {
-            auto where = "subplot " + std::to_string(cell.slot.index);
+            auto where = svg_cell_name(cell.slot);
             if (!scene.title.empty()) {
                 where += " (" + scene.title + ")";
                 std::ranges::replace(where, '\0', ' '); // what() is NUL-terminated
@@ -190,7 +195,7 @@ std::optional<RenderSnapshot3D> partition_groups(const RenderSnapshot3D& scene, 
 } // namespace
 
 RgbaImage render_svg_group(DataRenderer& data, const RenderSnapshot3D& group,
-                           const Projector3D& proj, float dpi, int supersample) {
+                           const Projector3D& proj, SvgRasterTarget target, float dpi, int supersample) {
     const auto& frame = proj.frame();
     const float scale = dpi / 96.0f;
     int limit = 0;
@@ -201,19 +206,19 @@ RgbaImage render_svg_group(DataRenderer& data, const RenderSnapshot3D& group,
             throw std::invalid_argument("SVG: raster group exceeds the GL renderbuffer size limit");
         return std::max(1, static_cast<int>(std::lround(n)));
     };
-    FboReadback fbo(pixels(frame.w), pixels(frame.h), supersample);
+    FboReadback fbo(pixels(target.w), pixels(target.h), supersample);
     fbo.bind();
-    // The SVG maps the entire image onto the logical frame. Both passes
+    // The SVG maps the image onto the visible part of the logical frame. Both passes
     // must use these same rounded dimensions, not round again at sample scale.
     glViewport(0, 0, fbo.render_width(), fbo.render_height());
     glDisable(GL_SCISSOR_TEST);
     glDepthMask(GL_TRUE);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-    data.set_pixel_ratio(scale * fbo.supersample(), fbo.render_width(), fbo.render_height());
+    data.set_pixel_ratio(scale * fbo.supersample(), fbo.render_width(), fbo.render_height(), true);
     // The group's plot indices are local, not keys into the window's caches.
     data.set_frame_key(next_snapshot_generation(), 0);
-    if (!data.draw_scene3d(group, proj, frame, frame.w, frame.h)) {
+    if (!data.draw_scene3d(group, proj, frame, target.w, target.h, nullptr, target.plane_extent)) {
         fbo.unbind();
         return {};
     }
@@ -246,7 +251,8 @@ RgbaImage render_figure_rgba(RenderDevice& dev, DataRenderer& data,
     // read_pixels() filters back down.
     const FigureLayout layout = layout_for_export(fsnap, on_screen, width, height);
     render_frame(dev, data, fsnap, width, height,
-                 scale * static_cast<float>(fbo.supersample()), nullptr, &layout);
+                 scale * static_cast<float>(fbo.supersample()), nullptr, &layout, nullptr,
+                 fbo.render_width(), fbo.render_height());
     img.pixels = fbo.read_pixels();
     fbo.unbind();
     return img;
@@ -285,8 +291,8 @@ SaveResult perform_save(RenderDevice& dev, DataRenderer& data,
             if (req.vectorize) opts.vectorize();
             SvgRasterContext raster;
             raster.dpi = png_scale * 96.0f;
-            raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj, float dpi) {
-                return render_svg_group(data, group, proj, dpi, supersample);
+            raster.draw = [&](const RenderSnapshot3D& group, const Projector3D& proj, SvgRasterTarget target, float dpi) {
+                return render_svg_group(data, group, proj, target, dpi, supersample);
             };
             export_figure_svg(fsnap, path, req.width, req.height, opts, &report, on_screen, raster);
             // A vector fallback can have exact order and still merit a warning.
@@ -338,22 +344,29 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
         if (const RenderSnapshot3D* s3 = fsnap.axes[i].snap3d()) {
             // Same plan_box3d() call as render_frame(), so both outputs agree.
             const Box3DLayout& b = *sd.layout.box3d;
-            auto groups = volume_groups(fsnap.axes[i], i, b.proj.transform(), modes);
+            sd.raster3d_frame = figure_intersection(sd.layout.frame, static_cast<float>(width),
+                                                    static_cast<float>(height));
+            const bool visible = sd.raster3d_frame.w > 0 && sd.raster3d_frame.h > 0;
+            auto groups = visible ? volume_groups(fsnap.axes[i], i, b.proj.transform(), modes) : SvgGroups{};
             has_volume |= !groups.empty();
             sd.box3d           = plan_box3d(b.proj, *s3, b.xticks, b.yticks, b.zticks, b.minors);
-            auto vectors = force_vector ? std::nullopt : partition_groups(*s3, i, modes, groups);
+            auto vectors = !visible ? std::optional{RenderSnapshot3D{}}
+                         : force_vector ? std::nullopt : partition_groups(*s3, i, modes, groups);
             if (!groups.empty()) pending.emplace(i, std::move(groups));
             const auto& v = vectors ? vector_scenes.emplace_back(std::move(*vectors)) : *s3;
             sd.bars3d          = plan_bars3d(b.proj, v.bars3d);
             sd.surfaces3d      = plan_surfaces3d(b.proj, v.surfaces);
             sd.planes3d        = plan_planes3d(b.proj, v.planes, {
                 opts.plane_image == SvgExportOptions::PlaneImage::Affine,
-                [&](int z) { return modes.resolve(i, z).dpi; }
+                [&](int z) { return modes.resolve(i, z).dpi; },
+                sd.layout.slot.is_free()
+                    ? std::optional{PlotRect{0, 0, static_cast<float>(width), static_cast<float>(height)}}
+                    : std::nullopt
             });
             std::set<std::string_view> warnings;
             for (const auto& item : sd.planes3d) {
                 if (item.warning.empty() || !warnings.insert(item.warning).second) continue;
-                svg_warning(report, "SVG: subplot " + std::to_string(i + 1) + ": " + item.warning);
+                svg_warning(report, "SVG: " + svg_cell_name(fsnap.axes[i].slot) + ": " + item.warning);
             }
             sd.markers3d       = plan_scatter3d(b.proj, v.scatter3d);
             sd.lines3d         = plan_lines3d(b.proj, v.lines3d);
@@ -378,7 +391,7 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
                 // Name the bound that was hit and the option that raises it.
                 const bool split_bound = paint_stats.bailed_on_splits;
                 sd.scene3d_warning =
-                    "scene order: subplot " + std::to_string(i + 1) +
+                    "scene order: " + svg_cell_name(fsnap.axes[i].slot) +
                     " gave up after " + std::to_string(paint_stats.tests) +
                     " tests and " + std::to_string(paint_stats.splits) +
                     " splits; the rest of this scene is in depth order and some of it "
@@ -506,12 +519,15 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
                 auto& sd = fd.axes[i];
                 const auto& scene = *fsnap.axes[i].snap3d();
                 const auto& frame = sd.layout.frame;
-                const PlotRect local{0, 0, frame.w, frame.h};
+                const auto& crop = sd.raster3d_frame;
+                const SvgRasterTarget target{crop.w, crop.h, static_cast<float>(std::max(width, height))};
+                // Translate to the cropped output's origin, without refitting the camera.
+                const PlotRect local{frame.x - crop.x, frame.y - crop.y, frame.w, frame.h};
                 const Projector3D proj(sd.layout.box3d->proj.transform(), scene.camera, local, scene.box_style.margin);
                 while (!groups.empty()) {
                     const auto& [z, group] = *groups.begin();
                     const bool last = pending.size() == 1 && groups.size() == 1;
-                    const auto img = draw(group.data, proj, group.dpi, last);
+                    const auto img = draw(group.data, proj, target, group.dpi, last);
                     if (img.pixels.empty()) return;
                     sd.raster3d.emplace_back(z, write_png_to_memory(img.width, img.height, img.pixels));
                     groups.erase(groups.begin());
@@ -520,8 +536,8 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
             }
         };
         if (raster.batch) raster.batch(draw_all);
-        else if (raster.draw) draw_all([&](const auto& group, const auto& proj, float dpi, bool) {
-            return raster.draw(group, proj, dpi);
+        else if (raster.draw) draw_all([&](const auto& group, const auto& proj, SvgRasterTarget target, float dpi, bool) {
+            return raster.draw(group, proj, target, dpi);
         });
         if (!pending.empty()) {
             // A retry replaces the entire document, even groups already drawn.

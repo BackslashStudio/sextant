@@ -50,5 +50,6 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
                   const FigureSnapshot& fsnap, int target_w, int target_h,
                   float pixel_ratio = 1.0f,
                   std::vector<AxesLayout>* out_layout = nullptr,
-                  const FigureLayout* layout = nullptr, EventChannel* live_events = nullptr);
+                  const FigureLayout* layout = nullptr, EventChannel* live_events = nullptr,
+                  int framebuffer_w = 0, int framebuffer_h = 0);
 } // namespace sextant

@@ -366,7 +366,7 @@ namespace sextant {
         // set on a twin).
         bool may_align(const FigureAxesSnapshot& fa) {
             const RenderSnapshot* s = fa.snap2d();
-            return s && !(s->aspect.ratio > 0.0) && !fa.snappolar();
+            return !fa.slot.is_free() && s && !(s->aspect.ratio > 0.0) && !fa.snappolar();
         }
 
         // Frames that keep one edge together, as a group id per cell (a cell
@@ -419,7 +419,7 @@ namespace sextant {
                     const auto faces_member = [&](bool x) {
                         const unsigned long long id = x ? s.xshare : s.yshare;
                         const AxisPlacement& pl = x ? p.xaxis : p.yaxis;
-                        if (!id || pl.interior) return false;
+                        if (a.is_free() || !id || pl.interior) return false;
                         for (std::size_t j = 0; j < cells.size(); ++j) {
                             if (j == i || !holds_share(cells[j], id, x)) continue;
                             const bool aligned = x ? (xl[i] == xl[j] && xr[i] == xr[j])
@@ -718,17 +718,42 @@ namespace sextant {
             LegendRows rows;  // the legend's, wrapped to the extended frame
         };
 
+        // Keep the requested fractions in the snapshot. At extreme distances,
+        // saturate pixel edges before narrowing to the float renderer's space.
+        // This is not the figure clip: ordinary off-figure cells still fit to
+        // their full rectangle, and a distant edge stays well off the figure.
+        PlotRect cell_rect(const AxesSlot& s, const GridTracks& t, float w, float h) {
+            if (s.rect) {
+                const auto& r = *s.rect;
+                const auto span = [](double origin, double extent, double end, float size) {
+                    // Fallback only beyond the useful float drawing range.
+                    // Pixel buffers are bounded by the visible figure, not this span.
+                    constexpr double bound = 0x1p40;
+                    const double start = std::clamp(origin * size, -bound, bound);
+                    const double far = std::clamp(end * size, -bound, bound);
+                    const double length = std::abs(origin) < bound / size && std::abs(end) < bound / size
+                                        ? extent * size : std::max(0.0, far - start);
+                    return std::pair{static_cast<float>(start), static_cast<float>(length)};
+                };
+                const auto [x, cw] = span(r.left, r.width, r.left + r.width, w);
+                const auto [y, ch] = span(1.0 + (-r.bottom - r.height), r.height, 1.0 - r.bottom, h);
+                return {x, y, cw, ch};
+            }
+            const float x = t.col_x[s.col0()], y = t.row_y[s.row0()];
+            return {x, y, t.col_x[s.col1()] + t.col_w[s.col1()] - x,
+                          t.row_y[s.row1()] + t.row_h[s.row1()] - y};
+        }
+
         std::vector<CellFit> fit_cells(const FigureSnapshot& fsnap, const FigureMeasure& measure,
-                                       const GridTracks& t) {
+                                       const std::vector<PlotRect>& cells) {
             const std::vector<CellMeasure>& ms = measure.cells;
             const std::size_t n = ms.size();
             std::vector<CellFit> out(n);
             std::vector<float> cw(n), ch(n), fw(n), fh(n);
             std::vector<float> rl(n), rr(n), rt(n), rb(n);
             for (std::size_t i = 0; i < n; ++i) {
-                const AxesSlot& s = ms[i].slot;
-                cw[i] = t.col_x[s.col1()] + t.col_w[s.col1()] - t.col_x[s.col0()];
-                ch[i] = t.row_y[s.row1()] + t.row_h[s.row1()] - t.row_y[s.row0()];
+                cw[i] = cells[i].w;
+                ch[i] = cells[i].h;
             }
 
             // Widths first: they don't depend on the heights.
@@ -1205,9 +1230,14 @@ namespace sextant {
     // grid_tracks() at a fractional figure size (the inverse solves between pixels).
     static GridTracks tracks_at(const FigureSnapshot& fsnap, float suptitle_band, float fig_w, float fig_h) {
         int rows = std::max(1, fsnap.grid_rows), cols = std::max(1, fsnap.grid_cols);
-        if (!fsnap.axes.empty()) {
-            rows = std::max(1, fsnap.axes.front().slot.rows);
-            cols = std::max(1, fsnap.axes.front().slot.cols);
+        if (!fsnap.grid_rows || !fsnap.grid_cols) {
+            // Synthetic snapshots need not carry an explicit grid shape.
+            for (const auto& a : fsnap.axes) {
+                if (a.slot.is_free()) continue;
+                rows = std::max(1, a.slot.rows);
+                cols = std::max(1, a.slot.cols);
+                break;
+            }
         }
         const auto& m = fsnap.margins;
         GridTracks t;
@@ -1241,19 +1271,29 @@ namespace sextant {
         if (!measure_fits(measure, fsnap))
             return figure_size_for_frame(fsnap, slot_index, frame_w, frame_h);
 
-        std::size_t si = 0;
-        for (std::size_t i = 0; i < measure.cells.size(); ++i)
-            if (measure.cells[i].slot.index == slot_index) {
+        if (slot_index < 0) return {};
+        std::size_t si = measure.cells.size();
+        for (std::size_t i = 0; i < measure.cells.size(); ++i) {
+            const auto& slot = measure.cells[i].slot;
+            if (slot.is_free()) continue;
+            if (si == measure.cells.size()) si = i;
+            if (slot.index == slot_index) {
                 si = i;
                 break;
             }
+        }
+        if (si == measure.cells.size()) return {};
 
         // Every frame grows with the figure (a group member's too), so each
         // side is a monotonic search: the width first, since the heights depend
         // on it (a wrapped legend) and not the other way round.
         const float band = measure.suptitle_band;
         const auto fit_at = [&](float w, float h) {
-            return fit_cells(fsnap, measure, tracks_at(fsnap, band, w, h))[si];
+            const GridTracks t = tracks_at(fsnap, band, w, h);
+            std::vector<PlotRect> cells;
+            cells.reserve(fsnap.axes.size());
+            for (const auto& a : fsnap.axes) cells.push_back(cell_rect(a.slot, t, w, h));
+            return fit_cells(fsnap, measure, cells)[si];
         };
         const float w = solve_size(std::max(kMinFrameSize, frame_w),
                                    [&](float x) { return fit_at(x, 1.0f).frame_w; });
@@ -1673,7 +1713,10 @@ namespace sextant {
             // runs from its first cell to its last, including inner gaps. Track
             // sizes are weighted shares. Every frame is sized at once (aligned
             // ones depend on each other).
-            const std::vector<CellFit> fits = fit_cells(fsnap, measure, t);
+            std::vector<PlotRect> cells;
+            cells.reserve(fsnap.axes.size());
+            for (const auto& a : fsnap.axes) cells.push_back(cell_rect(a.slot, t, fw, fh));
+            const std::vector<CellFit> fits = fit_cells(fsnap, measure, cells);
 
             out.cells.reserve(fsnap.axes.size());
             for (std::size_t i = 0; i < fsnap.axes.size(); ++i) {
@@ -1683,16 +1726,11 @@ namespace sextant {
                 const CellFit& fit = fits[i];
                 const LegendRows& rows = fit.rows;
 
-                const float cx = t.col_x[s.col0()];
-                const float cy = t.row_y[s.row0()];
-                const float cw = t.col_x[s.col1()] + t.col_w[s.col1()] - cx;
-                const float ch = t.row_y[s.row1()] + t.row_h[s.row1()] - cy;
-
                 CellLayout c;
                 c.slot = s;
-                c.cell = {cx, cy, cw, ch};
+                c.cell = cells[i];
                 c.reserved = fit.res;
-                c.frame = {cx + c.reserved.left, cy + c.reserved.top, fit.frame_w, fit.frame_h};
+                c.frame = {c.cell.x + c.reserved.left, c.cell.y + c.reserved.top, fit.frame_w, fit.frame_h};
                 // Axes::set_aspect(): Box shrinks the frame before anything is
                 // placed around it, so all of it follows; Datalim widens the
                 // limits below instead.

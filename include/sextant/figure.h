@@ -267,6 +267,16 @@ namespace sextant {
 
         std::shared_ptr<Axes> add_subplot(SubplotSpan span);
 
+        // Create a distinct, grid-independent cell. Unlike matplotlib's add_axes,
+        // rect describes the whole cell including titles and legends, not just the
+        // data frame. Values must be finite with positive width and height; parts
+        // outside the figure are clipped. Figure margins and suptitle do not inset it.
+        // As in a subplot, furniture too large to fit can overflow a small cell.
+        // Extreme pixel coordinates may be approximated for rendering.
+        std::shared_ptr<Axes> add_axes(AxesRect rect);
+        std::shared_ptr<Axes3D> add_axes3d(AxesRect rect);
+        std::shared_ptr<PolarAxes> add_axes_polar(AxesRect rect);
+
         // 3D axes on the same grid, same rules. A cell holding the other kind throws.
         std::shared_ptr<Axes3D> add_subplot3d(int rows, int cols, int index);
 

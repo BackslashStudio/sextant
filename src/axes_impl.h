@@ -75,6 +75,7 @@ struct Axes::Impl {
     // a plane's sheet or a detached axes.
     std::uint64_t owner = 0;
     CellId cell_id = 0;
+    std::optional<AxesRect> rect;
     // Hosts share their figure's descending counter, even if retained after close.
     std::shared_ptr<int> next_twin_key;
     int twin_key = 0;
@@ -104,6 +105,7 @@ struct Axes::Impl {
     // setter must reject it on all.
     void stamp_ticks(bool x);
     // sharex() (x) / sharey() on `other`; see Axes::sharex().
+    bool check_share(const Impl& other, bool x, const char* who) const;
     void share(Impl& other, bool x, const char* who);
     // The limits as layout resolves them: a shared axis over its whole group.
     ResolvedLimits resolve_live() const;
