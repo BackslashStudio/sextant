@@ -80,6 +80,68 @@ void test_free_cells() {
         try { f(); } catch (const std::invalid_argument&) { return true; }
         return false;
     };
+    {
+        auto scene = Figure::create();
+        auto root = scene->axes();
+        const AxesRect box{0.0625, 0.25, 0.75, 0.625};
+        auto middle = root->inset_axes_polar(box);
+        auto view = middle->inset_axes3d(box);
+        auto leaf = view->inset_axes(box);
+        auto sibling = root->inset_axes(box);
+        sibling->set_position({0, 0, 0.1, 0.1});
+        root->set_cell_zorder(12).set_xlim(0, 4).set_ylim(0, 4);
+        middle->set_cell_zorder(-2);
+        leaf->sharex(*root);
+        auto& state = detail::FigureAccess::impl(*scene);
+        const auto frozen = measure_figure(state.build_figure_snapshot());
+        const auto place = [&](int w, int h) {
+            const auto fs = state.build_figure_snapshot();
+            const auto fit = compute_figure_layout(fs, frozen, w, h);
+            for (int i = 1; i <= 3; ++i) {
+                const auto& p = fit.cells[i - 1].frame;
+                const auto& c = fit.cells[i].cell;
+                check(std::abs(c.x - (p.x + p.w * 0.0625f)) < 0.001f &&
+                      std::abs(c.y - (p.y + p.h * 0.125f)) < 0.001f &&
+                      c.w == p.w * 0.75f && c.h == p.h * 0.625f,
+                      "insets: each mixed projection uses its parent's actual data frame");
+            }
+            const auto hits = axes_layouts(fit);
+            const auto& f = fit.cells[3].frame;
+            check(find_cell_at(hits, f.x + f.w / 2, f.y + f.h / 2) == &hits[3],
+                  "insets: descendants receive input above a raised parent");
+            return fit.cells[3].cell;
+        };
+        const auto initial = place(1200, 900);
+        root->set_xlim(1, 5);
+        const auto pan = place(1200, 900);
+        const auto resized = place(1600, 1100);
+        root->set_aspect(1);
+        const auto square = place(1600, 1100);
+        check(initial.x == pan.x && initial.y == pan.y && initial.w == pan.w && initial.h == pan.h &&
+              resized.w != pan.w && square.x != resized.x,
+              "insets: nested placement follows resize and aspect, not pan");
+        middle->cla();
+        view->cla();
+        auto extra = leaf->twinx()->inset_axes(box);
+        scene->remove_axes(middle);
+        leaf->set_xlim(20, 30);
+        check(state.slots.size() == 2 && root->xlim().lo == 1 && sibling->inset_axes(box) &&
+              rejects([&] { scene->remove_axes(extra); }) && rejects([&] { view->inset_axes(box); }) &&
+              rejects([&] { middle->inset_axes(box); }) && rejects([&] { leaf->inset_axes(box); }),
+              "insets: middle removal detaches only its subtree and unlinks shares after cla");
+        auto deep = sibling;
+        for (int i = 0; i < 64; ++i) deep = deep->inset_axes({0, 0, 1, 1});
+        const auto nested = compute_figure_layout(state.build_figure_snapshot(), 800, 600);
+        check(nested.cells.back().slot.cell_id == deep->cell_id() &&
+              nested.cells.back().cell.w == nested.cells[nested.cells.size() - 2].frame.w,
+              "insets: deep placement uses the immediate parent even at the small-cell fallback");
+        scene->remove_axes(sibling);
+        check(state.slots.size() == 1 && rejects([&] { deep->inset_axes(box); }),
+              "insets: deep removal leaves the root attached");
+        scene.reset();
+        check(rejects([&] { root->inset_axes(box); }) && rejects([&] { extra->inset_axes(box); }) &&
+              leaf->position() == box, "insets: retained handles cannot reach a destroyed figure");
+    }
     const double inf = std::numeric_limits<double>::infinity();
     const double nan = std::numeric_limits<double>::quiet_NaN();
     check(rejects([&] { grid->position(); }) && rejects([&] { grid->set_position(rect); }) &&

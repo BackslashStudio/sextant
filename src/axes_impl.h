@@ -74,6 +74,7 @@ struct Axes::Impl {
     // reused, unlike an address); sharex() refuses another figure's axes. 0 for
     // a plane's sheet or a detached axes.
     std::uint64_t owner = 0;
+    std::weak_ptr<class Figure> figure;
     CellId cell_id = 0;
     std::optional<AxesRect> rect;
     int cell_zorder = 0;

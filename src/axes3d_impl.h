@@ -13,6 +13,7 @@
 
 namespace sextant {
     struct Axes3D::Impl {
+        std::weak_ptr<class Figure> figure;
         CellId cell_id = 0;
         std::optional<AxesRect> rect;
         int cell_zorder = 0;

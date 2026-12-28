@@ -10,7 +10,7 @@
 
 namespace sextant {
 
-    // Whole-cell position in figure fractions, measured from the bottom left.
+    // Whole-cell position in figure (inset: parent data frame) fractions, from the bottom left.
     struct AxesRect {
         double left, bottom, width, height;
         bool operator==(const AxesRect&) const = default;

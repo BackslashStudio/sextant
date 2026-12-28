@@ -222,7 +222,17 @@ namespace sextant {
     };
 
     // Internal (src/figure_impl.h): in-tree code that drives a Figure itself.
-    namespace detail { struct FigureAccess; }
+    namespace detail {
+        struct FigureAccess;
+        // Graph access for inset creation and adapter registry cleanup.
+        struct CellAccess {
+            static bool attached(const Axes&);
+            static bool attached(const Axes3D&);
+            static bool attached(const PolarAxes&);
+            template<class Child, class Parent>
+            static std::shared_ptr<Child> inset(Parent& parent, AxesRect rect);
+        };
+    }
 
     // Threads. A Figure and the Axes, Axes3D and Plane2D it hands out form one
     // object graph that the window thread never touches (it draws a copy
@@ -295,7 +305,7 @@ namespace sextant {
 
         std::shared_ptr<PolarAxes> add_subplot_polar(SubplotSpan span);
 
-        // Detach a subplot (including its twins), or just one twin. Retained
+        // Detach a cell (including its insets and twins), or just one twin. Retained
         // handles keep their data. Null, foreign or detached handles throw
         // std::invalid_argument. Vacated cells stay in the same fixed grid.
         void remove_axes(const std::shared_ptr<Axes>& axes);
@@ -514,6 +524,7 @@ namespace sextant {
         struct Impl;
         std::unique_ptr<Impl> d;
         friend struct detail::FigureAccess;
+        friend struct detail::CellAccess;
 
         explicit Figure(FigureOptions opts);
 

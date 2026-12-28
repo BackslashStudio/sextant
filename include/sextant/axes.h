@@ -11,7 +11,10 @@
 #include <memory>
 
 namespace sextant {
+    class Axes3D;
+    class PolarAxes;
     namespace detail {
+        struct CellAccess;
         // Adapter setup: validate both links before changing either group's stamps.
         struct CellSharing {
             static void join(Axes& cell, Axes& x, Axes& y);
@@ -27,6 +30,13 @@ namespace sextant {
         // This cell's stable identity in its Figure (see Event::cell_id).
         CellId cell_id() const;
 
+        // Create a whole decorated cell in bottom-left fractions of this cell's
+        // data frame, after aspect adjustment. Insets can nest; position() uses
+        // the same reference. A detached axes throws std::invalid_argument.
+        std::shared_ptr<Axes> inset_axes(AxesRect rect);
+        std::shared_ptr<Axes3D> inset_axes3d(AxesRect rect);
+        std::shared_ptr<PolarAxes> inset_axes_polar(AxesRect rect);
+
         // The free cell's whole rectangle (shared with its twins), not its data frame.
         // Both calls throw std::invalid_argument for grid axes.
         AxesRect position() const;
@@ -34,6 +44,7 @@ namespace sextant {
 
         // Whole-cell paint order, shared with twins and independent of plot zorder.
         // Low to high (default 0); ties paint grid then free cells in creation order.
+        // Insets always paint above their parent, even at a lower requested order.
         int cell_zorder() const;
         Axes& set_cell_zorder(int zorder);
 
@@ -852,6 +863,7 @@ namespace sextant {
         friend class Figure;
         friend struct detail::EventLayers;
         friend struct detail::CellSharing;
+        friend struct detail::CellAccess;
         // A Plane2D holds an Axes::Impl rather than being an Axes.
         friend class Plane2D;
         // A PolarAxes is a hidden Axes with a polar frame.

@@ -1955,6 +1955,7 @@ struct AxesSlot {
     int twin_x = 0, twin_y = 0;
     std::optional<AxesRect> rect = std::nullopt;
     int cell_zorder = 0;
+    CellId parent = 0; // zero for grid and figure-relative cells
     bool is_free() const { return rect.has_value(); }
     auto paint_key() const { return std::pair{cell_zorder, is_free()}; }
 

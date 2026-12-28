@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <span>
+#include <unordered_map>
 
 namespace sextant {
     namespace {
@@ -722,21 +724,21 @@ namespace sextant {
         // saturate pixel edges before narrowing to the float renderer's space.
         // This is not the figure clip: ordinary off-figure cells still fit to
         // their full rectangle, and a distant edge stays well off the figure.
-        PlotRect cell_rect(const AxesSlot& s, const GridTracks& t, float w, float h) {
+        PlotRect cell_rect(const AxesSlot& s, const GridTracks& t, PlotRect ref) {
             if (s.rect) {
                 const auto& r = *s.rect;
-                const auto span = [](double origin, double extent, double end, float size) {
+                const auto span = [](double origin, double extent, double end, float offset, float size) {
                     // Fallback only beyond the useful float drawing range.
                     // Pixel buffers are bounded by the visible figure, not this span.
                     constexpr double bound = 0x1p40;
-                    const double start = std::clamp(origin * size, -bound, bound);
-                    const double far = std::clamp(end * size, -bound, bound);
-                    const double length = std::abs(origin) < bound / size && std::abs(end) < bound / size
+                    const double start = std::clamp(offset + origin * size, -bound, bound);
+                    const double far = std::clamp(offset + end * size, -bound, bound);
+                    const double length = std::abs(start) < bound && std::abs(far) < bound
                                         ? extent * size : std::max(0.0, far - start);
                     return std::pair{static_cast<float>(start), static_cast<float>(length)};
                 };
-                const auto [x, cw] = span(r.left, r.width, r.left + r.width, w);
-                const auto [y, ch] = span(1.0 + (-r.bottom - r.height), r.height, 1.0 - r.bottom, h);
+                const auto [x, cw] = span(r.left, r.width, r.left + r.width, ref.x, ref.w);
+                const auto [y, ch] = span(1.0 + (-r.bottom - r.height), r.height, 1.0 - r.bottom, ref.y, ref.h);
                 return {x, y, cw, ch};
             }
             const float x = t.col_x[s.col0()], y = t.row_y[s.row0()];
@@ -744,9 +746,12 @@ namespace sextant {
                           t.row_y[s.row1()] + t.row_h[s.row1()] - y};
         }
 
-        std::vector<CellFit> fit_cells(const FigureSnapshot& fsnap, const FigureMeasure& measure,
-                                       const std::vector<PlotRect>& cells) {
-            const std::vector<CellMeasure>& ms = measure.cells;
+        // A single inset uses the same fit, but has no grid edges to align.
+        std::vector<CellFit> fit_cells(const FigureSnapshot* grid, std::span<const CellMeasure> ms,
+                                       std::span<const PlotRect> cells) {
+            const auto groups = [&](bool x, bool low) {
+                return grid ? edge_groups(*grid, x, low) : std::vector<std::size_t>{0};
+            };
             const std::size_t n = ms.size();
             std::vector<CellFit> out(n);
             std::vector<float> cw(n), ch(n), fw(n), fh(n);
@@ -759,7 +764,7 @@ namespace sextant {
             // Widths first: they don't depend on the heights.
             for (std::size_t i = 0; i < n; ++i)
                 fw[i] = fit_len(cw[i] - outer_left(ms[i]) - outer_right(ms[i]), ms[i].reach_l, ms[i].reach_r);
-            align_1d(edge_groups(fsnap, true, true), edge_groups(fsnap, true, false), cw,
+            align_1d(groups(true, true), groups(true, false), cw,
                      [&](std::size_t i, float len) { return outer_left(ms[i]) + ms[i].reach_l.at(len); },
                      [&](std::size_t i, float len) { return outer_right(ms[i]) + ms[i].reach_r.at(len); },
                      fw, rl, rr);
@@ -774,7 +779,7 @@ namespace sextant {
                 fh[i] = fit_len(ch[i] - outer_top(m, out[i].rows) - outer_bottom(m, out[i].rows),
                                 m.reach_t, m.reach_b);
             }
-            align_1d(edge_groups(fsnap, false, true), edge_groups(fsnap, false, false), ch,
+            align_1d(groups(false, true), groups(false, false), ch,
                      [&](std::size_t i, float len) { return outer_top(ms[i], out[i].rows) + ms[i].reach_t.at(len); },
                      [&](std::size_t i, float len) {
                          return outer_bottom(ms[i], out[i].rows) + ms[i].reach_b.at(len);
@@ -1292,8 +1297,8 @@ namespace sextant {
             const GridTracks t = tracks_at(fsnap, band, w, h);
             std::vector<PlotRect> cells;
             cells.reserve(fsnap.axes.size());
-            for (const auto& a : fsnap.axes) cells.push_back(cell_rect(a.slot, t, w, h));
-            return fit_cells(fsnap, measure, cells)[si];
+            for (const auto& a : fsnap.axes) cells.push_back(cell_rect(a.slot, t, {0, 0, w, h}));
+            return fit_cells(&fsnap, measure.cells, cells)[si];
         };
         const float w = solve_size(std::max(kMinFrameSize, frame_w),
                                    [&](float x) { return fit_at(x, 1.0f).frame_w; });
@@ -1715,19 +1720,31 @@ namespace sextant {
             // ones depend on each other).
             std::vector<PlotRect> cells;
             cells.reserve(fsnap.axes.size());
-            for (const auto& a : fsnap.axes) cells.push_back(cell_rect(a.slot, t, fw, fh));
-            const std::vector<CellFit> fits = fit_cells(fsnap, measure, cells);
+            for (const auto& a : fsnap.axes)
+                cells.push_back(a.slot.parent ? PlotRect{} : cell_rect(a.slot, t, {0, 0, fw, fh}));
+            auto fits = fit_cells(&fsnap, ms, cells);
+            std::unordered_map<CellId, std::size_t> placed;
 
             out.cells.reserve(fsnap.axes.size());
             for (std::size_t i = 0; i < fsnap.axes.size(); ++i) {
                 const auto& fa = fsnap.axes[i];
                 const CellMeasure& me = ms[i];
                 const AxesSlot& s = fa.slot;
-                const CellFit& fit = fits[i];
-                const LegendRows& rows = fit.rows;
-
                 CellLayout c;
                 c.slot = s;
+                // Creation order puts every parent first. Use its final frame,
+                // not the nominal cell or a data transform, even on frozen fits.
+                if (s.parent) {
+                    const auto& parent = out.cells[placed.at(s.parent)];
+                    cells[i] = cell_rect(s, t, parent.frame);
+                    fits[i] = fit_cells(nullptr, {&me, 1}, {&cells[i], 1})[0];
+                    // Stable ties put the later child above its parent. Keep the
+                    // requested order on the live handle for subsequent frames.
+                    c.slot.cell_zorder = std::max(s.cell_zorder, parent.slot.cell_zorder);
+                }
+                placed.emplace(s.cell_id, i);
+                const CellFit& fit = fits[i];
+                const LegendRows& rows = fit.rows;
                 c.cell = cells[i];
                 c.reserved = fit.res;
                 c.frame = {c.cell.x + c.reserved.left, c.cell.y + c.reserved.top, fit.frame_w, fit.frame_h};
@@ -1811,7 +1828,7 @@ namespace sextant {
                     // Twins over the same frame; a twin's grid draws its own axis only.
                     for (std::size_t k = 0; k < fa.twins.size(); ++k) {
                         CellLayout tc;
-                        tc.slot = s;
+                        tc.slot = c.slot;
                         tc.cell = c.cell;
                         tc.frame = c.frame;
                         tc.extended = c.extended;

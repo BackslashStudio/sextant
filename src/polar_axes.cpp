@@ -321,6 +321,7 @@ PolarAxes& PolarAxes::set_colorbar_style(ColorbarOptions opts) {
 // the axes' id and the color cycle's object (reset in place) stay.
 PolarAxes& PolarAxes::cla() {
     const bool mathtext = d->sheet.mathtext;
+    const auto figure = d->sheet.figure;
     const CellId cell = d->sheet.cell_id;
     const auto rect = d->sheet.rect;
     const int z = d->sheet.cell_zorder;
@@ -329,6 +330,7 @@ PolarAxes& PolarAxes::cla() {
     const ObjectId id = d->id;
     *d = Impl{};
     d->sheet.mathtext = mathtext;
+    d->sheet.figure = figure;
     d->sheet.cell_id = cell;
     d->sheet.rect = rect;
     d->sheet.cell_zorder = z;

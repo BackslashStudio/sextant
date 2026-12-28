@@ -27,6 +27,11 @@ namespace sextant {
         // This cell's stable identity in its Figure (see Event::cell_id).
         CellId cell_id() const;
 
+        // Whole decorated cells in fractions of this data frame (see Axes::inset_axes).
+        std::shared_ptr<Axes> inset_axes(AxesRect rect);
+        std::shared_ptr<Axes3D> inset_axes3d(AxesRect rect);
+        std::shared_ptr<PolarAxes> inset_axes_polar(AxesRect rect);
+
         // The free cell's whole rectangle, not its data frame. Both calls throw
         // std::invalid_argument for grid axes.
         AxesRect position() const;
@@ -243,6 +248,7 @@ namespace sextant {
         struct Impl;
         std::unique_ptr<Impl> d;
         friend class Figure;
+        friend struct detail::CellAccess;
 
         PolarAxes();
     };

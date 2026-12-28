@@ -37,6 +37,8 @@ struct Figure::Impl {
         int last;   // bottom-right cell; == index for a single cell
         std::variant<std::shared_ptr<Axes>, std::shared_ptr<Axes3D>, std::shared_ptr<PolarAxes>> axes;
 
+        CellId parent = 0; // an inset's host, always earlier in slots
+
         AxesSlot address() const {
             AxesSlot slot{rows, cols, index, last, std::visit([](const auto& a) { return a->cell_id(); }, axes)};
             if (const Axes* a = as2d()) {
@@ -48,6 +50,7 @@ struct Figure::Impl {
             } else {
                 slot.rect = aspolar()->d->sheet.rect;
             }
+            slot.parent = parent;
             slot.cell_zorder = std::visit([](const auto& a) { return a->cell_zorder(); }, axes);
             return slot;
         }
@@ -75,6 +78,7 @@ struct Figure::Impl {
     // for the text font.
     std::string                   math_font;
     std::vector<Slot>             slots;
+    std::weak_ptr<Figure> figure;
     CellId next_cell_id = 1;
     std::shared_ptr<int> next_twin_key = std::make_shared<int>(-2);
 
@@ -166,7 +170,7 @@ struct Figure::Impl {
     void ensure_host_snapshot();
 
     template <class A> std::shared_ptr<A> make_cell(int rows, int cols, int first, int last,
-                                                   std::optional<AxesRect> rect = std::nullopt);
+                                                   std::optional<AxesRect> rect = std::nullopt, CellId parent = 0);
 
     static std::string describe(int first, int last) {
         return first == last

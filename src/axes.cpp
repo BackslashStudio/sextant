@@ -114,6 +114,7 @@ void Axes::Impl::detach() {
     next_twin_key = std::make_shared<int>(-1);
     leave_groups();
     owner = 0;
+    figure.reset();
     host = nullptr;
     layer = twin_key = 0;
 }
@@ -1283,6 +1284,7 @@ Axes& Axes::cla() {
     // share in place; a twin keeps its host, the host's cycle and its defaults.
     const bool mathtext = d->mathtext;
     const std::uint64_t owner = d->owner;
+    const auto figure = d->figure;
     const CellId cell_id = d->cell_id;
     const auto rect = d->rect;
     const int z = d->cell_zorder;
@@ -1296,6 +1298,7 @@ Axes& Axes::cla() {
     *d = Impl{};
     d->mathtext = mathtext;
     d->owner = owner;
+    d->figure = figure;
     d->cell_id = cell_id;
     d->rect = rect;
     d->cell_zorder = z;

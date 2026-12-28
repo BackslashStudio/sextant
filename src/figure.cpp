@@ -34,6 +34,7 @@
 #include <chrono>
 #include <cmath>
 #include <thread>
+#include <unordered_set>
 
 namespace sextant {
 
@@ -152,7 +153,7 @@ std::shared_ptr<A> Figure::Impl::add_impl(const char* who, const char* other,
 
 template <class A>
 std::shared_ptr<A> Figure::Impl::make_cell(int rows, int cols, int first, int last,
-                                          std::optional<AxesRect> rect) {
+                                          std::optional<AxesRect> rect, CellId parent) {
     if (rect) check_axes_rect(*rect);
     auto ax = std::shared_ptr<A>(new A());
     auto& state = [&]() -> auto& {
@@ -160,11 +161,12 @@ std::shared_ptr<A> Figure::Impl::make_cell(int rows, int cols, int first, int la
         else return *ax->d;
     }();
     state.mathtext = opts.mathtext;
+    state.figure = figure;
     state.cell_id = allocate_cell_id();
     state.rect = rect;
     if constexpr (!std::is_same_v<A, Axes3D>) state.owner = window_state.figure_id;
     if constexpr (std::is_same_v<A, Axes>) state.next_twin_key = next_twin_key;
-    slots.push_back({rows, cols, first, last, ax});
+    slots.push_back({rows, cols, first, last, ax, parent});
     if (!rect) grid = {rows, cols};
     return ax;
 }
@@ -609,7 +611,9 @@ Figure::~Figure() {
 }
 
 std::shared_ptr<Figure> Figure::create(FigureOptions opts) {
-    return std::shared_ptr<Figure>(new Figure(std::move(opts)));
+    auto fig = std::shared_ptr<Figure>(new Figure(std::move(opts)));
+    fig->d->figure = fig;
+    return fig;
 }
 
 std::shared_ptr<Axes> Figure::axes() {
@@ -625,6 +629,33 @@ std::shared_ptr<Axes3D> Figure::add_axes3d(AxesRect rect) {
 std::shared_ptr<PolarAxes> Figure::add_axes_polar(AxesRect rect) {
     return d->make_cell<PolarAxes>(0, 0, -1, -1, rect);
 }
+
+bool detail::CellAccess::attached(const Axes& a) { return !a.d->cell().figure.expired(); }
+bool detail::CellAccess::attached(const Axes3D& a) { return !a.d->figure.expired(); }
+bool detail::CellAccess::attached(const PolarAxes& a) { return !a.d->sheet.figure.expired(); }
+
+template<class Child, class Parent>
+std::shared_ptr<Child> detail::CellAccess::inset(Parent& parent, AxesRect rect) {
+    std::shared_ptr<Figure> fig = [&] {
+        if constexpr (std::is_same_v<Parent, Axes>) return parent.d->cell().figure.lock();
+        else if constexpr (std::is_same_v<Parent, PolarAxes>) return parent.d->sheet.figure.lock();
+        else return parent.d->figure.lock();
+    }();
+    if (!fig) throw std::invalid_argument("inset_axes: parent is not attached to a figure");
+    return fig->d->make_cell<Child>(0, 0, -1, -1, rect, parent.cell_id());
+}
+
+std::shared_ptr<Axes> Axes::inset_axes(AxesRect r) { return detail::CellAccess::inset<Axes>(*this, r); }
+std::shared_ptr<Axes3D> Axes::inset_axes3d(AxesRect r) { return detail::CellAccess::inset<Axes3D>(*this, r); }
+std::shared_ptr<PolarAxes> Axes::inset_axes_polar(AxesRect r) { return detail::CellAccess::inset<PolarAxes>(*this, r); }
+
+std::shared_ptr<Axes> Axes3D::inset_axes(AxesRect r) { return detail::CellAccess::inset<Axes>(*this, r); }
+std::shared_ptr<Axes3D> Axes3D::inset_axes3d(AxesRect r) { return detail::CellAccess::inset<Axes3D>(*this, r); }
+std::shared_ptr<PolarAxes> Axes3D::inset_axes_polar(AxesRect r) { return detail::CellAccess::inset<PolarAxes>(*this, r); }
+
+std::shared_ptr<Axes> PolarAxes::inset_axes(AxesRect r) { return detail::CellAccess::inset<Axes>(*this, r); }
+std::shared_ptr<Axes3D> PolarAxes::inset_axes3d(AxesRect r) { return detail::CellAccess::inset<Axes3D>(*this, r); }
+std::shared_ptr<PolarAxes> PolarAxes::inset_axes_polar(AxesRect r) { return detail::CellAccess::inset<PolarAxes>(*this, r); }
 
 std::shared_ptr<Axes> Figure::add_subplot(int rows, int cols, int index) {
     return d->add_subplot_impl(rows, cols, index, index);
@@ -682,6 +713,10 @@ void Figure::Impl::detach(Slot& slot) {
             twin->reset();
         }
         host->d->detach();
+    } else if (auto* scene = slot.as3d()) {
+        scene->d->figure.reset();
+    } else {
+        slot.aspolar()->d->sheet.figure.reset();
     }
 }
 
@@ -690,8 +725,13 @@ void Figure::Impl::remove_axes(const std::shared_ptr<A>& axes) {
     // IDs are figure-local, and a twin has its host's ID. Match the handle.
     for (auto it = slots.begin(); it != slots.end(); ++it) {
         if (auto p = std::get_if<std::shared_ptr<A>>(&it->axes); p && *p == axes) {
-            detach(*it);
-            slots.erase(it);
+            // Creation order is parent-first, even for interleaved subtrees.
+            std::unordered_set<CellId> removed{axes->cell_id()};
+            for (auto child = it + 1; child != slots.end(); ++child)
+                if (removed.contains(child->parent)) removed.insert(child->address().cell_id);
+            for (auto& slot : slots)
+                if (removed.contains(slot.address().cell_id)) detach(slot);
+            std::erase_if(slots, [&](const Slot& slot) { return removed.contains(slot.address().cell_id); });
             // Retire the old snapshot's share membership before another
             // panel patch can journal a removed layer's edits onto a survivor.
             if (snapshot_box.load()) apply_edits_and_publish();

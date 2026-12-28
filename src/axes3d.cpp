@@ -1042,10 +1042,12 @@ namespace sextant {
 
     Axes3D& Axes3D::cla() {
         const bool mathtext = d->mathtext;
+        const auto figure = d->figure;
         const CellId id = d->cell_id;
         const auto rect = d->rect;
         const int z = d->cell_zorder;
         *d = Impl{}; // reset to defaults; as Axes::cla(), planes go with their ids
+        d->figure = figure;
         d->cell_id = id;
         d->rect = rect;
         d->cell_zorder = z;
