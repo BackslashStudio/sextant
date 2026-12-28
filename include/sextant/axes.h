@@ -32,6 +32,11 @@ namespace sextant {
         AxesRect position() const;
         Axes& set_position(AxesRect rect);
 
+        // Whole-cell paint order, shared with twins and independent of plot zorder.
+        // Low to high (default 0); ties paint grid then free cells in creation order.
+        int cell_zorder() const;
+        Axes& set_cell_zorder(int zorder);
+
         // ----------------------------------------------------------------
         // Plot methods — all return *this for chaining
         // ----------------------------------------------------------------

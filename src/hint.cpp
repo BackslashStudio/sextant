@@ -263,6 +263,8 @@ std::string fmt_quiver3d(const Quiver3DPlot& q, std::size_t i) {
 
 const AxesLayout* find_hint_cell(const std::vector<AxesLayout>& layout,
                                   float cursor_x, float cursor_y) {
+    // Last matching cell in stable paint order, without sorting on mouse moves.
+    const AxesLayout* hit = nullptr;
     for (const auto& al : layout) {
         // A 3D cell's `tr` is default; its rect comes from the projector.
         const float x = al.proj3d ? al.proj3d->frame().x : al.tr.px;
@@ -270,10 +272,11 @@ const AxesLayout* find_hint_cell(const std::vector<AxesLayout>& layout,
         const float w = al.proj3d ? al.proj3d->frame().w : al.tr.pw;
         const float h = al.proj3d ? al.proj3d->frame().h : al.tr.ph;
         if (cursor_x >= x && cursor_x < x + w &&
-            cursor_y >= y && cursor_y < y + h)
-            return &al;
+            cursor_y >= y && cursor_y < y + h &&
+            (!hit || hit->slot.paint_key() <= al.slot.paint_key()))
+            hit = &al;
     }
-    return nullptr;
+    return hit;
 }
 
 namespace {

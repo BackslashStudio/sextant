@@ -37,6 +37,11 @@ namespace {
 PolarAxes::PolarAxes() : d(std::make_unique<Impl>()) {}
 
 CellId PolarAxes::cell_id() const { return d->sheet.cell_id; }
+int PolarAxes::cell_zorder() const { return d->sheet.cell_zorder; }
+PolarAxes& PolarAxes::set_cell_zorder(int zorder) {
+    d->sheet.cell_zorder = zorder;
+    return *this;
+}
 AxesRect PolarAxes::position() const { return free_position(d->sheet.rect); }
 PolarAxes& PolarAxes::set_position(AxesRect rect) {
     set_free_position(d->sheet.rect, rect);
@@ -318,6 +323,7 @@ PolarAxes& PolarAxes::cla() {
     const bool mathtext = d->sheet.mathtext;
     const CellId cell = d->sheet.cell_id;
     const auto rect = d->sheet.rect;
+    const int z = d->sheet.cell_zorder;
     const std::uint64_t owner = d->sheet.owner;
     std::shared_ptr<ColorCycle> cycle = std::move(d->sheet.cycle);
     const ObjectId id = d->id;
@@ -325,6 +331,7 @@ PolarAxes& PolarAxes::cla() {
     d->sheet.mathtext = mathtext;
     d->sheet.cell_id = cell;
     d->sheet.rect = rect;
+    d->sheet.cell_zorder = z;
     d->sheet.owner = owner;
     *cycle = ColorCycle{};
     d->sheet.cycle = std::move(cycle);

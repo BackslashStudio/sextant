@@ -48,6 +48,7 @@ struct Figure::Impl {
             } else {
                 slot.rect = aspolar()->d->sheet.rect;
             }
+            slot.cell_zorder = std::visit([](const auto& a) { return a->cell_zorder(); }, axes);
             return slot;
         }
 

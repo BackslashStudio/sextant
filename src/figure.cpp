@@ -425,13 +425,13 @@ void Figure::Impl::ensure_host_snapshot() {
             const auto s = slots[i].address();
             const auto& old = snap->axes[i].slot;
             if (s.cell_id != old.cell_id || s.twin_x != old.twin_x || s.twin_y != old.twin_y) break;
-            if (s.rect != old.rect) {
+            if (s.rect != old.rect || s.cell_zorder != old.cell_zorder) {
                 if (!moved) moved = std::make_shared<FigureSnapshot>(*snap);
-                moved->axes[i].slot.rect = s.rect;
+                moved->axes[i].slot = s;
             }
         }
         if (i == slots.size()) {
-            // A move changes the fit, not the cached measurements or data. Do
+            // Placement and stacking reuse cached measurements and data. Do
             // not drain the edit box: begin_panel_frame captures the inverse.
             if (moved) {
                 moved->generation = next_snapshot_generation();

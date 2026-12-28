@@ -28,8 +28,7 @@ std::vector<AxesLayout> axes_layouts(const FigureLayout& layout) {
     return out;
 }
 
-// Draws every axes into the current framebuffer: one glClear, one layout pass,
-// and two NanoVG frames total (the grid is looped inside each).
+// Draw the snapshot without reordering the layout or its cache keys.
 void render_frame(RenderDevice& dev, DataRenderer& data,
                   const FigureSnapshot& fsnap, int target_w, int target_h,
                   float pixel_ratio, std::vector<AxesLayout>* out_layout,
@@ -71,9 +70,7 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
                                       layout.cells[i].box3d->zticks,
                                       layout.cells[i].box3d->minors);
 
-    // Pass 1 — NanoVG: backgrounds (3D: back panes and their grid).
-    dev.begin_nvg_frame(iw, ih, ratio);
-    for (std::size_t i = 0; i < layout.cells.size(); ++i) {
+    const auto background = [&](std::size_t i) {
         const auto& c = layout.cells[i];
         if (const RenderSnapshot3D* s3 = fsnap.axes[i].snap3d())
             nvg.draw_box3d_panes(box_plans[i], *s3, c.frame);
@@ -81,8 +78,7 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
             nvg.draw_polar_background(*c.polar, s2->axes_style.background);
         else if (s2 && s2->axis_on)
             nvg.draw_axes_background(c.frame, s2->axes_style.background);
-    }
-    dev.end_nvg_frame();
+    };
 
     if (out_layout) *out_layout = axes_layouts(layout);
 
@@ -90,41 +86,45 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
     if (live_events) for (const auto& axes : fsnap.axes)
         if (const auto* s3 = axes.snap3d(); s3 && any_shown(s3->volumes)) ++volume_cells;
 
-    // Pass 2 — GLSL data. 2D: in call order; 3D: depth-tested scene.
-    for (std::size_t i = 0; i < layout.cells.size(); ++i) {
+    std::vector<PixelRect> painted;
+    bool used_depth = false;
+    const auto plots = [&](std::size_t i) {
         const auto& c = layout.cells[i];
         if (c.slot.is_free()) {
             const auto visible = figure_intersection(c.frame, static_cast<float>(iw), static_cast<float>(ih));
-            if (visible.w == 0 || visible.h == 0) continue;
+            if (visible.w == 0 || visible.h == 0) return;
         }
         if (const RenderSnapshot3D* s3 = fsnap.axes[i].snap3d()) {
             data.set_frame_key(fsnap.data_generation, c.slot.cell_id);
-            // draw_scene3d() owns the ordering across all 3D kinds.
+            // A later scene inherits colour, never another cell's depth.
+            if (used_depth) {
+                glDepthMask(GL_TRUE);
+                glClear(GL_DEPTH_BUFFER_BIT);
+            }
+            used_depth = true;
             const float fw = static_cast<float>(iw), fh = static_cast<float>(ih);
-            // A colour copy alone cannot preserve shared depth at overlapping edges.
-            const auto separate = [&](const CellLayout& other) {
-                const auto& a = c.frame;
-                const auto& b = other.frame;
-                return &c == &other || std::ceil((a.x + a.w) * ratio) <= std::floor(b.x * ratio) ||
-                       std::ceil((b.x + b.w) * ratio) <= std::floor(a.x * ratio) ||
-                       std::ceil((fh - a.y) * ratio) <= std::floor((fh - b.y - b.h) * ratio) ||
-                       std::ceil((fh - b.y) * ratio) <= std::floor((fh - a.y - a.h) * ratio);
+            // A cached colour copy must not bake in another cell's decorations.
+            const auto& f = c.frame;
+            const auto a = pixel_clip(f.x * ratio, f.y * ratio, (f.x + f.w) * ratio, (f.y + f.h) * ratio, vp_w, vp_h);
+            const auto separate = [&](const PixelRect& b) {
+                return !b.w || !b.h || a.x + a.w <= b.x || b.x + b.w <= a.x ||
+                       a.y + a.h <= b.y || b.y + b.h <= a.y;
             };
-            if (live_events && fsnap.generation && any_shown(s3->volumes) && std::ranges::all_of(layout.cells, separate))
+            if (live_events && fsnap.generation && any_shown(s3->volumes) && std::ranges::all_of(painted, separate))
                 data.draw_live_scene(*s3, c.box3d->proj, c.frame, iw, ih, *live_events, fsnap.generation, volume_cells,
                                      fsnap.background, box_plans[i]);
             else
                 data.draw_scene3d(*s3, c.box3d->proj, c.frame, fw, fh, live_events);
-            continue;
+            return;
         }
         const RenderSnapshot* s2 = fsnap.axes[i].snap2d();
-        if (!s2) continue;
+        if (!s2) return;
         if (c.polar) {
             // (θ, r) buffers kept across frames; the view is uniforms
             // (polar_renderer.h). c.tr maps the unit disc.
             if (const RenderSnapshotPolar* sp = fsnap.axes[i].snappolar())
                 data.polar().draw(*sp, c.polar->map, c.tr, c.frame);
-            continue;
+            return;
         }
         const auto& twins = fsnap.axes[i].twins;
         if (!twins.empty()) {
@@ -138,20 +138,16 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
                 keys.push_back(c.slot.key(twins[k].layer));
             }
             data.draw_layers(snaps, trs, keys, fsnap.data_generation, c.frame);
-            continue;
+            return;
         }
         // Cache key: the data generation, so pan/zoom keeps the buffers.
         data.set_frame_key(fsnap.data_generation, c.slot.cell_id);
         // In call order, as the SVG writer.
         data.draw_plots(*s2, c.tr, c.frame);
-    }
+    };
 
-    data.end_frame(live_events != nullptr);
-
-    // Pass 3 — NanoVG: borders, ticks, labels, texts, legend, colorbar, suptitle.
-    dev.begin_nvg_frame(iw, ih, ratio);
     const PlotRect canvas{0, 0, static_cast<float>(iw), static_cast<float>(ih)};
-    for (std::size_t i = 0; i < layout.cells.size(); ++i) {
+    const auto decorations = [&](std::size_t i) {
         const auto& c = layout.cells[i];
         const auto* text_viewport = c.slot.is_free() ? &canvas : nullptr;
         if (const RenderSnapshot3D* s3 = fsnap.axes[i].snap3d()) {
@@ -167,7 +163,7 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
             if (c.has_legend())   nvg.draw_legend(c, s3->legend_opts);
             // The axes' colorbar styling applies to every bar.
             for (const auto& cb : c.colorbars) nvg.draw_colorbar(c, cb, s3->colorbar_opts);
-            continue;
+            return;
         }
         const RenderSnapshot& snap = *fsnap.axes[i].snap2d();
         const auto dash_clip = [iw, ih](float width) {
@@ -187,7 +183,7 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
             nvg.draw_titles(c, snap);
             if (c.has_legend()) nvg.draw_legend(c, snap.legend_opts);
             for (const auto& cb : c.colorbars) nvg.draw_colorbar(c, cb, snap.colorbar_opts);
-            continue;
+            return;
         }
         const auto& twins = fsnap.axes[i].twins;
         // Contours first: over the data, under border/grid/ticks. Cached on
@@ -222,9 +218,26 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
         for (std::size_t k = 0; k < twins.size(); ++k) draw_texts_of(twins[k].snap, c.twins[k].tr);
         if (c.has_legend())   nvg.draw_legend(c, snap.legend_opts);
         for (const auto& cb : c.colorbars) nvg.draw_colorbar(c, cb, snap.colorbar_opts);
+    };
+
+    const auto order = cell_paint_order(layout.cells.size(), [&](std::size_t i) -> const AxesSlot& {
+        return layout.cells[i].slot;
+    });
+    dev.begin_nvg_frame(iw, ih, ratio);
+    // Even grid decorations can extend into the next cell. Flush them
+    // together with its background before issuing that cell's GL calls.
+    for (auto i : order) {
+        background(i);
+        dev.end_nvg_frame();
+        plots(i);
+        dev.begin_nvg_frame(iw, ih, ratio);
+        decorations(i);
+        if (volume_cells && i != order.back())
+            painted.push_back(dev.pending_bounds(layout.cells[i].frame, vp_w, vp_h, ratio));
     }
     nvg.draw_suptitle(iw, layout.suptitle_band, fsnap.suptitle, fsnap.suptitle_opts);
     dev.end_nvg_frame();
+    data.end_frame(live_events != nullptr);
 }
 
 } // namespace sextant

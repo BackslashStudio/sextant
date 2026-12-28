@@ -41,6 +41,9 @@ namespace sextant {
         void begin_nvg_frame(int w, int h, float pixel_ratio = 1.0f) const;
         void end_nvg_frame() const;
 
+        // Device pixels potentially touched by the frame and queued decorations.
+        PixelRect pending_bounds(PlotRect frame, int w, int h, float ratio) const;
+
         // Between headless jobs only. Reset the NanoVG core and glyph atlas;
         // true if an oversized frame also required a fresh GL backend.
         bool release_export_data();

@@ -1,5 +1,6 @@
 #include "layout_test.h"
 #include "figure_impl.h"
+#include "plot_events.h"
 #include "renderer/plane2d.h"
 
 namespace lt {
@@ -53,7 +54,7 @@ void test_free_cells() {
     const auto old = impl.host_frame();
     const AxesRect tiny{0.2, 0.3, 1e-12, 1e-12};
     impl.edit_box.update(b->cell_id(), [](AxesEdit& e) { e.title = "pending peer edit"; });
-    twin->set_position(tiny);
+    twin->set_position(tiny).set_cell_zorder(-4);
     FigureEdits inverse;
     const auto moved = impl.host_frame(&inverse);
     check(moved->axes[1].snap2d()->title == "pending peer edit" && inverse.per_axes.size() == 1 &&
@@ -66,6 +67,8 @@ void test_free_cells() {
     a->cla();
     fig->remove_axes(twin);
     check(twin->position() == tiny && a->position() == tiny, "free cells: cla and detach preserve placement");
+    check(moved->axes[0].slot.cell_zorder == -4 && twin->cell_zorder() == -4 && a->cell_zorder() == -4,
+          "free cells: twins share stacking through host publication, clear and detach");
 
     auto grid = fig->add_subplot(2, 2, {1, 2});
     grid->sharex(*b);
@@ -85,6 +88,110 @@ void test_free_cells() {
           rejects([&] { fig->add_axes_polar({0, 0, 1, -1}); }) &&
           rejects([&] { a->set_position({0, inf, 1, 1}); }) && a->position() == tiny,
           "free cells: grid and invalid positions reject without mutation");
+
+    {
+        auto stack = Figure::create({.width = 480, .height = 360});
+        const AxesRect full{0, 0, 1, 1};
+        auto red = stack->add_axes(full);
+        auto blue = stack->add_axes(full);
+        auto left = stack->add_subplot(1, 2, 1);
+        stack->add_subplot(1, 2, 2);
+        red->line(xy, xy, {.color = Color{1, 0, 0, 1}, .linewidth = 16, .zorder = 100000});
+        blue->set_axes_style({.background = {0, 0, 1, 1}});
+        auto& state = detail::FigureAccess::impl(*stack);
+        const auto initial = state.build_figure_snapshot();
+        const auto fit = compute_figure_layout(initial, 480, 360);
+        const float x = fit.cells[0].tr.to_px(1), y = fit.cells[0].tr.to_py(1);
+        const auto pixel = (static_cast<int>(y) * 480 + static_cast<int>(x)) * 4;
+        const auto verify = [&](bool raised, bool transparent) {
+            const auto fs = state.build_figure_snapshot();
+            const auto hits = axes_layouts(compute_figure_layout(fs, 480, 360));
+            const auto id = raised ? red->cell_id() : blue->cell_id();
+            const auto image = stack->render_rgba();
+            const auto svg = stack->render_svg().svg;
+            const auto r = svg.find("url(#plotArea0)"), bpos = svg.find("url(#plotArea1)");
+            const auto g = svg.find("url(#plotArea2)");
+            check(g < std::min(r, bpos) && std::max(r, bpos) != std::string::npos && (r > bpos) == raised &&
+                  image.pixels[pixel + (raised || transparent ? 0 : 2)] > 245 &&
+                  image.pixels[pixel + (raised || transparent ? 2 : 0)] < 10,
+                  "free cells: SVG and pixels stack whole cells, not plot zorders, above later grid cells");
+            PlotEventTracker tracker;
+            PlotInputFrame input{.x = x, .y = y, .hovered = true};
+            input.down[0] = true;
+            std::vector<Event> events;
+            collect_plot_events(tracker, input, {}, fs, hits, event_bit(EventKind::MouseDown) | event_bit(EventKind::Pick), events);
+            check(events.size() == (raised ? 2u : 1u) && events.front().cell_id == id && events.back().cell_id == id &&
+                  find_cell_at(hits, x, y) == &hits[raised ? 0 : 1],
+                  "free cells: only the upper frame receives selection, clicks and picks, even when transparent");
+        };
+        verify(false, false);
+        red->set_cell_zorder(1);
+        verify(true, false);
+        red->set_cell_zorder(0);
+        blue->set_axes_style({.background = {0, 0, 0, 0}});
+        verify(false, true);
+
+        const auto fs = state.build_figure_snapshot();
+        const auto hits = axes_layouts(fit);
+        const auto tracks = grid_tracks(fs, fit.suptitle_band, 480, 360);
+        PlotPointer p;
+        p.x = (tracks.col_x[0] + tracks.col_w[0] + tracks.col_x[1]) * 0.5f;
+        p.y = y;
+        p.hovered = p.active = p.pressed = true;
+        FigureWindowState win;
+        win.selection.select(left->cell_id());
+        check(find_grid_boundary(fs, tracks, p.x, p.y, 4).found &&
+              !update_grid_drag(win.plot, fs, fit, 480, 360, p, 4).owns &&
+              !update_plot_selection(win.selection, win.plot, fs, hits, p).drag,
+              "free cells: a covered grid boundary cannot steal a press or navigate the lower cell");
+        p.active = p.pressed = false;
+        p.released = true;
+        update_plot_selection(win.selection, win.plot, fs, hits, p);
+        p.released = false;
+        check(win.selection.slot == blue->cell_id() && update_plot_selection(win.selection, win.plot, fs, hits, p).wheel,
+              "free cells: the covering frame selects and navigates over the boundary");
+
+        // The lower scene's nearer, wider line must not occlude the upper one.
+        const auto line_scene = [&](double depth, Color color, float width) {
+            auto ax = stack->add_axes3d(full);
+            ax->set_axis_visible(false).set_view(0, 90).set_xlim(0, 2).set_ylim(0, 2).set_zlim(0, 2);
+            ax->line3d(xy, xy, std::vector<double>(xy.size(), depth), {.color = color, .linewidth = width});
+            return ax;
+        };
+        line_scene(1.5, {1, 0, 0, 1}, 20);
+        auto scene = line_scene(0.5, {0, 1, 0, 1}, 12);
+        const auto green = [&] {
+            const auto image = stack->render_rgba();
+            int count = 0;
+            for (std::size_t i = 0; i < image.pixels.size(); i += 4)
+                if (image.pixels[i] < 40 && image.pixels[i + 1] > 200 && image.pixels[i + 2] < 40) ++count;
+            return count;
+        };
+        const auto mixed = state.build_figure_snapshot();
+        const auto mixed_hits = axes_layouts(compute_figure_layout(mixed, 480, 360));
+        check(green() > 200 && locate_point(mixed, mixed_hits, x, y).cell_id == scene->cell_id(),
+              "free cells: top 3D scene has independent depth and owns the frame");
+        blue->set_axes_style({.background = {0, 0, 1, 1}}).set_cell_zorder(2);
+        check(green() == 0, "free cells: raising 2D covers 3D data");
+    }
+
+    {
+        auto pair = Figure::create({.width = 480, .height = 360});
+        auto left = pair->add_subplot(1, 2, 1);
+        auto right = pair->add_subplot(1, 2, 2);
+        right->set_axes_style({.background = {0, 0, 1, 1}});
+        left->text("HH", Pos::pixels(260), Pos::fraction(0.5), {.fontsize = 22, .color = {1, 0, 0, 1}});
+        const auto spill = [&] {
+            const auto image = pair->render_rgba();
+            int count = 0;
+            for (std::size_t i = 0; i < image.pixels.size(); i += 4)
+                if (image.pixels[i] > 200 && image.pixels[i + 2] < 40) ++count;
+            return count;
+        };
+        const int covered = spill();
+        left->set_cell_zorder(1);
+        check(covered == 0 && spill() > 20, "grid cells: overhanging text belongs to its own cell's paint order");
+    }
 
     // One partly off-figure cell of each projection. Check the unclipped
     // geometry, the two SVG representations, and the actual PNG pixels.

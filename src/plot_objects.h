@@ -1954,7 +1954,9 @@ struct AxesSlot {
     CellId cell_id = 1;
     int twin_x = 0, twin_y = 0;
     std::optional<AxesRect> rect = std::nullopt;
+    int cell_zorder = 0;
     bool is_free() const { return rect.has_value(); }
+    auto paint_key() const { return std::pair{cell_zorder, is_free()}; }
 
     int key(int layer) const {
         if (layer == 0) return cell_id;
@@ -1970,6 +1972,17 @@ struct AxesSlot {
     int row1() const { return (last_index() - 1) / cols; }
     int col1() const { return (last_index() - 1) % cols; }
 };
+
+// Sort indices only: layout, cached measurements and SVG identifiers stay
+// in snapshot order. Stable ties retain creation order within each kind.
+template<class SlotAt>
+std::vector<std::size_t> cell_paint_order(std::size_t count, SlotAt slot) {
+    std::vector<std::size_t> order;
+    order.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) order.push_back(i);
+    std::ranges::stable_sort(order, {}, [&](std::size_t i) { return slot(i).paint_key(); });
+    return order;
+}
 
 struct TwinSnapshot {
     int layer = kLayerTwinX;

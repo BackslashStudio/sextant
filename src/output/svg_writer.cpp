@@ -2412,6 +2412,17 @@ std::string svg_document(const SvgFigureData& fd) {
         o << "  <rect width=\"" << fd.width << "\" height=\"" << fd.height
           << "\"" << background_fill(fd.background) << "/>\n";
 
+    if (has_free) {
+        o << "  <defs><clipPath id=\"figureArea\"><rect width=\"" << fd.width
+          << "\" height=\"" << fd.height << "\"/></clipPath></defs>\n"
+          << "  <g clip-path=\"url(#figureArea)\">\n";
+    }
+    const auto order = cell_paint_order(fd.axes.size(), [&](std::size_t i) -> const AxesSlot& {
+        return fd.axes[i].layout.slot;
+    });
+    for (auto i : order) emit_one_axes(o, fd, i);
+    if (has_free) o << "  </g>\n";
+
     if (!fd.suptitle.empty()) {
         const auto& so  = fd.suptitle_opts;
         const float fsz = so.fontsize;
@@ -2429,15 +2440,6 @@ std::string svg_document(const SvgFigureData& fd) {
                   cy + middle_baseline_offset(so.font_path, fsz, fd.suptitle), anchor, a.str(), fd.suptitle,
                   so.font_path, fsz);
     }
-
-    if (has_free) {
-        o << "  <defs><clipPath id=\"figureArea\"><rect width=\"" << fd.width
-          << "\" height=\"" << fd.height << "\"/></clipPath></defs>\n"
-          << "  <g clip-path=\"url(#figureArea)\">\n";
-    }
-    for (std::size_t i = 0; i < fd.axes.size(); ++i)
-        emit_one_axes(o, fd, i);
-    if (has_free) o << "  </g>\n";
 
     o << "</svg>\n";
     return std::move(o).str();

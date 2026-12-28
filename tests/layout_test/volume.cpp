@@ -1142,6 +1142,25 @@ namespace lt {
             const auto after_limits = marches;
             check(before_limits == after_limits && same_render(live, view.frame(limits, false)),
                   "volume: shared limits outside the cell do not invalidate it");
+            {
+                LiveCell spill;
+                spill.data.set_volume_stride_override(1);
+                auto pair = Figure::create();
+                auto below = pair->add_axes({0, 0, 0.45, 1});
+                below->set_axis_visible(false);
+                pair->add_axes3d({0.5, 0, 0.5, 1})->set_axis_visible(false).volume(d.x, d.y, d.z, d.values);
+                auto& impl = detail::FigureAccess::impl(*pair);
+                const auto base = spill.frame(impl.build_figure_snapshot());
+                below->text("HH", Pos::pixels(212), Pos::fraction(0.5), {.fontsize = 28, .color = {1, 0, 0, 1}});
+                const auto over = impl.build_figure_snapshot();
+                const auto expected = spill.frame(over, false);
+                const auto shown = spill.frame(over);
+                below->set_cell_zorder(1);
+                const auto raised = impl.build_figure_snapshot();
+                check(render_differs(base, expected) && same_render(shown, expected) &&
+                      same_render(spill.frame(raised), spill.frame(raised, false)),
+                      "volume: live pictures never hide or retain a neighbour's overhanging annotation");
+            }
             view.data.set_peel_layers_override(0);
             slow_picture(view, s);
             view.w = 127;

@@ -69,7 +69,7 @@ namespace sextant {
 
     // --- Subplot selection (GL-free, tested directly) ---------------------------
 
-    // The cell containing (x, y) by the whole subplot rect, or null (margins, gaps,
+    // Topmost frame at (x, y), then decorated subplot, or null (margins, gaps,
     // suptitle). Cells never overlap.
     const AxesLayout* find_cell_at(const std::vector<AxesLayout>& layout, float x, float y);
 

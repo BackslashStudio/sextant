@@ -32,6 +32,10 @@ namespace sextant {
         AxesRect position() const;
         PolarAxes& set_position(AxesRect rect);
 
+        // Whole-cell paint order, independent of plots (see Axes::cell_zorder).
+        int cell_zorder() const;
+        PolarAxes& set_cell_zorder(int zorder);
+
         // ----------------------------------------------------------------
         // Plot methods
         // ----------------------------------------------------------------

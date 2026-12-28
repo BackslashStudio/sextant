@@ -1002,6 +1002,10 @@ namespace sextant {
         AxesRect position() const;
         Axes3D& set_position(AxesRect rect);
 
+        // Whole-cell paint order, independent of scene groups (see Axes::cell_zorder).
+        int cell_zorder() const;
+        Axes3D& set_cell_zorder(int zorder);
+
         // ----------------------------------------------------------------
         // Plot types
         // ----------------------------------------------------------------

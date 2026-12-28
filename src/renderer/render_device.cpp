@@ -3,6 +3,7 @@
 // NANOVG_GL3_IMPLEMENTATION must be defined in exactly one TU — here.
 #define NANOVG_GL3_IMPLEMENTATION
 #include "nanovg_gl.h"
+#include <algorithm>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
@@ -70,6 +71,23 @@ namespace sextant {
         used_ = true;
         nvgBeginFrame(vg_, static_cast<float>(w), static_cast<float>(h),
                       pixel_ratio > 0.0f ? pixel_ratio : 1.0f);
+    }
+
+    PixelRect RenderDevice::pending_bounds(PlotRect frame, int w, int h, float ratio) const {
+        const auto* gl = static_cast<const GLNVGcontext*>(nvgInternalParams(vg_)->userPtr);
+        float right = frame.x + frame.w, bottom = frame.y + frame.h;
+        // The backend queues tessellated vertices in logical pixels. Ignore
+        // clipping here: overestimating only costs a cache miss.
+        for (int i = 0; i < gl->nverts; ++i) {
+            const auto& v = gl->verts[i];
+            frame.x = std::min(frame.x, v.x);
+            frame.y = std::min(frame.y, v.y);
+            right = std::max(right, v.x);
+            bottom = std::max(bottom, v.y);
+        }
+        // One physical pixel for antialiasing and viewport rounding.
+        return pixel_clip(frame.x * ratio - 1, frame.y * ratio - 1,
+                          right * ratio + 1, bottom * ratio + 1, w, h);
     }
 
     void RenderDevice::end_nvg_frame() const {

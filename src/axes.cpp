@@ -32,6 +32,11 @@ Axes& Axes::set_position(AxesRect rect) {
     set_free_position(d->cell().rect, rect);
     return *this;
 }
+int Axes::cell_zorder() const { return d->cell().cell_zorder; }
+Axes& Axes::set_cell_zorder(int zorder) {
+    d->cell().cell_zorder = zorder;
+    return *this;
+}
 int detail::EventLayers::key(const Axes& ax) { return ax.d->twin_key; }
 Axes::~Axes() {
     d->leave_groups();
@@ -39,6 +44,7 @@ Axes::~Axes() {
     for (auto* t : {&d->twin_x, &d->twin_y})
         if (*t) {
             (*t)->d->rect = d->rect;
+            (*t)->d->cell_zorder = d->cell_zorder;
             (*t)->d->host = nullptr;
         }
 }
@@ -103,6 +109,7 @@ void Axes::Impl::detach() {
     if (host) {
         cycle = std::make_shared<ColorCycle>(*cycle);
         rect = host->rect;
+        cell_zorder = host->cell_zorder;
     }
     next_twin_key = std::make_shared<int>(-1);
     leave_groups();
@@ -1278,6 +1285,7 @@ Axes& Axes::cla() {
     const std::uint64_t owner = d->owner;
     const CellId cell_id = d->cell_id;
     const auto rect = d->rect;
+    const int z = d->cell_zorder;
     auto next_twin_key = d->next_twin_key;
     const int twin_key = d->twin_key;
     auto xs = std::move(d->xshare), ys = std::move(d->yshare);
@@ -1290,6 +1298,7 @@ Axes& Axes::cla() {
     d->owner = owner;
     d->cell_id = cell_id;
     d->rect = rect;
+    d->cell_zorder = z;
     d->next_twin_key = std::move(next_twin_key);
     d->twin_key = twin_key;
     d->xshare = std::move(xs);

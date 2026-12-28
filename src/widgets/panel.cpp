@@ -8,6 +8,7 @@
 #include "../edit_box.h"
 #include "../plot_objects.h"
 #include "../render_frame.h"
+#include "../hint.h"
 #include "../figure_export.h"
 #include "../plot_data_view.h"
 #include "../polar_geometry.h"
@@ -1158,11 +1159,15 @@ void draw_cosmetic_3d(CosmeticRefs& st, const RenderSnapshot3D& sn,
 } // namespace
 
 const AxesLayout* find_cell_at(const std::vector<AxesLayout>& layout, float x, float y) {
+    if (const auto* frame = find_hint_cell(layout, x, y)) return frame;
+    // Outside all frames, retain selection by the decorated subplot.
+    const AxesLayout* hit = nullptr;
     for (const AxesLayout& al : layout) {
         const PlotRect& c = al.cell;
-        if (x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h) return &al;
+        if (x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h &&
+            (!hit || hit->slot.paint_key() <= al.slot.paint_key())) hit = &al;
     }
-    return nullptr;
+    return hit;
 }
 
 namespace {
@@ -1401,6 +1406,10 @@ GridDragOut update_grid_drag(PlotViewState& pv, const FigureSnapshot& fsnap,
     if (!in.hovered || (in.active && !in.pressed)) return out;
     const GridBoundary b = find_grid_boundary(fsnap, t, in.x, in.y, tol);
     if (!b.found) return out;
+    for (const auto& c : layout.cells) {
+        const auto& f = c.frame;
+        if (in.x >= f.x && in.x < f.x + f.w && in.y >= f.y && in.y < f.y + f.h) return out;
+    }
     out.owns = true;
     out.cursor_ew = b.cols;
     out.cursor_ns = !b.cols;
