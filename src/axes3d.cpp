@@ -19,6 +19,7 @@ namespace sextant {
     Axes3D::Axes3D() : d(std::make_unique<Impl>()) {
     }
 
+    CellId Axes3D::cell_id() const { return d->cell_id; }
     Axes3D::~Axes3D() = default;
 
     namespace {
@@ -1030,7 +1031,9 @@ namespace sextant {
 
     Axes3D& Axes3D::cla() {
         const bool mathtext = d->mathtext;
+        const CellId id = d->cell_id;
         *d = Impl{}; // reset to defaults; as Axes::cla(), planes go with their ids
+        d->cell_id = id;
         d->mathtext = mathtext;
         return *this;
     }

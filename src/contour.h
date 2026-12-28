@@ -3,7 +3,8 @@
 #include "coord_transform3d.h"
 #include "coord_transform.h"
 #include <string>
-#include <unordered_map>
+#include <map>
+#include <tuple>
 #include <vector>
 
 namespace sextant {
@@ -140,6 +141,6 @@ namespace sextant {
             ContourSet set;
         };
 
-        std::unordered_map<long long, Entry> entries_;
+        std::map<std::tuple<int, int, int>, Entry> entries_;
     };
 } // namespace sextant

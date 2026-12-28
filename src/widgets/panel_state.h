@@ -38,7 +38,8 @@ namespace sextant {
 
     // Which subplot the panels address; shared by every component.
     struct Selection {
-        int slot = 1;
+        CellId slot = 0; // Unset until the first snapshot chooses the initial cell.
+        int twin_key = 0;
         // The layer of a twinned 2D cell the inspectors edit (Axes::twinx()):
         // 0 its own axes, kLayerTwinX/Y a twin. A new slot starts on 0.
         int layer = 0;
@@ -50,16 +51,17 @@ namespace sextant {
         void select(int s) {
             if (s == slot) return;
             slot = s;
+            twin_key = 0;
             layer = 0;
             ++generation;
         }
-        void select_layer(int l) {
-            if (l == layer) return;
+        void select_layer(int l, int target = 0) {
+            if (l == layer && target == twin_key) return;
+            twin_key = target;
             layer = l;
             ++generation;
         }
-        // What edits to the selected axes are addressed by (axes_key()).
-        int key() const { return axes_key(slot, layer); }
+        int key() const { return layer ? twin_key : slot; }
     };
 
     // The selected slot's view, written by both the plot view (pan/zoom/orbit)

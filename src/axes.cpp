@@ -25,6 +25,7 @@
 namespace sextant {
 
 Axes::Axes() : d(std::make_unique<Impl>()) {}
+CellId Axes::cell_id() const { return d->cell_id; }
 Axes::~Axes() {
     d->leave_groups();
     // A twin the caller still holds outlives its host as a plain axes.
@@ -137,6 +138,11 @@ std::shared_ptr<Axes> Axes::Impl::make_twin(bool x, const char* who) {
     auto t = std::shared_ptr<Axes>(new Axes());
     Impl& td = *t->d;
     td.owner = owner;
+    td.cell_id = cell_id;
+    td.next_twin_key = next_twin_key;
+    if (*next_twin_key == std::numeric_limits<int>::min())
+        throw std::overflow_error("Figure: twin identities exhausted");
+    td.twin_key = (*next_twin_key)--;
     td.mathtext = mathtext;
     td.host = this;
     td.layer = x ? kLayerTwinX : kLayerTwinY;
@@ -1225,6 +1231,9 @@ Axes& Axes::cla() {
     // share in place; a twin keeps its host, the host's cycle and its defaults.
     const bool mathtext = d->mathtext;
     const std::uint64_t owner = d->owner;
+    const CellId cell_id = d->cell_id;
+    auto next_twin_key = d->next_twin_key;
+    const int twin_key = d->twin_key;
     auto xs = std::move(d->xshare), ys = std::move(d->yshare);
     auto tx = std::move(d->twin_x), ty = std::move(d->twin_y);
     auto cycle = std::move(d->cycle);
@@ -1233,6 +1242,9 @@ Axes& Axes::cla() {
     *d = Impl{};
     d->mathtext = mathtext;
     d->owner = owner;
+    d->cell_id = cell_id;
+    d->next_twin_key = std::move(next_twin_key);
+    d->twin_key = twin_key;
     d->xshare = std::move(xs);
     d->yshare = std::move(ys);
     d->twin_x = std::move(tx);

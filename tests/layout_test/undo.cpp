@@ -453,7 +453,7 @@ namespace lt {
         VolumeOptions o;
         for (double v : {2., 4.}) {
             o.opacity = {{v, 0.5f}};
-            fi.edit_box.update3d(start->axes[0].slot.index, [&](AxesEdit3D& e) { e.volumes.push_back({1, o}); });
+            fi.edit_box.update3d(start->axes[0].slot.cell_id, [&](AxesEdit3D& e) { e.volumes.push_back({1, o}); });
             FigureEdits frame;
             const auto shown = fi.host_frame(&frame);
             const auto& plot = shown->axes[0].snap3d()->volumes[1];
@@ -474,7 +474,7 @@ namespace lt {
         fi.apply_edits(redo);
         fi.apply_edits_and_publish();
         check(ax->volume_options(0).opacity == o.opacity, "volume: redo survives refresh");
-        fi.edit_box.update3d(start->axes[0].slot.index, [](AxesEdit3D& e) { e.volumes.push_back({0, VolumeOptions{}}); });
+        fi.edit_box.update3d(start->axes[0].slot.cell_id, [](AxesEdit3D& e) { e.volumes.push_back({0, VolumeOptions{}}); });
         fi.host_frame();
         ax->set_volume_options(0, {.name = "newer"});
         fi.apply_edits_and_publish();

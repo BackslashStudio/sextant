@@ -24,6 +24,9 @@ namespace sextant {
     public:
         ~PolarAxes();
 
+        // This cell's stable identity in its Figure (see Event::cell_id).
+        CellId cell_id() const;
+
         // ----------------------------------------------------------------
         // Plot methods
         // ----------------------------------------------------------------

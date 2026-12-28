@@ -119,6 +119,8 @@ namespace lt {
         col[1] = 999.0;
         check(cache.column(5, 1, -1, sextant::PlotKind::Line, 0, 0, col, 2).hi == 10.0,
               "the same data generation reuses the scan");
+        check(cache.column(5, 1 - (1 << 16), -1, sextant::PlotKind::Line, 0, 0, col, 2).hi == 999.0,
+              "cell shading: a twin with the same low bits has its own range");
         check(cache.column(6, 1, -1, sextant::PlotKind::Line, 0, 0, col, 2).hi == 999.0,
               "a new generation re-scans — which is what a cell edit produces");
 

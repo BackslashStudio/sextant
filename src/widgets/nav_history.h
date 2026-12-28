@@ -11,10 +11,11 @@
 namespace sextant {
     struct FigureContext;
 
-    // One 2D axes (twins included, by axes_key()) in a view: its declared
+    // One 2D axes (twins included, by edit key) in a view: its declared
     // limits and auto flags, and the stamps they were taken under.
     struct NavLimits {
         int key = 0;
+        CellId cell_id = 0;
         double xmin = 0, xmax = 1, ymin = 0, ymax = 1;
         bool xauto = true, yauto = true;
         LimitStamps stamps;

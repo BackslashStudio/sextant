@@ -156,7 +156,7 @@ std::optional<PickHit> find_pick(const RenderSnapshotPolar& snap, const HintProj
                                  float radius = kHintHitRadiusPx);
 
 // A 2D cell's layers (Axes::twinx()) as drawn: its own axes, then its twins,
-// each with its transform, edit key (axes_key()) and layer number.
+// each with its transform, edit key (AxesSlot::key()) and layer number.
 struct CellLayers {
     std::vector<const RenderSnapshot*> snaps;
     std::vector<const CoordTransform*> trs;

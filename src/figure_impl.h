@@ -14,6 +14,7 @@
 #include "widgets/panel_state.h"
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -35,6 +36,15 @@ struct Figure::Impl {
         int rows, cols, index;
         int last;   // bottom-right cell; == index for a single cell
         std::variant<std::shared_ptr<Axes>, std::shared_ptr<Axes3D>, std::shared_ptr<PolarAxes>> axes;
+
+        AxesSlot address() const {
+            AxesSlot slot{rows, cols, index, last, std::visit([](const auto& a) { return a->cell_id(); }, axes)};
+            if (const Axes* a = as2d()) {
+                if (a->d->twin_x) slot.twin_x = a->d->twin_x->d->twin_key;
+                if (a->d->twin_y) slot.twin_y = a->d->twin_y->d->twin_key;
+            }
+            return slot;
+        }
 
         Axes*   as2d() const {
             auto p = std::get_if<std::shared_ptr<Axes>>(&axes);
@@ -59,6 +69,15 @@ struct Figure::Impl {
     // for the text font.
     std::string                   math_font;
     std::vector<Slot>             slots;
+    CellId next_cell_id = 1;
+    std::shared_ptr<int> next_twin_key = std::make_shared<int>(-2);
+
+    CellId allocate_cell_id() {
+        if (next_cell_id == std::numeric_limits<int>::max())
+            throw std::overflow_error("Figure: cell identities exhausted");
+        return next_cell_id++;
+    }
+
     // Declared before window_thread, so it outlives it.
     FrameCounters                 frame_counters;
     // The window thread pushes into it (through window_state.plot.events); the
@@ -112,6 +131,8 @@ struct Figure::Impl {
         if (slots.empty()) {
             check_ratios_for_shape("Figure", 1, 1);
             auto ax = std::shared_ptr<Axes>(new Axes());
+            ax->d->cell_id = allocate_cell_id();
+            ax->d->next_twin_key = next_twin_key;
             ax->d->owner = window_state.figure_id;
             slots.push_back({1, 1, 1, 1, std::move(ax)});
         }
@@ -170,34 +191,31 @@ struct Figure::Impl {
 
     FigureSnapshot build_figure_snapshot() const;
 
-    // The 2D axes an edit key names (axes_key(): a slot, or a twin of the
-    // axes there), or a polar axes' objects; nullptr for a 3D slot (see
-    // find_slot_impl3d()).
+    // Match only a live edit target, never a grid index or layer number.
     AxesImpl* find_slot_impl(int key) {
+        if (!key) return nullptr;
         for (auto& s : slots) {
-            if (s.index != key_slot(key)) continue;
-            if (PolarImpl* p = polar_impl(s)) return key_layer(key) == 0 ? &p->sheet : nullptr;
-            AxesImpl* ai = s.as2d() ? s.as2d()->d.get() : nullptr;
-            switch (key_layer(key)) {
-                case 0:           return ai;
-                case kLayerTwinX: return ai && ai->twin_x ? ai->twin_x->d.get() : nullptr;
-                case kLayerTwinY: return ai && ai->twin_y ? ai->twin_y->d.get() : nullptr;
-                default:          return nullptr;
+            const AxesSlot slot = s.address();
+            if (slot.cell_id == key) {
+                if (PolarImpl* p = polar_impl(s)) return &p->sheet;
+                return s.as2d() ? s.as2d()->d.get() : nullptr;
             }
+            if (slot.twin_x == key) return s.as2d()->d->twin_x->d.get();
+            if (slot.twin_y == key) return s.as2d()->d->twin_y->d.get();
         }
         return nullptr;
     }
 
     Axes3DImpl* find_slot_impl3d(int idx) {
         for (auto& s : slots)
-            if (s.index == idx) return s.as3d() ? s.as3d()->d.get() : nullptr;
+            if (s.address().cell_id == idx) return s.as3d() ? s.as3d()->d.get() : nullptr;
         return nullptr;
     }
 
     static PolarImpl* polar_impl(const Slot& s) { return s.aspolar() ? s.aspolar()->d.get() : nullptr; }
     PolarImpl* find_slot_polar(int idx) {
         for (auto& s : slots)
-            if (s.index == idx) return polar_impl(s);
+            if (s.address().cell_id == idx) return polar_impl(s);
         return nullptr;
     }
 

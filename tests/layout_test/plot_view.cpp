@@ -19,7 +19,7 @@ namespace lt {
             fs.axes[0].slot = AxesSlot{1, 2, 1};
             RenderSnapshot3D r;
             r.surfaces.push_back(ripple_surface());
-            fs.axes.push_back({AxesSlot{1, 2, 2}, std::move(r)});
+            fs.axes.push_back({AxesSlot{1, 2, 2, 0, 2}, std::move(r)});
             fs.generation = fs.data_generation = 1;
             return fs;
         }
@@ -141,7 +141,7 @@ namespace lt {
             axes_layouts(compute_figure_layout(fs, *info.measure, 420, 300));
         bool limits = info.resolved.size() == want.size() && want.size() == 2;
         for (const AxesLayout& al : want) {
-            const DrawnLimits* r = info.resolved_for(al.slot.index);
+            const DrawnLimits* r = info.resolved_for(al.slot.cell_id);
             if (!r) { limits = false; break; }
             if (al.proj3d) {
                 const Transform3D& t = al.proj3d->transform();

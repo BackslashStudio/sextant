@@ -26,6 +26,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -245,16 +246,19 @@ std::string shared_with(const FigureSnapshot& fsnap, const RenderSnapshot& s, in
     const unsigned long long id = x ? s.xshare : s.yshare;
     std::string out;
     if (!id) return out;
-    fsnap.for_each2d([&](int key, const RenderSnapshot& o) {
+    auto append = [&](const AxesSlot& cell, int layer, const RenderSnapshot& o) {
         if (&o == &s || (x ? o.xshare : o.yshare) != id) return;
-        const int layer = key_layer(key);
         const char* twin = layer == kLayerTwinX ? "twin x" : layer == kLayerTwinY ? "twin y" : "";
         std::string name;
-        if (key_slot(key) == slot) name = layer ? twin : "host";
-        else name = std::to_string(key_slot(key)) + (layer ? std::string(" ") + twin : std::string());
+        if (cell.cell_id == slot) name = layer ? twin : "host";
+        else name = std::to_string(cell.index) + (layer ? std::string(" ") + twin : std::string());
         if (!out.empty()) out += ", ";
         out += name;
-    });
+    };
+    for (const auto& fa : fsnap.axes) {
+        if (fa.snap2d()) append(fa.slot, 0, *fa.snap2d());
+        for (const auto& t : fa.twins) append(fa.slot, t.layer, t.snap);
+    }
     return out;
 }
 
@@ -568,7 +572,7 @@ void draw_layout_fields(CosmeticRefs& st, const FigureSnapshot& fsnap,
         const FigureLayout fl = compute_figure_layout(fsnap, *on_screen_measure(st.view, fsnap),
                                                       live_w, live_h);
         for (const auto& c : fl.cells) {
-            if (c.slot.index != idx) continue;
+            if (c.slot.cell_id != idx) continue;
             ImGui::TextDisabled("Frame %.0f x %.0f at (%.0f, %.0f)",
                                 static_cast<double>(c.frame.w), static_cast<double>(c.frame.h),
                                 static_cast<double>(c.frame.x), static_cast<double>(c.frame.y));
@@ -1151,12 +1155,6 @@ void draw_cosmetic_3d(CosmeticRefs& st, const RenderSnapshot3D& sn,
         [&](auto&& fn){ edit_box.update3d(idx, fn); });
 }
 
-const FigureAxesSnapshot* axes_for_slot(const FigureSnapshot& fsnap, int slot_index) {
-    for (const FigureAxesSnapshot& fa : fsnap.axes)
-        if (fa.slot.index == slot_index) return &fa;
-    return nullptr;
-}
-
 } // namespace
 
 const AxesLayout* find_cell_at(const std::vector<AxesLayout>& layout, float x, float y) {
@@ -1191,12 +1189,18 @@ void follow_program_limits(SlotViewState& v, const Snap& sn) {
 
 const FigureAxesSnapshot* normalize_selection(Selection& sel, const FigureSnapshot& fsnap) {
     if (fsnap.axes.empty()) return nullptr;
-    const FigureAxesSnapshot* fa = axes_for_slot(fsnap, sel.slot);
+    const FigureAxesSnapshot* fa = fsnap.find_cell(sel.slot);
+    // Only the initial choice prefers grid position one, regardless of creation order.
+    if (!sel.slot) {
+        for (const auto& cell : fsnap.axes)
+            if (cell.slot.index == 1) { fa = &cell; break; }
+    }
     if (!fa) fa = &fsnap.axes.front();
     // Normalized: File > Resize and the Save dialog read selection.slot.
-    sel.select(fa->slot.index);
+    sel.select(fa->slot.cell_id);
     // A twin that is gone (or a 3D cell) leaves the cell's own axes.
-    if (sel.layer != 0 && !fa->layer2d(sel.layer)) sel.select_layer(0);
+    if (sel.layer && (!fa->layer2d(sel.layer) || fa->slot.key(sel.layer) != sel.key()))
+        sel.select_layer(0);
     return fa;
 }
 
@@ -1248,7 +1252,7 @@ PlotNavGate update_plot_selection(Selection& sel, PlotViewState& pv, const Figur
     PlotNavGate gate;
     // Navigation pulls the shared slot view itself, after any change made here.
     const FigureAxesSnapshot* cur = normalize_selection(sel, fsnap);
-    const int selected = cur ? cur->slot.index : -1;
+    const int selected = cur ? cur->slot.cell_id : -1;
     if (selected < 0) {
         pv.press_slot = -1;
         pv.press_on_selected = false;
@@ -1257,7 +1261,7 @@ PlotNavGate update_plot_selection(Selection& sel, PlotViewState& pv, const Figur
     }
 
     const AxesLayout* under = find_cell_at(layout, in.x, in.y);
-    const int under_slot = under ? under->slot.index : -1;
+    const int under_slot = under ? under->slot.cell_id : -1;
 
     if (in.pressed) {
         pv.press_slot        = under_slot;
@@ -1446,7 +1450,7 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
     sync_figure_from_snapshot(st.cosmetic, fsnap);
     sync_layout_from_snapshot(st.cosmetic, fsnap);
 
-    int idx = cur->slot.index;
+    int idx = cur->slot.cell_id;
 
     if (const RenderSnapshot3D* cur3d = cur->snap3d()) {
         track_resolved_limits(st.slot_view, st.view, idx, cur3d->xlim_auto, cur3d->ylim_auto,
@@ -1485,7 +1489,7 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
     //   Legend & colorbar
 
     // ==== Figure ==========================================================
-    draw_figure_group(st, fsnap, edit_box, cur->slot.index);
+    draw_figure_group(st, fsnap, edit_box, cur->slot.cell_id);
 
     // ==== Axis ============================================================
     if (section("Axis", true)) {
@@ -1859,7 +1863,7 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
         }
         // A shared axis' limits and scale are its group's (Axes::sharex()).
         for (const bool x : {true, false}) {
-            const std::string with = shared_with(fsnap, *cur2d, cur->slot.index, x);
+            const std::string with = shared_with(fsnap, *cur2d, cur->slot.cell_id, x);
             if (!with.empty())
                 ImGui::TextDisabled("%s shared with %s", x ? "X" : "Y", with.c_str());
         }
@@ -2021,11 +2025,17 @@ void live_plot_size(const FigureContext& ctx, int& w, int& h) {
     h = ctx.view ? ctx.view->plot_h : 0;
 }
 
+// Only grid-facing interfaces (frame sizing, display and style files) use positions.
+int selected_grid_index(const FigureContext& ctx) {
+    const auto* fa = ctx.snap.find_cell(ctx.selection.slot);
+    return fa ? fa->slot.index : -1;
+}
+
 // The figure size for a frame of w x h on the selected slot, with the view's
 // stored measure.
 LayoutSize figure_size_for_selected_frame(const FigureContext& ctx, int w, int h) {
     return figure_size_for_frame(ctx.snap, *on_screen_measure(ctx.view, ctx.snap),
-                                 ctx.selection.slot,
+                                 selected_grid_index(ctx),
                                  static_cast<float>(w), static_cast<float>(h));
 }
 
@@ -2046,7 +2056,7 @@ void size_mode_fields(const FigureContext& ctx, SaveDialogState::SizeMode& mode,
             const LayoutSize s = figure_size_for_selected_frame(ctx, *w, *h);
             ImGui::TextDisabled("Figure becomes %.0f x %.0f (axis %d)",
                                 static_cast<double>(s.width), static_cast<double>(s.height),
-                                ctx.selection.slot);
+                                selected_grid_index(ctx));
         }
         // A frame size only determines the axes it was asked about.
         if (ctx.snap.axes.size() > 1)
@@ -2088,7 +2098,7 @@ void open_resize_dialog(ResizeDialogState& st, const FigureContext& ctx) {
             const FigureLayout fl =
                 compute_figure_layout(ctx.snap, *on_screen_measure(ctx.view, ctx.snap), lw, lh);
             for (const auto& c : fl.cells) {
-                if (c.slot.index != ctx.selection.slot) continue;
+                if (c.slot.cell_id != ctx.selection.slot) continue;
                 st.frame_w = static_cast<int>(std::lround(c.frame.w));
                 st.frame_h = static_cast<int>(std::lround(c.frame.h));
                 break;
@@ -2207,11 +2217,19 @@ std::string style_cell_label(const StyleCell& c) {
     return "Axes " + std::to_string(c.index) + " (" + c.kind + ")";
 }
 
+// Only translate a dialog's durable selection at the YAML boundary.
+std::optional<int> style_grid_index(const FigureContext& ctx, CellId id) {
+    if (id < 0) return std::nullopt;
+    const auto* fa = ctx.snap.find_cell(id);
+    if (!fa) throw std::invalid_argument("The selected axes is no longer in this figure.");
+    return fa->slot.index;
+}
+
 void style_export(const FigureContext& ctx, StyleDialogState& st) {
     st.issues.clear();
     st.failed = true;
     try {
-        const std::optional<int> cell = st.cell >= 0 ? std::optional<int>(st.cell) : std::nullopt;
+        const std::optional<int> cell = style_grid_index(ctx, st.cell);
         const std::string text = snapshot_style_text(ctx.snap, st.with_state, cell);
         std::ofstream out{std::string(st.path_buf), std::ios::binary};
         if (!out) {
@@ -2241,7 +2259,7 @@ void style_import(FigureContext& ctx, StyleDialogState& st) {
             return;
         }
         const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-        const std::optional<int> cell = st.cell >= 0 ? std::optional<int>(st.cell) : std::nullopt;
+        const std::optional<int> cell = style_grid_index(ctx, st.cell);
         StyleRead r = snapshot_style_edits(text, ctx.snap, cell);
         ctx.edits.push(std::move(r.edits));
         st.issues = std::move(r.issues);
@@ -2282,19 +2300,19 @@ void draw_style_dialog(FigureContext& ctx, StyleDialogState& st) {
     ImGui::SameLine();
     ImGui::BeginDisabled(cells.empty());
     if (ImGui::RadioButton(imp ? "Into one axes" : "One axes", &scope, 1) && st.cell < 0) {
-        st.cell = cells.empty() ? -1 : cells.front().index;
+        st.cell = cells.empty() ? -1 : cells.front().cell_id;
         for (const StyleCell& c : cells)
-            if (c.index == ctx.selection.slot) st.cell = c.index;
+            if (c.cell_id == ctx.selection.slot) st.cell = c.cell_id;
     }
     ImGui::EndDisabled();
     if (st.cell >= 0) {
-        std::string cur = "Axes " + std::to_string(st.cell);
+        std::string cur = "Missing axes";
         for (const StyleCell& c : cells)
-            if (c.index == st.cell) cur = style_cell_label(c);
+            if (c.cell_id == st.cell) cur = style_cell_label(c);
         if (ImGui::BeginCombo("Axes", cur.c_str())) {
             for (const StyleCell& c : cells)
-                if (ImGui::Selectable(style_cell_label(c).c_str(), c.index == st.cell))
-                    st.cell = c.index;
+                if (ImGui::Selectable(style_cell_label(c).c_str(), c.cell_id == st.cell))
+                    st.cell = c.cell_id;
             ImGui::EndCombo();
         }
     }

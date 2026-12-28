@@ -83,7 +83,7 @@ public:
 
     // A twinned cell (Axes::twinx()): every layer's objects in one draw order
     // (layered_draw_order()), each drawn with its own layer's transform and
-    // cache key (`keys[k]`, axes_key() of layer k).
+    // cache key (`keys[k]`, AxesSlot::key() of layer k).
     void draw_layers(std::span<const RenderSnapshot* const> snaps,
                      std::span<const CoordTransform* const> trs, std::span<const int> keys,
                      unsigned long long data_generation, const PlotRect& pr);

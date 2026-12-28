@@ -8,7 +8,8 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <unordered_map>
+#include <map>
+#include <tuple>
 
 namespace sextant {
     // The span a set of cells is shaded against.
@@ -67,7 +68,7 @@ namespace sextant {
         const ValueRange& column(unsigned long long generation, int slot, int plane,
                                  PlotKind kind, int plot_index, int column,
                                  const double* values, std::size_t count) {
-            Entry& e = entries_[key_of(slot, plane, kind, plot_index, column)];
+            Entry& e = entries_[{slot, plane, kind, plot_index, column}];
             if (fresh(e, generation, count)) return e.range;
             e.range = ValueRange{};
             for (std::size_t i = 0; i < count; ++i) accumulate(e.range, values[i]);
@@ -75,10 +76,9 @@ namespace sextant {
             return e.range;
         }
 
-        // Packed key: one column of one plot of one axes.
         const ValueRange& matrix(unsigned long long generation, int slot, int plane,
                                  int plot_index, const CowVec<float>& values) {
-            Entry& e = entries_[key_of(slot, plane, PlotKind::Heatmap, plot_index, kMatrixCol)];
+            Entry& e = entries_[{slot, plane, PlotKind::Heatmap, plot_index, kMatrixCol}];
             if (fresh(e, generation, values.size())) return e.range;
             e.range = ValueRange{};
             for (std::size_t i = 0; i < values.size(); ++i)
@@ -95,17 +95,6 @@ namespace sextant {
             std::size_t count = 0;
             ValueRange range;
         };
-
-        static unsigned long long key_of(int slot, int plane, PlotKind kind,
-                                         int plot_index, int column) {
-            const auto u = [](int v, unsigned mask) {
-                return static_cast<unsigned long long>(static_cast<unsigned>(v) & mask);
-            };
-            // The plane uses bits 16..27, biased so -1 is 0 (2D keys unchanged).
-            return (u(slot, 0xFFFF) << 48) | (u(static_cast<int>(kind), 0xF) << 44)
-                   | (u(plot_index, 0xFFFF) << 28) | (u(plane + 1, 0xFFF) << 16)
-                   | u(column, 0xFFFF);
-        }
 
         static bool fresh(const Entry& e, unsigned long long generation, std::size_t count) {
             return generation != 0 && e.generation == generation && e.count == count;
@@ -128,6 +117,6 @@ namespace sextant {
             r.hi = std::max(r.hi, v);
         }
 
-        std::unordered_map<unsigned long long, Entry> entries_;
+        std::map<std::tuple<int, int, PlotKind, int, int>, Entry> entries_;
     };
 } // namespace sextant

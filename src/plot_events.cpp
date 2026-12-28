@@ -8,14 +8,9 @@
 
 namespace sextant {
 namespace {
-    const FigureAxesSnapshot* find_axes(const FigureSnapshot& fsnap, int slot_index) {
-        for (const FigureAxesSnapshot& a : fsnap.axes)
-            if (a.slot.index == slot_index) return &a;
-        return nullptr;
-    }
-
     void fill_location(Event& e, const PointLocation& p) {
         e.axes = p.axes;
+        e.cell_id = p.cell_id;
         e.has_data = p.has_data;
         if (!p.has_data) return;
         e.xdata = p.x;
@@ -36,10 +31,11 @@ PointLocation locate_point(const FigureSnapshot& fsnap,
     PointLocation loc;
     const AxesLayout* cell = find_hint_cell(layout, x, y);
     if (!cell) return loc;
-    loc.axes = cell->slot.index;
 
-    const FigureAxesSnapshot* fa = find_axes(fsnap, cell->slot.index);
+    const FigureAxesSnapshot* fa = fsnap.find_cell(cell->slot.cell_id);
     if (!fa) return loc;
+    loc.axes = fa->slot.index;
+    loc.cell_id = fa->slot.cell_id;
 
     if (const RenderSnapshotPolar* sp = fa->snappolar()) {
         // A polar cell: θ (radians) and r, inside its frame only.
@@ -57,6 +53,7 @@ PointLocation locate_point(const FigureSnapshot& fsnap,
         loc.y = cell->tr.to_data_y(y);
         loc.z = std::numeric_limits<double>::quiet_NaN();
         for (const AxesLayout::Twin& t : cell->twins) {
+            if (fa->slot.key(t.layer) != cell->slot.key(t.layer)) continue;
             if (t.layer == kLayerTwinX) loc.y2 = t.tr.to_data_y(y);
             if (t.layer == kLayerTwinY) loc.x2 = t.tr.to_data_x(x);
         }
@@ -86,7 +83,7 @@ static bool fill_pick(Event& e, const FigureSnapshot& fsnap, const std::vector<A
                HintIndexCache* index) {
     const AxesLayout* cell = find_hint_cell(layout, e.x, e.y);
     if (!cell) return false;
-    const FigureAxesSnapshot* fa = find_axes(fsnap, cell->slot.index);
+    const FigureAxesSnapshot* fa = fsnap.find_cell(cell->slot.cell_id);
     if (!fa) return false;
 
     std::optional<PickHit> hit;
@@ -105,11 +102,11 @@ static bool fill_pick(Event& e, const FigureSnapshot& fsnap, const std::vector<A
         hit = find_pick(*sp, HintProjector(cell->tr), e.x, e.y, fsnap.pick_radius);
         if (hit) object = pick_object_id(sp->objects, hit->kind, hit->object);
     } else if (fa->snap2d()) {
-        if (index) index->set_frame_key(fsnap.data_generation, cell->slot.index);
+        if (index) index->set_frame_key(fsnap.data_generation, cell->slot.cell_id);
         hit = find_pick(*fa->snap2d(), HintProjector(cell->tr), e.x, e.y, index, fsnap.pick_radius);
         if (hit) object = pick_object_id(*fa->snap2d(), hit->kind, hit->object);
     } else if (fa->snap3d() && cell->proj3d) {
-        if (index) index->set_frame_key(fsnap.data_generation, cell->slot.index);
+        if (index) index->set_frame_key(fsnap.data_generation, cell->slot.cell_id);
         hit = find_pick3d(*fa->snap3d(), *cell->proj3d, e.x, e.y, index, fsnap.pick_radius);
         if (hit && hit->plane >= 0) {
             const PlaneSnapshot& pl = fa->snap3d()->planes[hit->plane];

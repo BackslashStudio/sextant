@@ -35,6 +35,7 @@ namespace {
 
 PolarAxes::PolarAxes() : d(std::make_unique<Impl>()) {}
 
+CellId PolarAxes::cell_id() const { return d->sheet.cell_id; }
 PolarAxes::~PolarAxes() = default;
 
 PolarAxes& PolarAxes::plot(std::span<const double> theta, std::span<const double> r, LineOptions opts) {
@@ -309,11 +310,13 @@ PolarAxes& PolarAxes::set_colorbar_style(ColorbarOptions opts) {
 // the axes' id and the color cycle's object (reset in place) stay.
 PolarAxes& PolarAxes::cla() {
     const bool mathtext = d->sheet.mathtext;
+    const CellId cell = d->sheet.cell_id;
     const std::uint64_t owner = d->sheet.owner;
     std::shared_ptr<ColorCycle> cycle = std::move(d->sheet.cycle);
     const ObjectId id = d->id;
     *d = Impl{};
     d->sheet.mathtext = mathtext;
+    d->sheet.cell_id = cell;
     d->sheet.owner = owner;
     *cycle = ColorCycle{};
     d->sheet.cycle = std::move(cycle);

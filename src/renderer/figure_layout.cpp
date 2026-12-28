@@ -580,7 +580,7 @@ namespace sextant {
                 CellMeasure m = measure(fsnap.axes[i], prep[i]);
                 if (frozen && !m.is3d)
                     for (const CellMeasure& f: frozen->cells)
-                        if (f.slot.index == m.slot.index && !f.is3d) {
+                        if (f.slot.cell_id == m.slot.cell_id && !f.is3d) {
                             m.reach_l = f.reach_l;
                             m.reach_r = f.reach_r;
                             m.reach_t = f.reach_t;
@@ -1187,7 +1187,8 @@ namespace sextant {
         for (std::size_t i = 0; i < m.cells.size(); ++i) {
             const CellMeasure& c = m.cells[i];
             const FigureAxesSnapshot& fa = fsnap.axes[i];
-            if (c.slot.index != fa.slot.index || c.slot.last != fa.slot.last
+            if (c.slot.cell_id != fa.slot.cell_id || c.slot.twin_x != fa.slot.twin_x
+                || c.slot.twin_y != fa.slot.twin_y || c.slot.index != fa.slot.index || c.slot.last != fa.slot.last
                 || c.slot.rows != fa.slot.rows || c.slot.cols != fa.slot.cols
                 || c.is3d != fa.is_3d())
                 return false;

@@ -13,6 +13,7 @@
 
 namespace sextant {
     struct Axes3D::Impl {
+        CellId cell_id = 0;
         // CowVec-backed plot data, so snapshots share buffers.
         std::vector<Bar3DPlot> bars3d;
         std::vector<SurfacePlot> surfaces;

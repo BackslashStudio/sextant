@@ -92,10 +92,10 @@ Figure::Impl::Slot* Figure::Impl::find_or_reserve_slot(const char* who, int rows
     const std::string w(who);
     if (rows <= 0 || cols <= 0)
         throw std::invalid_argument(w + ": rows/cols must be positive");
-    // Edits name a twin by slot + layer << kAxesKeyShift (axes_key()).
-    if (static_cast<long long>(rows) * cols >= (1LL << kAxesKeyShift))
+    constexpr int grid_limit = 1 << 20;
+    if (static_cast<long long>(rows) * cols >= grid_limit)
         throw std::invalid_argument(w + ": a grid has fewer than "
-                                    + std::to_string(1 << kAxesKeyShift) + " cells");
+                                    + std::to_string(grid_limit) + " cells");
     if (first < 1 || first > rows * cols || last < 1 || last > rows * cols)
         throw std::invalid_argument(w + ": index out of range");
 
@@ -147,7 +147,11 @@ std::shared_ptr<A> Figure::Impl::add_impl(const char* who, const char* other,
     }
     auto ax = std::shared_ptr<A>(new A());
     ax->d->mathtext = opts.mathtext;
-    if constexpr (std::is_same_v<A, Axes>) ax->d->owner = window_state.figure_id;
+    ax->d->cell_id = allocate_cell_id();
+    if constexpr (std::is_same_v<A, Axes>) {
+        ax->d->owner = window_state.figure_id;
+        ax->d->next_twin_key = next_twin_key;
+    }
     slots.push_back({rows, cols, first, last, ax});
     return ax;
 }
@@ -169,6 +173,7 @@ std::shared_ptr<PolarAxes> Figure::Impl::add_subplot_polar_impl(int rows, int co
     }
     auto pa = std::shared_ptr<PolarAxes>(new PolarAxes());
     pa->d->sheet.mathtext = opts.mathtext;
+    pa->d->sheet.cell_id = allocate_cell_id();
     pa->d->sheet.owner = window_state.figure_id;
     slots.push_back({rows, cols, first, last, pa});
     return pa;
@@ -195,7 +200,7 @@ FigureSnapshot Figure::Impl::build_figure_snapshot() const {
     fs.stamps        = stamps;
     fs.axes.reserve(slots.size());
     for (const auto& s : slots) {
-        const AxesSlot slot{ s.rows, s.cols, s.index, s.last };
+        const AxesSlot slot = s.address();
         if (const Axes3D* a3 = s.as3d()) {
             fs.axes.push_back({ slot, a3->d->build_snapshot() });
             continue;

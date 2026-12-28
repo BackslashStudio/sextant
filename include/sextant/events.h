@@ -83,8 +83,8 @@ namespace sextant {
         float x = 0.0f;
         float y = 0.0f;
 
-        // The subplot whose data frame is under (x, y), as the index add_subplot()
-        // takes (a span: its first cell), or -1 outside every frame.
+        // Legacy add_subplot() index (a span's first position), or -1 for
+        // a non-grid cell or no hit. Use cell_id to distinguish these.
         int axes = -1;
 
         // The data under (x, y). In a 2D axes: xdata and ydata, zdata is NaN. In a
@@ -156,6 +156,10 @@ namespace sextant {
         // took it.
         int pick_twin = 0;
         int pick_rows = 0, pick_cols = 0;
+
+        // The cell under (x, y), or 0 outside every frame. Twins share the
+        // host's identity; pick_twin distinguishes the layer on a pick.
+        CellId cell_id = 0;
     };
 
     using EventCallback = std::function<void(const Event&)>;

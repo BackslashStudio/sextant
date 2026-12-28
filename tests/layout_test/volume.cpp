@@ -746,7 +746,7 @@ namespace lt {
             check(shared && frames > 2 && frames < 257, "volume: two slow cells share a single strip budget");
         }
 
-        void outline(const FigureSnapshot& snap) {
+        void outline(const FigureSnapshot& snap, CellId left_id, CellId right_id) {
             auto* gui = ImGui::CreateContext();
             ImGui::SetCurrentContext(gui);
             auto& io = ImGui::GetIO();
@@ -763,7 +763,7 @@ namespace lt {
             RenderDevice dev;
             view.data_renderer().set_volume_stride_override(1);
             const auto selected = [&](int slot) {
-                st.selection.slot = slot;
+                st.selection.select(slot);
                 ImGui::NewFrame();
                 ImGui::SetNextWindowPos(ImVec2(0, 0));
                 ImGui::SetNextWindowSize(ImVec2(500, 400));
@@ -782,7 +782,7 @@ namespace lt {
                 return sides;
             };
             const int before = marches;
-            const int right = selected(2), left = selected(1), again = selected(2);
+            const int right = selected(right_id), left = selected(left_id), again = selected(right_id);
             check(right == 2 && left == 1 && again == 2 && marches == before + 1,
                   "volume: the selection outline moves off and back onto a kept cell");
             ImGui::DestroyContext(gui);
@@ -1043,7 +1043,7 @@ namespace lt {
                 elapsed_ns = 9000000;
             }
             auto ax = fig->add_subplot3d(1, 1, 1);
-            fi.edit_box.update3d(snap->axes[0].slot.index, [&](AxesEdit3D& e) {
+            fi.edit_box.update3d(snap->axes[0].slot.cell_id, [&](AxesEdit3D& e) {
                 e.camera = Camera3D{.azimuth = 130, .elevation = 30};
                 e.camera_seen = snap->axes[0].snap3d()->camera_stamp;
             });
@@ -1051,7 +1051,7 @@ namespace lt {
             changed(*snap, "panel orbit");
             auto opts = ax->volume_options(0);
             opts.cmap = Colormap::Hot;
-            fi.edit_box.update3d(snap->axes[0].slot.index, [&](AxesEdit3D& e) { e.volumes.push_back({0, opts}); });
+            fi.edit_box.update3d(snap->axes[0].slot.cell_id, [&](AxesEdit3D& e) { e.volumes.push_back({0, opts}); });
             snap = fi.host_frame();
             changed(*snap, "pending panel appearance");
             check(view.data.volume_uploads() == 1, "volume: hits leave the field resident for the next camera");
@@ -1123,12 +1123,13 @@ namespace lt {
             changed(detail::FigureAccess::impl(*other).build_figure_snapshot(), "another figure");
             auto mixed = Figure::create();
             const auto& d = s.field;
-            mixed->add_subplot3d(1, 2, 2)->volume(d.x, d.y, d.z, d.values);
+            auto right = mixed->add_subplot3d(1, 2, 2);
+            right->volume(d.x, d.y, d.z, d.values);
             auto left = mixed->add_subplot3d(1, 2, 1);
             left->surface(PlaneOrientation::XY, d.x, d.y, std::vector<double>(d.x.size() * d.y.size()));
             changed(detail::FigureAccess::impl(*mixed).build_figure_snapshot(), "neighbour without a volume");
             check(view.data.kept_cells() == 1 && !blocked, "volume: only one cell kept, no wait on a busy GPU timer");
-            outline(detail::FigureAccess::impl(*mixed).build_figure_snapshot());
+            outline(detail::FigureAccess::impl(*mixed).build_figure_snapshot(), left->cell_id(), right->cell_id());
             auto linked = Figure::create({.subplot_col_gap = 8, .theme = PanelTheme::Dark});
             auto a = linked->add_subplot(1, 3, 1);
             linked->add_subplot(1, 3, 2)->sharex(*a);
@@ -1867,7 +1868,7 @@ namespace lt {
             auto& fi = detail::FigureAccess::impl(*fig);
             const auto snap = fi.host_frame();
             o.opacity = {{0.2, 0.8f}, {0.5, 0.05f}};
-            fi.edit_box.update3d(snap->axes[0].slot.index, [&](AxesEdit3D& e) { e.volumes.push_back({0, o}); });
+            fi.edit_box.update3d(snap->axes[0].slot.cell_id, [&](AxesEdit3D& e) { e.volumes.push_back({0, o}); });
             fi.host_frame();
             fi.apply_edits_and_publish();
             bench.draw(*fig);

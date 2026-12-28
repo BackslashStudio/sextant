@@ -91,7 +91,7 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
     for (std::size_t i = 0; i < layout.cells.size(); ++i) {
         const auto& c = layout.cells[i];
         if (const RenderSnapshot3D* s3 = fsnap.axes[i].snap3d()) {
-            data.set_frame_key(fsnap.data_generation, c.slot.index);
+            data.set_frame_key(fsnap.data_generation, c.slot.cell_id);
             // draw_scene3d() owns the ordering across all 3D kinds.
             const float fw = static_cast<float>(iw), fh = static_cast<float>(ih);
             // A colour copy alone cannot preserve shared depth at overlapping edges.
@@ -124,17 +124,17 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
             // A twinned cell: one call order across its layers.
             std::vector<const RenderSnapshot*> snaps{s2};
             std::vector<const CoordTransform*> trs{&c.tr};
-            std::vector<int> keys{c.slot.index};
+            std::vector<int> keys{c.slot.cell_id};
             for (std::size_t k = 0; k < twins.size(); ++k) {
                 snaps.push_back(&twins[k].snap);
                 trs.push_back(&c.twins[k].tr);
-                keys.push_back(axes_key(c.slot.index, twins[k].layer));
+                keys.push_back(c.slot.key(twins[k].layer));
             }
             data.draw_layers(snaps, trs, keys, fsnap.data_generation, c.frame);
             continue;
         }
         // Cache key: the data generation, so pan/zoom keeps the buffers.
-        data.set_frame_key(fsnap.data_generation, c.slot.index);
+        data.set_frame_key(fsnap.data_generation, c.slot.cell_id);
         // In call order, as the SVG writer.
         data.draw_plots(*s2, c.tr, c.frame);
     }
@@ -148,7 +148,7 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
         if (const RenderSnapshot3D* s3 = fsnap.axes[i].snap3d()) {
             // Annotation is drawn in pixel space over the scene. Contours
             // first: over the scene, under the box furniture (as in SVG).
-            nvg.draw_contours3d(c, *s3, data.contour_cache(), fsnap.data_generation, c.slot.index);
+            nvg.draw_contours3d(c, *s3, data.contour_cache(), fsnap.data_generation, c.slot.cell_id);
             nvg.draw_box3d_frame(box_plans[i], *s3);
             nvg.draw_title3d(c, *s3);
             // Texts over the box furniture, under the legend.
@@ -176,10 +176,10 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
         const auto& twins = fsnap.axes[i].twins;
         // Contours first: over the data, under border/grid/ticks. Cached on
         // the data generation.
-        nvg.draw_contours(c, snap, data.contour_cache(), fsnap.data_generation, c.slot.index);
+        nvg.draw_contours(c, snap, data.contour_cache(), fsnap.data_generation, c.slot.cell_id);
         for (std::size_t k = 0; k < twins.size(); ++k)
             nvg.draw_contours(c.twins[k], twins[k].snap, data.contour_cache(), fsnap.data_generation,
-                              axes_key(c.slot.index, twins[k].layer));
+                              c.slot.key(twins[k].layer));
         nvg.draw_contour_labels(c, snap);
         for (std::size_t k = 0; k < twins.size(); ++k) nvg.draw_contour_labels(c.twins[k], twins[k].snap);
         // Axes::set_axis_visible(false) skips a layer's border, ticks and grid.

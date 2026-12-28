@@ -681,6 +681,7 @@ namespace lt {
 
     // twin.cpp
     void test_twin();
+    void test_cell_identity();
 
     // tick_style.cpp
     void test_tick_style();

@@ -235,8 +235,8 @@ namespace lt {
             pa->plot(V{0, 1}, V{1, 2});
             pa->set_theta_offset(0);   // a setter's stamp, for one to be newer than
             FigureSnapshot fs = snapshot(*fig);
-            RenderSnapshotPolar& s = *fs.findpolar(fs.axes[0].slot.index);
-            check(fs.find2d(fs.axes[0].slot.index) == &s.objects, "snapshot: a polar cell's objects are its 2D layer");
+            RenderSnapshotPolar& s = *fs.findpolar(fs.axes[0].slot.cell_id);
+            check(fs.find2d(fs.axes[0].slot.cell_id) == &s.objects, "snapshot: a polar cell's objects are its 2D layer");
             AxesEdit e;
             PolarView v = s.view;
             v.theta_offset = 45;
@@ -287,7 +287,7 @@ namespace lt {
             auto& fi = detail::FigureAccess::impl(*fig);
             fi.apply_edits_and_publish();
             const auto drawn = [&] { return fi.snapshot_box.load()->axes[0].snappolar(); };
-            const int key = fi.snapshot_box.load()->axes[0].slot.index;
+            const int key = fi.snapshot_box.load()->axes[0].slot.cell_id;
             const unsigned long long gen0 = fi.snapshot_box.load()->layout_generation;
 
             FigureEdits f;
@@ -427,9 +427,9 @@ namespace lt {
                     ++fs.generation;
                 }
             };
-            const auto view = [&]() -> const PolarView& { return fs.findpolar(fs.axes[0].slot.index)->view; };
+            const auto view = [&]() -> const PolarView& { return fs.findpolar(fs.axes[0].slot.cell_id)->view; };
             const auto offset = [&] { return view().theta_offset; };
-            const int key = fs.axes[0].slot.index;
+            const int key = fs.axes[0].slot.cell_id;
             nav_track_home(h, fs);
             nav_begin_gesture(h, fs);
             box.update(key, [&](AxesEdit& e) {

@@ -232,6 +232,8 @@ namespace lt {
         // The level list is part of the key.
         auto hp2 = make_heatmap(5, 5, [](int, int c) { return float(c); }, o);
         check(cache.get(1, -1, 0, 9, hp2).size() == 1, "second plot slot traces on its own");
+        check(cache.get(1 + (1 << 24), -1, 0, 9, hp).empty(),
+              "contour cache: axes keys differing above bit 23 stay distinct");
         hp2.opts.contours = {1.0, 2.0, 3.0};
         check(cache.get(1, -1, 0, 9, hp2).size() == 3,
               "changing the levels re-traces at the same generation");

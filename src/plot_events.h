@@ -48,6 +48,7 @@ struct PlotEventTracker {
 // The subplot and data under a pixel; see Event::axes / has_data.
 struct PointLocation {
     int axes = -1;
+    CellId cell_id = 0;
     bool has_data = false;
     double x = 0.0, y = 0.0, z = 0.0;
     // A twinned 2D cell: the twiny's x and the twinx's y (Event::x2data).

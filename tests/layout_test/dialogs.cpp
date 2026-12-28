@@ -17,7 +17,7 @@ namespace lt {
         FigureSnapshot two_slot_snapshot() {
             FigureSnapshot fs = make_snapshot(2, 2, 2);
             fs.axes[0].slot = AxesSlot{2, 2, 1, 2};
-            fs.axes[1].slot = AxesSlot{2, 2, 3};
+            fs.axes[1].slot = AxesSlot{2, 2, 3, 0, 3};
             fs.generation = fs.data_generation = 1;
             return fs;
         }
@@ -411,7 +411,7 @@ namespace lt {
         FigureSnapshot fs = two_slot_snapshot();
         {
             RenderSnapshot3D rs;
-            fs.axes.push_back({AxesSlot{2, 2, 4}, std::move(rs)});
+            fs.axes.push_back({AxesSlot{2, 2, 4, 0, 4}, std::move(rs)});
         }
 
         // ---- Nothing is returned unclicked, and the dialogs stay open.

@@ -32,6 +32,7 @@ namespace sextant {
 
     // The cells a dialog can offer, with the kind of axes in each.
     struct StyleCell {
+        CellId cell_id = 0;
         int index = 0;
         const char* kind = "2D";
     };

@@ -111,7 +111,7 @@ namespace lt {
         check(plot && cos && data && cos->DockId == data->DockId && plot->DockId != cos->DockId,
               "shell: Cosmetic and Data share the side node, Plot has its own");
         check(st.plot_info.plot_w > 0 && st.plot_info.plot_w == st.plot.live_plot_w.load() &&
-              st.plot_info.resolved.size() == 2,
+              st.plot_info.resolved.size() == 2 && st.plot_info.resolved_for(1) && st.plot_info.resolved_for(2),
               "shell: keeps the plot view's info, which the inspectors read");
         check(shell.view().fbo().width() > 0,
               "shell: its own plot view drew");

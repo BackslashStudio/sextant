@@ -1942,12 +1942,24 @@ inline std::vector<ObjectRef> call_order(const RenderSnapshot3D& s) {
     return objects_detail::sorted_refs(keys);
 }
 
-// Grid position of one axes (1-based, row-major, like matplotlib). Covers cells
-// `index` (top-left) to `last` (bottom-right; 0 = just `index`). `index` is the
-// slot's identity; Figure guarantees no two slots share a cell.
+inline constexpr int kLayerTwinX = 1;
+inline constexpr int kLayerTwinY = 2;
+
+// Grid geometry (1-based, row-major, index through last) and the identities
+// captured with it. Positive edit keys are CellIds; twins receive fresh negative
+// keys below -1, never derived from the cell or the reusable layer number.
 struct AxesSlot {
     int rows = 1, cols = 1, index = 1;
     int last = 0;
+    CellId cell_id = 1;
+    int twin_x = 0, twin_y = 0;
+
+    int key(int layer) const {
+        if (layer == 0) return cell_id;
+        if (layer == kLayerTwinX) return twin_x;
+        if (layer == kLayerTwinY) return twin_y;
+        return 0;
+    }
 
     int last_index() const { return last > 0 ? last : index; }
     // Zero-based bounds of the covered rectangle, both ends inclusive.
@@ -1956,18 +1968,6 @@ struct AxesSlot {
     int row1() const { return (last_index() - 1) / cols; }
     int col1() const { return (last_index() - 1) % cols; }
 };
-
-// A 2D axes' twins (Axes::twinx()/twiny()) are layers of its cell: layer 0 is
-// the cell's own axes, kLayerTwinX its twinx, kLayerTwinY its twiny. An edit
-// addresses a layer by axes_key(): the slot index alone for layer 0, so code
-// that knows no twins addresses as before. add_subplot() keeps slot indices
-// below 1 << kAxesKeyShift.
-inline constexpr int kLayerTwinX = 1;
-inline constexpr int kLayerTwinY = 2;
-inline constexpr int kAxesKeyShift = 20;
-constexpr int axes_key(int slot, int layer) { return slot + (layer << kAxesKeyShift); }
-constexpr int key_slot(int key) { return key & ((1 << kAxesKeyShift) - 1); }
-constexpr int key_layer(int key) { return key >> kAxesKeyShift; }
 
 struct TwinSnapshot {
     int layer = kLayerTwinX;
@@ -2030,10 +2030,23 @@ inline unsigned long long next_snapshot_generation() {
 struct FigureSnapshot {
     std::vector<FigureAxesSnapshot> axes;
 
-    // The 2D axes an edit key names (axes_key()), twins included; null if none.
-    const RenderSnapshot* find2d(int key) const {
+    const FigureAxesSnapshot* find_cell(CellId id) const {
+        if (id <= 0) return nullptr;
         for (const FigureAxesSnapshot& fa : axes)
-            if (fa.slot.index == key_slot(key)) return fa.layer2d(key_layer(key));
+            if (fa.slot.cell_id == id) return &fa;
+        return nullptr;
+    }
+
+    // The 2D axes an edit key names, twins included; null if none.
+    const RenderSnapshot* find2d(int key) const {
+        if (key >= 0) {
+            const auto* fa = find_cell(key);
+            return fa ? fa->snap2d() : nullptr;
+        }
+        for (const FigureAxesSnapshot& fa : axes) {
+            for (const TwinSnapshot& t : fa.twins)
+                if (fa.slot.key(t.layer) == key) return &t.snap;
+        }
         return nullptr;
     }
     RenderSnapshot* find2d(int key) {
@@ -2041,18 +2054,16 @@ struct FigureSnapshot {
     }
     // The 3D axes at slot `key` (3D axes have no layers).
     const RenderSnapshot3D* find3d(int key) const {
-        for (const FigureAxesSnapshot& fa : axes)
-            if (fa.slot.index == key) return fa.snap3d();
-        return nullptr;
+        const auto* fa = find_cell(key);
+        return fa ? fa->snap3d() : nullptr;
     }
     RenderSnapshot3D* find3d(int key) {
         return const_cast<RenderSnapshot3D*>(std::as_const(*this).find3d(key));
     }
     // The polar axes at slot `key` (no layers either).
     const RenderSnapshotPolar* findpolar(int key) const {
-        for (const FigureAxesSnapshot& fa : axes)
-            if (fa.slot.index == key) return fa.snappolar();
-        return nullptr;
+        const auto* fa = find_cell(key);
+        return fa ? fa->snappolar() : nullptr;
     }
     RenderSnapshotPolar* findpolar(int key) {
         return const_cast<RenderSnapshotPolar*>(std::as_const(*this).findpolar(key));
@@ -2061,15 +2072,15 @@ struct FigureSnapshot {
     template <class F> void for_each2d(F&& f) const {
         for (const FigureAxesSnapshot& fa : axes)
             if (const RenderSnapshot* s = fa.snap2d()) {
-                f(fa.slot.index, *s);
-                for (const TwinSnapshot& t : fa.twins) f(axes_key(fa.slot.index, t.layer), t.snap);
+                f(fa.slot.cell_id, *s);
+                for (const TwinSnapshot& t : fa.twins) f(fa.slot.key(t.layer), t.snap);
             }
     }
     template <class F> void for_each2d(F&& f) {
         for (FigureAxesSnapshot& fa : axes)
             if (RenderSnapshot* s = fa.snap2d()) {
-                f(fa.slot.index, *s);
-                for (TwinSnapshot& t : fa.twins) f(axes_key(fa.slot.index, t.layer), t.snap);
+                f(fa.slot.cell_id, *s);
+                for (TwinSnapshot& t : fa.twins) f(fa.slot.key(t.layer), t.snap);
             }
     }
 

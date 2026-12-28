@@ -391,7 +391,7 @@ namespace lt {
         // Slot 1 is 2D, slot 2 is 3D with two planes.
         FigureSnapshot fs = one_line_snapshot({0.0, 1.0, 2.0}, {0.0, 1.0, 4.0});
         fs.axes[0].slot = AxesSlot{1, 2, 1};
-        fs.axes.push_back({AxesSlot{1, 2, 2}, two_plane_snapshot()});
+        fs.axes.push_back({AxesSlot{1, 2, 2, 0, 2}, two_plane_snapshot()});
 
         const int W = 800, H = 400;
         const FigureLayout fl = compute_figure_layout(fs, W, H);

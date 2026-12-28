@@ -446,8 +446,8 @@ namespace lt {
                   "spine YAML: nested visibility and color round-trip");
             const auto snap = detail::FigureAccess::impl(*dst).build_figure_snapshot();
             const Spines& h = snap.find2d(1)->axes_style.spines;
-            const Spine& r = snap.find2d(axes_key(1, kLayerTwinX))->axes_style.spines.right;
-            const Spine& t = snap.find2d(axes_key(1, kLayerTwinY))->axes_style.spines.top;
+            const Spine& r = snap.find2d(snap.axes[0].slot.twin_x)->axes_style.spines.right;
+            const Spine& t = snap.find2d(snap.axes[0].slot.twin_y)->axes_style.spines.top;
             check(h.right.on && h.right.color && !h.top.on && !h.top.color
                       && !r.on && r.color && same_color(*r.color, Color::Black)
                       && !t.on && t.color && same_color(*t.color, Color::White),

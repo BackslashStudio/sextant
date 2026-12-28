@@ -279,7 +279,7 @@ namespace sextant {
         std::optional<Color> box_line_color;
     };
 
-    // No markers: add Axes::scatter() on the same data for a marked series.
+    // Set marker to draw markers directly on the line.
     // A legend key is drawn iff `show_legend && !name.empty()`.
     struct LineOptions {
         // Unset = the axes' next color-cycle color, taken at the call (see

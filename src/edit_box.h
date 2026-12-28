@@ -469,7 +469,7 @@ private:
         if (rows && f.row_ratios) journal_.row_ratios = f.row_ratios;
     }
 
-    // A 2D key may name a twin (axes_key()); 3D axes have none.
+    // A 2D key may name a twin (AxesSlot::key()); 3D axes have none.
     template <class Snap>
     const Snap* drawn_axes(int idx) const {
         if (!drawn_) return nullptr;

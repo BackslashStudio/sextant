@@ -22,16 +22,15 @@ bool same_limits(const NavLimits& a, const NavLimits& b) {
     return true;
 }
 
-NavLimits take_limits(int key, const RenderSnapshot& s) {
+NavLimits take_limits(CellId cell, int key, const RenderSnapshot& s) {
     NavLimits l;
+    l.cell_id = cell;
     l.key = key;
     l.xmin = s.xmin; l.xmax = s.xmax; l.xauto = s.xlim_auto;
     l.ymin = s.ymin; l.ymax = s.ymax; l.yauto = s.ylim_auto;
     l.stamps = s.limit_stamps;
     return l;
 }
-
-bool in_cell(int key, int slot) { return slot < 0 || key_slot(key) == slot; }
 
 // The turn and r limits (auto r's are not compared).
 bool same_polar(const PolarView& a, const PolarView& b) {
@@ -43,22 +42,24 @@ bool same_polar(const PolarView& a, const PolarView& b) {
 
 NavView capture_view(const FigureSnapshot& fsnap) {
     NavView v;
-    fsnap.for_each2d([&](int key, const RenderSnapshot& s) {
-        if (fsnap.findpolar(key)) return;   // its view is in `polars`
-        v.limits.push_back(take_limits(key, s));
-    });
     for (const FigureAxesSnapshot& fa : fsnap.axes) {
+        const CellId id = fa.slot.cell_id;
+        if (fa.snap2d() && !fa.snappolar()) {
+            v.limits.push_back(take_limits(id, id, *fa.snap2d()));
+            for (const TwinSnapshot& t : fa.twins)
+                v.limits.push_back(take_limits(id, fa.slot.key(t.layer), t.snap));
+        }
         if (const RenderSnapshot3D* s = fa.snap3d())
-            v.cameras.push_back({fa.slot.index, s->camera, s->camera_stamp});
+            v.cameras.push_back({id, s->camera, s->camera_stamp});
         if (const RenderSnapshotPolar* s = fa.snappolar())
-            v.polars.push_back({fa.slot.index, s->view, s->stamps.view});
+            v.polars.push_back({id, s->view, s->stamps.view});
     }
     return v;
 }
 
 bool same_view(const NavView& a, const NavView& b, int slot) {
     for (const NavLimits& la : a.limits) {
-        if (!in_cell(la.key, slot)) continue;
+        if (slot >= 0 && la.cell_id != slot) continue;
         for (const NavLimits& lb : b.limits)
             if (lb.key == la.key && !same_limits(la, lb)) return false;
     }
@@ -157,7 +158,7 @@ bool nav_restore(const NavView& view, FigureContext& ctx, int slot) {
     SlotViewState& sv = slot_view(ctx);
     bool pushed = false;
     for (const NavLimits& l : view.limits) {
-        if (!in_cell(l.key, slot)) continue;
+        if (slot >= 0 && l.cell_id != slot) continue;
         const RenderSnapshot* s = ctx.snap.find2d(l.key);
         if (!s) continue;
         // An axis the program set since the view was taken is the program's.

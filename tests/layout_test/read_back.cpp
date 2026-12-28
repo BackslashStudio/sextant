@@ -1086,7 +1086,7 @@ namespace lt {
                                           std::size_t& entries) {
                 FigureEditBox box;
                 FigureSnapshot fs = make_snapshot(1, 1, 1);
-                const int idx = fs.axes[0].slot.index;
+                const int idx = fs.axes[0].slot.cell_id;
                 *fs.find2d(idx) = s;
                 for (const AxesEdit& e : edits) {
                     box.update(idx, [&](AxesEdit& d) { d = e; });
@@ -1208,7 +1208,7 @@ namespace lt {
                     edits.insert(edits.end(), more.begin(), more.end());
                     FigureEditBox box;
                     FigureSnapshot fs = make_snapshot(1, 1, 1);
-                    const int idx = fs.axes[0].slot.index;
+                    const int idx = fs.axes[0].slot.cell_id;
                     RenderSnapshot& drawn = *fs.find2d(idx);
                     drawn.xlim_auto = false;
                     drawn.xmin = -1.0;
@@ -1275,7 +1275,7 @@ namespace lt {
                                       RenderSnapshot caller) {
                     FigureEditBox box;
                     FigureSnapshot fs = make_snapshot(1, 1, 1);
-                    const int idx = fs.axes[0].slot.index;
+                    const int idx = fs.axes[0].slot.cell_id;
                     *fs.find2d(idx) = drawn_s;
                     for (const AxesEdit& e : edits) {
                         box.update(idx, [&](AxesEdit& d) { d = e; });
@@ -1448,7 +1448,7 @@ namespace lt {
         plane.sheet.lines[0].id = 91;
         r3.planes.push_back(plane);
         fs->axes.push_back({{1, 2, 1}, r2});
-        fs->axes.push_back({{1, 2, 2}, r3});
+        fs->axes.push_back({{1, 2, 2, 0, 2}, r3});
         fs->stamps.margins = 6;
         box.set_drawn(fs);
         box.update(1, [&](AxesEdit& e) {

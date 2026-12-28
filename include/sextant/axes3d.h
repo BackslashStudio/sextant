@@ -994,6 +994,9 @@ namespace sextant {
     public:
         ~Axes3D();
 
+        // This cell's stable identity in its Figure (see Event::cell_id).
+        CellId cell_id() const;
+
         // ----------------------------------------------------------------
         // Plot types
         // ----------------------------------------------------------------

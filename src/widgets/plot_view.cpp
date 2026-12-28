@@ -138,7 +138,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
     info.resolved.reserve(layout.size());
     for (const AxesLayout& al : layout) {
         DrawnLimits r;
-        r.slot = al.slot.index;
+        r.slot = al.slot.cell_id;
         if (al.proj3d) {
             const Transform3D& t = al.proj3d->transform();
             r.is_3d = true;
@@ -150,10 +150,10 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
             r.ymin = al.tr.ymin; r.ymax = al.tr.ymax;
         }
         info.resolved.push_back(r);
-        // A twin's under its edit key (axes_key()).
+        // A twin's under its edit key.
         for (const AxesLayout::Twin& t : al.twins) {
             DrawnLimits tw;
-            tw.slot = axes_key(al.slot.index, t.layer);
+            tw.slot = al.slot.key(t.layer);
             tw.xmin = t.tr.xmin; tw.xmax = t.tr.xmax;
             tw.ymin = t.tr.ymin; tw.ymax = t.tr.ymax;
             info.resolved.push_back(tw);
@@ -222,7 +222,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
     // with more than one subplot.
     if (fsnap.axes.size() > 1) {
         for (const AxesLayout& al : layout) {
-            if (al.slot.index != fig.selection.slot) continue;
+            if (al.slot.cell_id != fig.selection.slot) continue;
             const ImVec2 p0(image_pos.x + al.cell.x / to_plot + 1.0f,
                             image_pos.y + al.cell.y / to_plot + 1.0f);
             const ImVec2 p1(image_pos.x + (al.cell.x + al.cell.w) / to_plot - 1.0f,
@@ -239,10 +239,8 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
     // clipped to the frame; a side too short to zoom spans the frame.
     if (gate.box) {
         for (const AxesLayout& al : layout) {
-            if (al.slot.index != fig.selection.slot) continue;
-            const FigureAxesSnapshot* fa = nullptr;
-            for (const auto& a : fsnap.axes)
-                if (a.slot.index == al.slot.index) { fa = &a; break; }
+            if (al.slot.cell_id != fig.selection.slot) continue;
+            const FigureAxesSnapshot* fa = fsnap.find_cell(al.slot.cell_id);
             if (fa && fa->snappolar()) break;
             const RenderSnapshot* s = fa ? fa->snap2d() : nullptr;
             const CoordTransform& tr = al.tr;
@@ -274,9 +272,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
         const float cursor_x = (io.MousePos.x - image_pos.x) * to_plot;
         const float cursor_y = (io.MousePos.y - image_pos.y) * to_plot;
         if (const AxesLayout* cell = find_hint_cell(layout, cursor_x, cursor_y)) {
-            const FigureAxesSnapshot* fa = nullptr;
-            for (const auto& a : fsnap.axes)
-                if (a.slot.index == cell->slot.index) { fa = &a; break; }
+            const FigureAxesSnapshot* fa = fsnap.find_cell(cell->slot.cell_id);
             // 3D: ray cast against planes and bars, then the 2D search on the
             // nearest plane hit.
             std::optional<HintResult> hint;
@@ -291,11 +287,11 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
             } else if (const RenderSnapshotPolar* sp = fa ? fa->snappolar() : nullptr) {
                 hint = find_hint(*sp, cell->tr, cursor_x, cursor_y, fsnap.pick_radius);
             } else if (fa && fa->snap2d()) {
-                pv.hint_index.set_frame_key(fsnap.data_generation, cell->slot.index);
+                pv.hint_index.set_frame_key(fsnap.data_generation, cell->slot.cell_id);
                 hint = find_hint(*fa->snap2d(), cell->tr, cursor_x, cursor_y,
                                  &pv.hint_index, fsnap.pick_radius);
             } else if (fa && fa->snap3d() && cell->proj3d) {
-                pv.hint_index.set_frame_key(fsnap.data_generation, cell->slot.index);
+                pv.hint_index.set_frame_key(fsnap.data_generation, cell->slot.cell_id);
                 hint = find_hint3d(*fa->snap3d(), *cell->proj3d, cursor_x, cursor_y,
                                    &pv.hint_index, fsnap.pick_radius);
             }
@@ -324,21 +320,18 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
         SlotViewState& sv = slot_view(fig);
         const AxesLayout* cur = nullptr;
         for (const auto& al : layout)
-            if (al.slot.index == fig.selection.slot) { cur = &al; break; }
+            if (al.slot.cell_id == fig.selection.slot) { cur = &al; break; }
 
         // A 3D slot navigates its camera, a 2D slot its limits. Both push
         // through FigureEditBox with the stamps they worked over, so the view
         // survives refresh() until the program sets it.
-        const RenderSnapshot3D* sel3d = nullptr;
-        const RenderSnapshot*   sel2d = nullptr;
-        for (const auto& a : fsnap.axes)
-            if (a.slot.index == fig.selection.slot) {
-                sel3d = a.snap3d(); sel2d = a.snap2d(); break;
-            }
+        const auto* selected = fsnap.find_cell(fig.selection.slot);
+        const RenderSnapshot3D* sel3d = selected ? selected->snap3d() : nullptr;
+        const RenderSnapshot*   sel2d = selected ? selected->snap2d() : nullptr;
 
         if (cur && sel3d) {
             const ImGuiIO& io = ImGui::GetIO();
-            const int idx = cur->slot.index;
+            const int idx = cur->slot.cell_id;
             Camera3D cam = sv.camera_local;
             bool moved = false;
             nav_in.drag = gate.drag;
@@ -388,7 +381,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
                     e.camera_seen = sel3d->camera_stamp;
                 });
             }
-        } else if (const RenderSnapshotPolar* selp = cur ? fsnap.findpolar(cur->slot.index) : nullptr) {
+        } else if (const RenderSnapshotPolar* selp = cur ? fsnap.findpolar(cur->slot.cell_id) : nullptr) {
             // A polar cell (PolarAxes): a drag turns the frame about its
             // centre (θ offset), Shift-drag moves r (rmin and rmax together),
             // the wheel scales rmax about rmin. Box zoom has no meaning here.
@@ -401,7 +394,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
             const auto set_r = [&](double lo, double hi) {
                 if (!(hi - lo > 0.0) || !std::isfinite(lo) || !std::isfinite(hi)) return;
                 // Onto a turn pushed this frame, if any (one PolarView holds both).
-                edit_box.update(cur->slot.index, [&](AxesEdit& e) {
+                edit_box.update(cur->slot.cell_id, [&](AxesEdit& e) {
                     PolarView v = e.polar_view.value_or(selp->view);
                     v.rauto = false;
                     v.rmin = lo;
@@ -422,7 +415,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
                 double da = (a1 - a0) / kPolarDeg;
                 if (da > 180.0) da -= 360.0;
                 if (da < -180.0) da += 360.0;
-                edit_box.update(cur->slot.index, [&](AxesEdit& e) {
+                edit_box.update(cur->slot.cell_id, [&](AxesEdit& e) {
                     e.polar_view = polar_pan(e.polar_view.value_or(selp->view), da);
                 });
             }
@@ -450,9 +443,9 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
                 const CoordTransform* tr;
                 LimitStamps seen;
             };
-            std::vector<Layer> layers{{cur->slot.index, &cur->tr, sel2d->limit_stamps}};
+            std::vector<Layer> layers{{cur->slot.cell_id, &cur->tr, sel2d->limit_stamps}};
             for (const AxesLayout::Twin& t : cur->twins) {
-                const int key = axes_key(cur->slot.index, t.layer);
+                const int key = cur->slot.key(t.layer);
                 if (const RenderSnapshot* ts = fsnap.find2d(key))
                     layers.push_back({key, &t.tr, ts->limit_stamps});
             }
@@ -498,7 +491,7 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
         // The view before this frame's edits, if they start a gesture. The
         // double-click is Home for its cell, and records itself.
         if (nav_gesture_starts(pv.nav, nav_in)) nav_begin_gesture(pv.nav, fsnap);
-        if (gate.reset && cur) nav_home(pv.nav, fig, cur->slot.index);
+        if (gate.reset && cur) nav_home(pv.nav, fig, cur->slot.cell_id);
     } else {
         nav_gesture_starts(pv.nav, NavInput{});
     }

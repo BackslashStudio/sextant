@@ -8,6 +8,7 @@
 #include "event_channel.h"
 #include "plot_events.h"
 #include "render_frame.h"
+#include "style_file.h"
 #include <regex>
 
 namespace lt {
@@ -85,13 +86,13 @@ namespace lt {
                       && !both.axes[0].twins[1].snap.axes_style.show_yticks,
                   "twin: a twiny is the second layer, shares y and hides its y axis");
 
-            // Edits address a twin by axes_key().
+            // Edits address a twin by AxesSlot::key().
             auto& fi = detail::FigureAccess::impl(*fig);
-            check(fi.find_slot_impl(axes_key(1, kLayerTwinX)) != nullptr
-                      && fi.find_slot_impl(axes_key(1, kLayerTwinY)) != nullptr
-                      && fi.find_slot_impl(axes_key(2, kLayerTwinX)) == nullptr,
+            check(fi.find_slot_impl(both.axes[0].slot.twin_x) != nullptr
+                      && fi.find_slot_impl(both.axes[0].slot.twin_y) != nullptr
+                      && fi.find_slot_impl(-99) == nullptr,
                   "twin: find_slot_impl() decodes a twin's key");
-            check(both.find2d(axes_key(1, kLayerTwinY)) == &both.axes[0].twins[1].snap,
+            check(both.find2d(both.axes[0].slot.twin_y) == &both.axes[0].twins[1].snap,
                   "twin: FigureSnapshot::find2d() decodes it too");
 
             bool big = false;
@@ -256,7 +257,7 @@ namespace lt {
                 FigureEdits e;
                 AxesEdit ae;
                 ae.axes_style = ts;
-                e.per_axes.push_back({axes_key(1, kLayerTwinX), ae});
+                e.per_axes.push_back({fi.slots[0].address().twin_x, ae});
                 fi.apply_edits(e);
                 fi.apply_edits_and_publish();
                 const FigureSnapshot s = snap(*fig);
@@ -283,7 +284,7 @@ namespace lt {
             }
             check(vertical == 0 && horizontal > 0, "twin render: the twin's grid draws its y lines only (SVG)");
         }
-        // Edits address a twin by axes_key(): the snapshot patch, the caller's
+        // Edits address a twin by AxesSlot::key(): the snapshot patch, the caller's
         // replay, the group sync and undo.
         void test_edits() {
             auto fig = Figure::create();
@@ -292,7 +293,7 @@ namespace lt {
             auto twin = host->twinx();
             twin->line(kX2, kY2);
             auto& fi = detail::FigureAccess::impl(*fig);
-            const int tk = axes_key(1, kLayerTwinX);
+            const int tk = fi.slots[0].address().twin_x;
 
             FigureEdits e;
             AxesEdit ae;
@@ -387,7 +388,7 @@ namespace lt {
                 return nullptr;
             };
             const AxesEdit* he = find(pan, 1);
-            const AxesEdit* te = find(pan, axes_key(1, kLayerTwinX));
+            const AxesEdit* te = find(pan, fs.axes[0].slot.twin_x);
             std::printf("  pan: host y %g..%g, twin y %g..%g\n", he && he->ymin ? *he->ymin : -1.0,
                         he && he->ymax ? *he->ymax : -1.0, te && te->ymin ? *te->ymin : -1.0,
                         te && te->ymax ? *te->ymax : -1.0);
@@ -406,12 +407,12 @@ namespace lt {
             frame();
             const auto zoom = box.load_and_clear();
             const AxesEdit* hz = find(zoom, 1);
-            const AxesEdit* tz = find(zoom, axes_key(1, kLayerTwinX));
+            const AxesEdit* tz = find(zoom, fs.axes[0].slot.twin_x);
             check(hz && tz && hz->ymax && tz->ymax && tz->ymin && (*tz->ymax - *tz->ymin) < 199.0,
                   "twin navigation: the wheel zooms the twin too");
 
             // The resolved limits a panel tracks include the twin's, by key.
-            check(st.plot_info.resolved_for(axes_key(1, kLayerTwinX)) != nullptr,
+            check(st.plot_info.resolved_for(fs.axes[0].slot.twin_x) != nullptr,
                   "twin navigation: the view reports the twin's resolved limits by key");
             ImGui::DestroyContext(ictx);
             ImGui::SetCurrentContext(nullptr);
@@ -485,7 +486,8 @@ namespace lt {
             FigureEditBox box;
             FigureWindowState st;
             ImGuiContext* ictx = bare_imgui(900.0f, 700.0f);
-            st.selection.select_layer(kLayerTwinX);
+            normalize_selection(st.selection, fs);
+            st.selection.select_layer(kLayerTwinX, fs.axes[0].slot.twin_x);
             ImGui::NewFrame();
             draw_cosmetic_window(fs, box, st);
             ImGui::Render();
@@ -495,19 +497,114 @@ namespace lt {
             pull_data_panel(d, st.selection, fs.axes[0]);
             check(d.sheet_local.scatters.size() == 1 && d.sheet_local.lines.empty(),
                   "twin panel: the Data panel lists the selected twin's objects");
-            check(st.selection.key() == axes_key(1, kLayerTwinX), "twin panel: and edits address it");
+            check(st.selection.key() == fs.axes[0].slot.twin_x, "twin panel: and edits address it");
 
             // A layer the cell lacks falls back to the host.
             st.selection.select_layer(kLayerTwinY);
             normalize_selection(st.selection, fs);
             check(st.selection.layer == 0, "twin panel: a missing twin selects the host");
-            st.selection.select_layer(kLayerTwinX);
+            st.selection.select_layer(kLayerTwinX, fs.axes[0].slot.twin_x);
             st.selection.select(2);
             check(st.selection.layer == 0, "twin panel: another slot starts on its host");
             ImGui::DestroyContext(ictx);
             ImGui::SetCurrentContext(nullptr);
         }
     } // namespace
+
+    void test_cell_identity() {
+        auto fig = Figure::create();
+        auto a = fig->add_subplot(1, 5, SubplotSpan{4, 5});
+        auto b = fig->add_subplot(1);
+        auto ta = a->twinx(), tb = b->twinx();
+        auto& fi = detail::FigureAccess::impl(*fig);
+        check(a->cell_id() && b->cell_id() && a->cell_id() != b->cell_id()
+              && fig->add_subplot(SubplotSpan{4, 5}) == a && ta->cell_id() == a->cell_id()
+              && tb->cell_id() == b->cell_id(), "identity: one id per cell, shared by its layers");
+        const std::vector<double> low{2}, high{8};
+        for (auto host : {a, b}) {
+            host->set_xlim(0, 10).set_ylim(0, 10).scatter(low, low);
+            host->twinx()->set_ylim(0, 10).scatter(high, high);
+        }
+        auto fs = fi.build_figure_snapshot();
+        Selection initial;
+        normalize_selection(initial, fs);
+        check(initial.slot == b->cell_id(), "identity: grid position one still starts selected");
+        initial.select(a->cell_id());
+        normalize_selection(initial, fs);
+        check(initial.slot == a->cell_id(), "identity: the initial preference never overrides a selection");
+        auto layout = axes_layouts(compute_figure_layout(fs, 1000, 400));
+        FigureEdits edits;
+        for (int i : {0, 1}) {
+            const auto host = i ? b : a;
+            const auto& slot = fs.axes[i].slot;
+            for (int layer : {0, kLayerTwinX}) {
+                const auto ax = layer ? host->twinx() : host;
+                PlotEventTracker tracker;
+                PlotInputFrame in;
+                in.hovered = in.down[0] = true;
+                in.x = layout[i].tr.to_px(layer ? 8 : 2);
+                in.y = layout[i].tr.to_py(layer ? 8 : 2);
+                std::vector<Event> out;
+                collect_plot_events(tracker, in, {}, fs, layout, event_bit(EventKind::Pick), out);
+                check(out.size() == 1 && out[0].cell_id == ax->cell_id() && out[0].axes == (i ? 1 : 4)
+                      && out[0].pick_twin == layer && out[0].pick_object == ax->last_object(),
+                      "identity: pick reports cell, legacy span position, layer and object");
+                AxesEdit e;
+                e.ymin = 10.0 * i + layer; e.ymax = 30.0; e.ylim_auto = false;
+                edits.per_axes.emplace_back(slot.key(layer), e);
+            }
+        }
+        check(!fs.find2d(4) && !fi.find_slot_impl(4), "identity: unknown id is not grid position 4");
+        const auto style = snapshot_style_edits(snapshot_style_text(fs, false, 4), fs);
+        check(style.issues.empty() && style.edits.per_axes.size() == 2
+              && style.edits.per_axes[0].first == fs.axes[0].slot.twin_x
+              && style.edits.per_axes[1].first == a->cell_id(),
+              "identity: YAML names grid positions but queues durable targets");
+        AxesEdit bad;
+        bad.ymin = -99; bad.ymax = 99; bad.ylim_auto = false;
+        edits.per_axes.emplace_back(4, bad);
+        const auto undo = fi.apply_edits(edits);
+        fi.apply_edits_and_publish();
+        check(undo.per_axes.size() == 4 && same(a->ylim(), {0, 30}) && same(ta->ylim(), {1, 30})
+              && same(b->ylim(), {10, 30}) && same(tb->ylim(), {11, 30}),
+              "identity: queued edits land only on the four addressed axes");
+        fi.apply_edits(undo);
+        fi.apply_edits_and_publish();
+        check(same(ta->ylim(), {0, 10}) && same(b->ylim(), {0, 10}), "identity: inverse keeps its targets");
+
+        const float x = layout[0].tr.to_px(2), y = layout[0].tr.to_py(2);
+        fs.axes[0].slot.index = layout[0].slot.index = -1;
+        const auto free_hit = locate_point(fs, layout, x, y);
+        layout[0].slot.cell_id = 4;
+        const auto miss = locate_point(fs, layout, x, y);
+        check(free_hit.axes == -1 && free_hit.cell_id == a->cell_id() && !miss.cell_id && !miss.has_data,
+              "identity: non-grid hit differs from stale layout or no hit");
+
+        // Simulate a replacement in the same layer without a public removal API.
+        const int old = fs.axes[0].slot.twin_x;
+        Selection selection;
+        selection.select(a->cell_id());
+        selection.select_layer(kLayerTwinX, old);
+        ta.reset();
+        fi.find_slot_impl(a->cell_id())->twin_x.reset();
+        ta = a->twinx();
+        fi.edit_box.update(old, [&](AxesEdit& e) { e = bad; });
+        fi.apply_edits_and_publish();
+        normalize_selection(selection, *fi.snapshot_box.load());
+        check(selection.key() == a->cell_id(), "identity: a stale twin selection returns to its host");
+        check(!fi.find_slot_impl(old) && !fi.snapshot_box.load()->find2d(old)
+              && fi.snapshot_box.load()->axes[0].twins[0].snap.ylim_auto,
+              "identity: a replacement twin never inherits the old edit key");
+        auto box = fig->add_subplot3d(3);
+        auto polar = fig->add_subplot_polar(2);
+        const auto box_id = box->cell_id(), polar_id = polar->cell_id();
+        box->cla(); polar->cla(); a->cla(); ta->cla();
+        fs = fi.build_figure_snapshot();
+        check(box_id && polar_id && box_id != polar_id && fs.find3d(box_id) && fs.findpolar(polar_id)
+              && fs.find2d(a->cell_id()) && ta->cell_id() == a->cell_id(),
+              "identity: all projections keep their cell across cla");
+        check(Figure::create()->axes()->cell_id() != 0, "identity: implicit axes have an id");
+    }
 
     void test_twin() {
         std::printf("\n[twins: twinx()/twiny(), the cell's layers]\n");

@@ -74,6 +74,10 @@ struct Axes::Impl {
     // reused, unlike an address); sharex() refuses another figure's axes. 0 for
     // a plane's sheet, which never shares.
     std::uint64_t owner = 0;
+    CellId cell_id = 0;
+    // Hosts share their figure's descending counter, even if retained after close.
+    std::shared_ptr<int> next_twin_key;
+    int twin_key = 0;
 
     // sharex()/sharey(). A group owns one axis' value domain:
     // its limits (lo, hi, auto), their stamp, its margin and scale. Every

@@ -393,6 +393,8 @@ namespace lt {
             };
             auto fo = one_line_snapshot({0.0, 1.0, 2.0}, {0.0, 1.0, 4.0});
             set_all(fo.axes[0].snap2d()->axes_style);
+            fo.axes[0].slot.twin_x = -2;
+            fo.axes[0].slot.twin_y = -3;
             fo.axes[0].twins.push_back({kLayerTwinX, *fo.axes[0].snap2d()});
             fo.axes[0].twins.push_back({kLayerTwinY, *fo.axes[0].snap2d()});
             const IdConflictScan so = scan_panel_for_id_conflicts(fo, &draw_cosmetic_window, "Cosmetic", sections);
@@ -652,7 +654,7 @@ namespace lt {
             rs.title = "box";
             rs.camera.azimuth = 71.0;
             rs.camera_stamp = 3;
-            fs.axes.push_back({AxesSlot{1, 2, 2}, std::move(rs)});
+            fs.axes.push_back({AxesSlot{1, 2, 2, 0, 2}, std::move(rs)});
         }
         fs.generation = fs.data_generation = 1;
 
@@ -756,7 +758,7 @@ namespace lt {
             rs.camera.azimuth = 71.0;
             rs.camera.zoom = 2.5;
             rs.default_camera = rs.camera;
-            fs.axes.push_back({AxesSlot{1, 2, 2}, std::move(rs)});
+            fs.axes.push_back({AxesSlot{1, 2, 2, 0, 2}, std::move(rs)});
         }
 
         // ---- The cell rect contains the frame.
@@ -1541,7 +1543,7 @@ namespace lt {
         auto& fi = detail::FigureAccess::impl(*fig);
         IsosurfaceLevelsEdit select{0, std::vector<double>{0.25}, -1, t.kind};
         select.seen = p.levels_revision();
-        fi.edit_box.update3d(frame->axes[0].slot.index, [&](AxesEdit3D& e) { e.plot_ops = {cell, select}; });
+        fi.edit_box.update3d(frame->axes[0].slot.cell_id, [&](AxesEdit3D& e) { e.plot_ops = {cell, select}; });
         FigureEdits inverse;
         const auto preview = fi.host_frame(&inverse);
         fi.apply_edits_and_publish();
@@ -2622,7 +2624,7 @@ namespace lt {
         frame();
         frame();
         for (int layer : {kLayerTwinX, kLayerTwinY}) {
-            st.selection.select_layer(layer);
+            st.selection.select_layer(layer, fi.slots[0].address().key(layer));
             frame();
             frame();
             const int edge = layer == kLayerTwinX ? 3 : 2;
@@ -2640,7 +2642,7 @@ namespace lt {
         ImGui::SetCurrentContext(nullptr);
 
         const FigureSnapshot before = fi.build_figure_snapshot();
-        check(style(before).spines.bottom.on && before.find2d(axes_key(1, kLayerTwinY))->axes_style.spines.top.on,
+        check(style(before).spines.bottom.on && before.find2d(before.axes[0].slot.twin_y)->axes_style.spines.top.on,
               "spine journal: panel preview has not changed the live styles");
         fi.apply_edits_and_publish();
         const auto replay = fi.build_figure_snapshot();
@@ -2649,8 +2651,8 @@ namespace lt {
             const Spine& e = replay.axes[0].snap2d()->axes_style.spines.*edge;
             host_replayed = host_replayed && !e.on && !e.color;
         }
-        const auto& right = replay.find2d(axes_key(1, kLayerTwinX))->axes_style.spines.right;
-        const auto& top = replay.find2d(axes_key(1, kLayerTwinY))->axes_style.spines.top;
+        const auto& right = replay.find2d(replay.axes[0].slot.twin_x)->axes_style.spines.right;
+        const auto& top = replay.find2d(replay.axes[0].slot.twin_y)->axes_style.spines.top;
         check(host_replayed && !right.on && !right.color && !top.on && !top.color,
               "spine journal: publishing replays both merged changes on each edited layer");
     }

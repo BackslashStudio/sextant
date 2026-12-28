@@ -416,7 +416,7 @@ namespace sextant {
 
         std::string preview = "Axis " + std::to_string(selected_slot_index);
         for (const auto& fa: fsnap.axes)
-            if (fa.slot.index == selected_slot_index) {
+            if (fa.slot.cell_id == selected_slot_index) {
                 preview = entry_label(fa);
                 break;
             }
@@ -424,9 +424,9 @@ namespace sextant {
         bool changed = false;
         if (ImGui::BeginCombo(label, preview.c_str())) {
             for (const auto& fa: fsnap.axes) {
-                const bool sel = fa.slot.index == selected_slot_index;
+                const bool sel = fa.slot.cell_id == selected_slot_index;
                 if (ImGui::Selectable(entry_label(fa).c_str(), sel)) {
-                    selected_slot_index = fa.slot.index;
+                    selected_slot_index = fa.slot.cell_id;
                     changed = true;
                 }
             }

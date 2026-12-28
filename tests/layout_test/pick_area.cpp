@@ -261,7 +261,7 @@ namespace lt {
             CellLayers l;
             l.snaps = {&host, &twin};
             l.trs = {&kTr, &kTr};
-            l.keys = {1, axes_key(1, kLayerTwinX)};
+            l.keys = {1, -2};
             l.layers = {0, kLayerTwinX};
             std::size_t k = 9;
             auto hit = find_pick_layers(l, kTr.to_px(5.0), kTr.to_py(3.0), k);

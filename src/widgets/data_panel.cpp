@@ -3110,7 +3110,7 @@ namespace sextant {
         // This panel's tabs edit its own scratch copies: re-seeded when the
         // selection moved or the object counts changed.
         pull_data_panel(st, ctx.selection, *cur);
-        const int idx = cur->snap2d() ? ctx.selection.key() : cur->slot.index;
+        const int idx = cur->snap2d() ? ctx.selection.key() : cur->slot.cell_id;
 
         // A 3D slot contributes its planes' objects and its own 3D objects
         // (plane index -1).

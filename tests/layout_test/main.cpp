@@ -250,6 +250,7 @@ namespace {
         {"axis_options", test_axis_options},
         {"share", test_share},
         {"twin", test_twin},
+        {"cell_identity", test_cell_identity},
         {"tick_style", test_tick_style},
         {"spines", test_spines},
         {"yaml_io", test_yaml_io},

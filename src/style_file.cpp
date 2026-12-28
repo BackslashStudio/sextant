@@ -872,7 +872,7 @@ struct FigRead {
 // One grid cell by pointer, whichever side the axes are on.
 template <class A2, class P, class A3>
 struct CellRef {
-    int index = 0;
+    AxesSlot slot;
     const A2* a2 = nullptr;
     const P* polar = nullptr;
     const A3* a3 = nullptr;
@@ -918,7 +918,7 @@ Node write_doc(const FigLevel& fl, GridShape g, const std::vector<C>& cells, boo
 
     Node axes = Node::make_seq();
     for (const C& c : cells) {
-        if (only && c.index != *only) continue;
+        if (only && c.slot.index != *only) continue;
         Node a;
         if (c.polar) {
             a = polar_node(*c.polar, state);
@@ -934,7 +934,7 @@ Node write_doc(const FigLevel& fl, GridShape g, const std::vector<C>& cells, boo
         } else {
             continue;
         }
-        a.map.insert(a.map.begin(), {"cell", dt::encode_leaf(c.index)});
+        a.map.insert(a.map.begin(), {"cell", dt::encode_leaf(c.slot.index)});
         axes.push(std::move(a));
     }
     root.add("axes", std::move(axes));
@@ -963,7 +963,7 @@ void read_slot(const Node& entry, const std::string& at, const std::vector<C>& c
         return;
     }
     const C* c = nullptr;
-    for (const C& x : cells) if (x.index == cell) c = &x;
+    for (const C& x : cells) if (x.slot.index == cell) c = &x;
     if (!c) {
         is.add(at + ": this figure has no axes at cell " + std::to_string(cell) + "; skipped");
         return;
@@ -973,13 +973,13 @@ void read_slot(const Node& entry, const std::string& at, const std::vector<C>& c
         AxesEdit e;
         polar_read(o, *c->polar, e);
         o.finish();
-        fe.per_axes.emplace_back(cell, std::move(e));
+        fe.per_axes.emplace_back(c->slot.cell_id, std::move(e));
     } else if (c->a3) {
         if (kind != "axes3d") return kind_mismatch(at, kind, "axes3d", is);
         AxesEdit3D e;
         axes3d_read(o, *c->a3, e);
         o.finish();
-        fe.per_axes3d.emplace_back(cell, std::move(e));
+        fe.per_axes3d.emplace_back(c->slot.cell_id, std::move(e));
     } else if (c->a2) {
         if (kind != "axes") return kind_mismatch(at, kind, "axes", is);
         AxesEdit e;
@@ -993,12 +993,12 @@ void read_slot(const Node& entry, const std::string& at, const std::vector<C>& c
             AxesEdit te;
             axes2d_read(to, *t, te);
             to.finish();
-            fe.per_axes.emplace_back(axes_key(cell, layer), std::move(te));
+            fe.per_axes.emplace_back(c->slot.key(layer), std::move(te));
         };
         twin("twin_x", c->twin_x, kLayerTwinX);
         twin("twin_y", c->twin_y, kLayerTwinY);
         o.finish();
-        fe.per_axes.emplace_back(cell, std::move(e));
+        fe.per_axes.emplace_back(c->slot.cell_id, std::move(e));
     }
 }
 
@@ -1116,7 +1116,7 @@ std::vector<SnapCell> snap_cells(const FigureSnapshot& s) {
     std::vector<SnapCell> out;
     for (const FigureAxesSnapshot& fa : s.axes) {
         SnapCell c;
-        c.index = fa.slot.index;
+        c.slot = fa.slot;
         if (const RenderSnapshotPolar* p = fa.snappolar()) {
             c.polar = p;
         } else if (const RenderSnapshot3D* s3 = fa.snap3d()) {
@@ -1171,7 +1171,7 @@ StyleRead snapshot_style_edits(std::string_view text, const FigureSnapshot& snap
 std::vector<StyleCell> snapshot_style_cells(const FigureSnapshot& snap) {
     std::vector<StyleCell> out;
     for (const SnapCell& c : snap_cells(snap))
-        out.push_back({ c.index, c.polar ? "polar" : c.a3 ? "3D" : "2D" });
+        out.push_back({ c.slot.cell_id, c.slot.index, c.polar ? "polar" : c.a3 ? "3D" : "2D" });
     return out;
 }
 
@@ -1184,7 +1184,7 @@ struct Figure::Impl::StyleFile {
         std::vector<ImplCell> out;
         for (auto& s : d.slots) {
             ImplCell c;
-            c.index = s.index;
+            c.slot = s.address();
             if (PolarImpl* p = polar_impl(s)) {
                 c.polar = p;
             } else if (s.as3d()) {

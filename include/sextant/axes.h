@@ -17,6 +17,9 @@ namespace sextant {
     public:
         ~Axes();
 
+        // This cell's stable identity in its Figure (see Event::cell_id).
+        CellId cell_id() const;
+
         // ----------------------------------------------------------------
         // Plot methods — all return *this for chaining
         // ----------------------------------------------------------------

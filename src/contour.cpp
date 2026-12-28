@@ -337,10 +337,7 @@ const ContourSet& ContourCache::get(int axes_index, int plane_index, int plot_in
                                     unsigned long long data_generation,
                                     const HeatmapPlot& hp)
 {
-    const long long key = (static_cast<long long>(axes_index) << 40)
-                        ^ (static_cast<long long>(static_cast<unsigned>(plane_index)) << 20)
-                        ^ static_cast<long long>(static_cast<unsigned>(plot_index));
-    Entry& e = entries_[key];
+    Entry& e = entries_[{axes_index, plane_index, plot_index}];
 
     const bool usable = data_generation != 0
                      && e.generation == data_generation

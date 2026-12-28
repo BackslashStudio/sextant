@@ -356,7 +356,7 @@ namespace lt {
         fs.axes[0].slot = {1, 2, 1};
         RenderSnapshot3D r3;
         r3.title = "3D";
-        fs.axes.push_back({{1, 2, 2}, std::move(r3)});
+        fs.axes.push_back({{1, 2, 2, 0, 2}, std::move(r3)});
 
         const FigureLayout lay = compute_figure_layout(fs, 800, 400);
         check(lay.cells.size() == 2, "3D: a mixed grid lays out both cells");

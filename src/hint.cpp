@@ -732,13 +732,13 @@ CellLayers cell_layers(const FigureAxesSnapshot& fa, const AxesLayout& cell) {
     if (!s) return l;
     l.snaps.push_back(s);
     l.trs.push_back(&cell.tr);
-    l.keys.push_back(fa.slot.index);
+    l.keys.push_back(fa.slot.cell_id);
     l.layers.push_back(0);
     for (const AxesLayout::Twin& t : cell.twins)
-        if (const RenderSnapshot* ts = fa.layer2d(t.layer)) {
+        if (const RenderSnapshot* ts = fa.layer2d(t.layer); ts && fa.slot.key(t.layer) == cell.slot.key(t.layer)) {
             l.snaps.push_back(ts);
             l.trs.push_back(&t.tr);
-            l.keys.push_back(axes_key(fa.slot.index, t.layer));
+            l.keys.push_back(fa.slot.key(t.layer));
             l.layers.push_back(t.layer);
         }
     return l;

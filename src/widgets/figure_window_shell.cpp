@@ -136,7 +136,7 @@ void draw_menu_bar(FigureContext& fig, FigureWindowState& st) {
             int layer = fig.selection.layer;
             ImGui::SetNextItemWidth(90.0f);
             if (layer_selector("##layersel", *fa, layer))
-                fig.selection.select_layer(layer);
+                fig.selection.select_layer(layer, layer ? fa->slot.key(layer) : 0);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("The axes of this subplot the panels edit: its own (Host)\n"
                                   "or a twin. Navigate moves them all.");

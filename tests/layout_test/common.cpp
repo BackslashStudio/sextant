@@ -30,7 +30,7 @@ namespace lt {
             lp.x = sextant::CowVec<double>(std::move(xs));
             lp.y = sextant::CowVec<double>(std::move(ys));
             rs.lines.push_back(std::move(lp));
-            fs.axes.push_back({{rows, cols, i}, std::move(rs)});
+            fs.axes.push_back({{rows, cols, i, 0, i}, std::move(rs)});
         }
         return fs;
     }

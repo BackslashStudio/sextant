@@ -41,13 +41,13 @@ namespace lt {
         // Slot 1: a 2D line with a twinx; slot 2: a 3D axes. All automatic.
         FigureSnapshot twin_and_box() {
             FigureSnapshot fs = one_line_snapshot({0.0, 1.0, 2.0}, {0.0, 1.0, 4.0});
-            fs.axes[0].slot = AxesSlot{1, 2, 1};
+            fs.axes[0].slot = AxesSlot{1, 2, 1, 0, 1, -2};
             RenderSnapshot twin = *fs.axes[0].snap2d();
             fs.axes[0].twins.push_back({kLayerTwinX, std::move(twin)});
             RenderSnapshot3D r;
             r.camera.azimuth = 10.0;
             r.default_camera = r.camera;
-            fs.axes.push_back({AxesSlot{1, 2, 2}, std::move(r)});
+            fs.axes.push_back({AxesSlot{1, 2, 2, 0, 2}, std::move(r)});
             fs.generation = fs.data_generation = 1;
             return fs;
         }
@@ -178,7 +178,7 @@ namespace lt {
         FigureWindowState st;
         FigureContext ctx = panel_ctx(fs, box, st);
         NavHistory& h = st.plot.nav;
-        const int twin = axes_key(1, kLayerTwinX);
+        const int twin = fs.axes[0].slot.twin_x;
         const auto lim = [&](int key) { return fs.find2d(key); };
 
         // ---- Home, then a pan and Back.
