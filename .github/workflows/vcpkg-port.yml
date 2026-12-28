@@ -103,10 +103,41 @@ jobs:
           } > overlay/sextant/portfile.cmake
           head -5 overlay/sextant/portfile.cmake
 
+      # Share only completed source archives across triplets. vcpkg checks
+      # their SHA512 on reuse; tools, partial downloads and builds stay local.
+      - name: Cache vcpkg source downloads
+        uses: actions/cache@v6
+        with:
+          path: |
+            vcpkg/downloads/freetype-freetype-*.tar.gz
+            vcpkg/downloads/pnggroup-libpng-*.tar.gz
+            vcpkg/downloads/madler-zlib-*.tar.gz
+            vcpkg/downloads/glfw-glfw-*.tar.gz
+          key: vcpkg-sources-v1-${{ hashFiles('registry/ports/sextant/portfile.cmake', 'registry/ports/sextant/vcpkg.json', 'vcpkg/ports/freetype/portfile.cmake', 'vcpkg/ports/libpng/portfile.cmake', 'vcpkg/ports/zlib/portfile.cmake') }}
+          restore-keys: vcpkg-sources-v1-
+
       - name: Install the port
         run: |
-          ./vcpkg/vcpkg install "sextant:${{ matrix.triplet }}" --classic \
-            --overlay-ports=overlay --x-install-root=installed
+          set -o pipefail
+          log="$RUNNER_TEMP/vcpkg-install.log"
+          for delay in 10 30 0; do
+            if ./vcpkg/vcpkg install "sextant:${{ matrix.triplet }}" --classic \
+              --overlay-ports=overlay --x-install-root=installed 2>&1 | tee "$log"; then
+              break
+            else
+              status=$?
+            fi
+            # A network warning alone must never retry a later build failure.
+            if [ "$delay" = 0 ] || ! grep -Fq 'Download failed, halting portfile' "$log" ||
+               grep -Eiq 'unexpected hash|hash mismatch' "$log" ||
+               ! grep -Eiq -e 'curl: \((6|7|18|28|52|55|56|92)\)' \
+                 -e 'timed out|connection reset|could not resolve host' \
+                 -e '(HTTP(/[0-9.]+)?|response code|status( code)?|returned error):? +(408|429|5[0-9][0-9])([^0-9]|$)' "$log"; then
+              exit "$status"
+            fi
+            echo "Transient download failure; retrying in $delay seconds"
+            sleep "$delay"
+          done
 
       - name: Upload build logs on failure
         if: failure()
