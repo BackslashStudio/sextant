@@ -2,6 +2,7 @@
 // journal, and the boundary drag. Part of sextant_layout_test; see
 // layout_test.h.
 #include "layout_test.h"
+#include "figure_impl.h"
 
 namespace lt {
     namespace {
@@ -142,6 +143,22 @@ namespace lt {
             return false;
         }; {
             auto fig = Figure::create({.width = 800, .height = 400});
+            fig->add_subplot(2, 2, 1);
+            const auto before = fig->size_for_frame(200, 150);
+            fig->set_subplot_gaps(24, 12);
+            check(throws([&] { fig->set_subplot_gaps(-1, 0); })
+                  && throws([&] { fig->set_subplot_gaps(99, std::nanf("")); }), "api: reject invalid gaps");
+            const auto after = fig->size_for_frame(200, 150);
+            check(after.width == before.width + 24 && after.height == before.height + 12,
+                  "api: pixel gaps change the inverse, invalid pairs leave both intact");
+            detail::CellAccess::set_spacing(*fig, 0.5f, 0.25f);
+            const auto relative = fig->size_for_frame(200, 150);
+            check(relative.width > after.width && relative.height > after.height, "api: relative gaps");
+            fig->set_subplot_gaps(0, 0);
+            const auto reset = fig->size_for_frame(200, 150);
+            check(reset.width == before.width && reset.height == before.height, "api: pixels replace relative gaps");
+        } {
+            auto fig = Figure::create({.width = 800, .height = 400});
             check(throws([&] { fig->set_col_ratios({1.0f, 0.0f}); })
                   && throws([&] { fig->set_col_ratios({std::nanf(""), 1.0f}); })
                   && throws([&] { fig->set_row_ratios({-2.0f}); }),
@@ -210,6 +227,46 @@ namespace lt {
     // explicit set.
     void test_grid_ratio_journal() {
         std::printf("\n[grid ratios: the journal]\n");
+
+        FigureSnapshot fs = grid_snapshot(2, 2);
+        fs.spacing = {0.25f, 0.5f};
+        FigureEdits panel, inverse;
+        panel.fig_seen = fs.stamps;
+        panel.col_gap = panel.row_gap = 30.0f;
+        ++fs.stamps.col_gap; // the column setter ran after the panel drew
+        auto apply = [&](const FigureEdits& edits, FigureEdits* inv) {
+            apply_figure_edits(edits, fs.stamps, fs.suptitle, fs.suptitle_opts, fs.margins,
+                               fs.background, fs.col_gap, fs.row_gap, inv, &fs.spacing);
+        };
+        apply(panel, &inverse);
+        check(fs.spacing.width == 0.25f && !fs.spacing.height && fs.row_gap == 30 && !inverse.col_gap,
+              "journal: pixel edits supersede relative spacing only on non-stale tracks");
+        apply(inverse, nullptr);
+        check(fs.spacing.height == 0.5f && fs.row_gap == 16, "journal: undo restores relative spacing");
+
+        auto fig = Figure::create();
+        fig->axes();
+        fig->set_subplot_gaps(20, 16);
+        detail::CellAccess::set_spacing(*fig, 0.25f, 0.5f);
+        auto& fi = detail::FigureAccess::impl(*fig);
+        fi.host_frame();
+        FigureEdits edit;
+        edit.col_gap = edit.row_gap = 30.0f;
+        auto undo = fi.apply_edits(edit);
+        fig->set_subplot_gaps(40, 50);
+        fi.apply_edits_and_publish(); // newer snapshot, old drawn frame
+        FigureEdits stale;
+        stale.col_gap = 60.0f;
+        stale.row_gap = 70.0f;
+        fi.edit_box.push(stale);
+        fi.apply_edits(undo);
+        auto frame = fi.host_frame();
+        fi.apply_edits_and_publish();
+        const auto restored = [](const FigureSnapshot& s) {
+            return s.col_gap == 20 && s.row_gap == 16 && s.spacing.width == 0.25f && s.spacing.height == 0.5f;
+        };
+        check(restored(*frame) && restored(*fi.host_frame()),
+              "journal: stale pending gaps cannot displace a newer undo");
 
         FigureEditBox box;
         box.update_figure([](FigureEdits& f) { f.col_ratios = std::vector<float>{1.0f, 2.0f}; });

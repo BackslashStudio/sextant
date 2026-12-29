@@ -1363,6 +1363,8 @@ use it, and a different shape throws. Asking again for the same cell or span
 returns what is there; any other request touching an occupied cell throws. A
 span is addressed afterwards by its first cell.
 
+Use `fig->set_subplot_gaps(col_gap, row_gap)` to change both gaps after creation.
+Both are finite, nonnegative logical pixel counts; zero removes the extra space.
 The gaps separate *whole subplots*, labels and titles included. The space each
 decoration needs is measured from its own text, so changing a font size moves the
 text and the room made for it together; there is nothing to tune.

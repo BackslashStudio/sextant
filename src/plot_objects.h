@@ -1247,14 +1247,21 @@ struct StyleStamps {
 
 // Figure-level: suptitle() -> suptitle (its text), set_suptitle_style() and
 // suptitle()'s font size -> suptitle_style, set_margins() -> margins,
-// set_background() -> background.
+// set_background() -> background, set_subplot_gaps() -> both gap stamps.
 struct FigureStamps {
     unsigned long long suptitle = 0, suptitle_style = 0, margins = 0, background = 0;
 
+    unsigned long long col_gap = 0, row_gap = 0;
+
     static constexpr FigureStamps any() {
         constexpr auto m = ~0ull;
-        return { m, m, m, m };
+        return { m, m, m, m, m, m };
     }
+};
+
+// Adapter spacing overrides pixels with fractions of the mean track size.
+struct GridSpacing {
+    std::optional<float> width, height;
 };
 
 // Axes::set_aspect(): y units drawn `ratio` times as long as x units, 0 = auto.
@@ -2133,6 +2140,7 @@ struct FigureSnapshot {
     // From FigureOptions::subplot_col_gap/row_gap; gaps between whole subplots.
     float col_gap = 20.0f;
     float row_gap = 20.0f;
+    GridSpacing spacing;
 
     // See FigureMargins.
     FigureMargins margins;

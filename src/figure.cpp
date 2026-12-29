@@ -201,6 +201,7 @@ FigureSnapshot Figure::Impl::build_figure_snapshot() const {
     fs.layout_generation = next_snapshot_generation();
     fs.col_gap = opts.subplot_col_gap;
     fs.row_gap = opts.subplot_row_gap;
+    fs.spacing = spacing;
     fs.margins       = opts.margins;
     fs.mathtext      = opts.mathtext;
     fs.math_font     = math_font;
@@ -246,7 +247,7 @@ void Figure::Impl::fold_ratios(const std::optional<std::vector<float>>& cols,
 
 void Figure::Impl::apply_figure_level(const FigureEdits& e) {
     apply_figure_edits(e, stamps, suptitle_text, suptitle_opts, opts.margins,
-                       opts.background, opts.subplot_col_gap, opts.subplot_row_gap);
+                       opts.background, opts.subplot_col_gap, opts.subplot_row_gap, nullptr, &spacing);
 }
 
 void Figure::Impl::apply_edits_and_publish() {
@@ -397,7 +398,7 @@ std::shared_ptr<FigureSnapshot> Figure::Impl::patched(const FigureSnapshot& prev
     // Figure-level edits, patched on the snapshot (also applied in
     // apply_edits_and_publish()) so they take effect without refresh().
     apply_figure_edits(edits, next->stamps, next->suptitle, next->suptitle_opts,
-                       next->margins, next->background, next->col_gap, next->row_gap, inv);
+                       next->margins, next->background, next->col_gap, next->row_gap, inv, &next->spacing);
     for (auto& a : next->axes) {
         const auto* edit = edits.find_cell_edit(a.slot.cell_id);
         if (!edit) continue;
@@ -1089,6 +1090,49 @@ SvgSaveReport Figure::savefig_svg_live(std::string_view path, const SvgExportOpt
 void Figure::set_margins(FigureMargins m) {
     d->opts.margins = m;
     d->stamps.margins = next_snapshot_generation();
+}
+
+static void check_gap(float gap) {
+    if (!std::isfinite(gap) || gap < 0.0f)
+        throw std::invalid_argument("subplot gaps must be finite and nonnegative");
+}
+
+void Figure::set_subplot_gaps(float col_gap, float row_gap) {
+    check_gap(col_gap);
+    check_gap(row_gap);
+    d->opts.subplot_col_gap = col_gap;
+    d->opts.subplot_row_gap = row_gap;
+    d->spacing = {};
+    d->stamps.col_gap = d->stamps.row_gap = next_snapshot_generation();
+}
+
+void detail::CellAccess::set_spacing(Figure& f, std::optional<float> width, std::optional<float> height) {
+    if (width) check_gap(*width);
+    if (height) check_gap(*height);
+    if (width) {
+        f.d->spacing.width = width;
+        f.d->stamps.col_gap = next_snapshot_generation();
+    }
+    if (height) {
+        f.d->spacing.height = height;
+        f.d->stamps.row_gap = next_snapshot_generation();
+    }
+}
+
+// Preflight a batch against actual occupancy, including axes added outside pyplot.
+std::shared_ptr<Axes> detail::CellAccess::check_subplot(Figure& f, int rows, int cols, int first, int last,
+                                                       std::string_view kind) {
+    if (auto* slot = f.d->find_or_reserve_slot("add_subplot", rows, cols, first, last)) {
+        if (kind != (slot->as3d() ? "3d" : slot->aspolar() ? "_polar" : ""))
+            throw std::invalid_argument("add_subplot: existing subplot has another projection");
+        if (slot->as2d()) return std::get<std::shared_ptr<Axes>>(slot->axes);
+    }
+    return {};
+}
+
+void detail::CellAccess::check_sharing(const Axes& ax, bool x, bool y) {
+    if (ax.d->aspect.datalim() && (x || ax.d->xshare) && (y || ax.d->yshare))
+        throw std::invalid_argument("add_subplot: Datalim needs an unshared axis");
 }
 
 void Figure::set_background(Color c) {

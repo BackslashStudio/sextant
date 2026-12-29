@@ -399,8 +399,6 @@ void sync_layout_from_snapshot(CosmeticState& c, const FigureSnapshot& fsnap) {
     if (c.layout_synced) return;
     c.margins_local = fsnap.margins;
     c.background_local = fsnap.background;
-    c.col_gap_local = fsnap.col_gap;
-    c.row_gap_local = fsnap.row_gap;
     c.layout_synced = true;
 }
 
@@ -501,9 +499,21 @@ void draw_suptitle_fields(CosmeticRefs& st, FigureEditBox& edit_box) {
 void draw_layout_fields(CosmeticRefs& st, const FigureSnapshot& fsnap,
                         FigureEditBox& edit_box, int idx) {
     auto push_margins = [&]{ edit_box.update_figure([&](FigureEdits& f){ f.margins = st.cosmetic.margins_local; }); };
-    auto push_gaps    = [&]{ edit_box.update_figure([&](FigureEdits& f){
-                                 f.col_gap = st.cosmetic.col_gap_local;
-                                 f.row_gap = st.cosmetic.row_gap_local; }); };
+    const auto gap_field = [&](bool column) {
+        const auto fraction = column ? fsnap.spacing.width : fsnap.spacing.height;
+        const float pixels = column ? fsnap.col_gap : fsnap.row_gap;
+        float value = fraction.value_or(pixels);
+        const char* format = column ? (fraction ? "wspace %.3f" : "col %.0f px")
+                                    : (fraction ? "hspace %.3f" : "row %.0f px");
+        ImGui::BeginDisabled((column ? fsnap.grid_cols : fsnap.grid_rows) <= 1);
+        if (drag_float(column ? "##gapc" : "##gapr", &value, 0.0f, 2000.0f, fraction ? 0.005f : 0.5f, format))
+            edit_box.update_figure([&](FigureEdits& f) {
+                (column ? f.col_gap : f.row_gap) = fraction ? pixels : value;
+                auto& relative = column ? f.spacing.width : f.spacing.height;
+                relative = fraction ? std::optional{value} : std::nullopt;
+            });
+        ImGui::EndDisabled();
+    };
 
     // Split rows: each value names its side; the row label carries the unit.
     if (begin_field_table("margins")) {
@@ -526,18 +536,16 @@ void draw_layout_fields(CosmeticRefs& st, const FigureSnapshot& fsnap,
         end_field_table();
     }
 
-    // Gaps only apply with more than one subplot.
-    ImGui::BeginDisabled(fsnap.axes.size() <= 1);
+    // A sparse grid can have gaps even when it contains just one axes.
     if (begin_field_table("gaps")) {
-        field_row("Gap px");
+        field_row("Gap");
         split_begin(2);
-        if (drag_float("##gapc", &st.cosmetic.col_gap_local, 0.0f, 2000.0f, 0.5f, "col %.0f")) push_gaps();
+        gap_field(true);
         split_next();
-        if (drag_float("##gapr", &st.cosmetic.row_gap_local, 0.0f, 2000.0f, 0.5f, "row %.0f")) push_gaps();
+        gap_field(false);
         split_end();
         end_field_table();
     }
-    ImGui::EndDisabled();
 
     // Grid weights, read from the snapshot every frame (they are journaled, so
     // no local copy is needed). Boundary drags edit the same values.

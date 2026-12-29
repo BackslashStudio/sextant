@@ -115,6 +115,7 @@ struct Figure::Impl {
     SuptitleOptions suptitle_opts;
     // Stamped by the figure-level setters (see FigureStamps).
     FigureStamps    stamps;
+    GridSpacing     spacing;
 
     // Grid weights from set_col/row_ratios() and dragged boundaries. Empty = equal.
     std::vector<float> col_ratios, row_ratios;

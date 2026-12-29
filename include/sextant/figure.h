@@ -221,12 +221,18 @@ namespace sextant {
         SvgSaveReport report;
     };
 
+    class Figure;
+
     // Internal (src/figure_impl.h): in-tree code that drives a Figure itself.
     namespace detail {
         struct FigureAccess;
         // Graph access for inset creation and adapter registry cleanup.
         struct CellAccess {
             static bool attached(const Axes&);
+            static void set_spacing(Figure&, std::optional<float> width, std::optional<float> height);
+            static std::shared_ptr<Axes> check_subplot(Figure&, int rows, int cols, int first, int last,
+                                                       std::string_view kind);
+            static void check_sharing(const Axes&, bool x, bool y);
             static std::vector<ObjectId> indicator_ids(const Axes&);
             static bool attached(const Axes3D&);
             static bool attached(const PolarAxes&);
@@ -442,6 +448,9 @@ namespace sextant {
 
         // Figure edge to subplot grid; see FigureMargins.
         void set_margins(FigureMargins margins);
+
+        // Space between whole cells, in logical pixels. Both must be finite and nonnegative.
+        void set_subplot_gaps(float col_gap, float row_gap);
 
         // The fill behind the whole figure; see FigureOptions::background.
         void set_background(Color color);

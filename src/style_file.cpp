@@ -855,6 +855,7 @@ struct FigLevel {
     Color background;
     FigureMargins margins;
     float col_gap = 20.0f, row_gap = 20.0f;
+    GridSpacing spacing;
     std::vector<float> col_ratios, row_ratios;
     std::string suptitle;
     SuptitleOptions suptitle_opts;
@@ -929,6 +930,8 @@ Node write_doc(const FigLevel& fl, GridShape g, const std::vector<C>& cells, boo
         put_section(f, "margins", fl.margins);
         put(f, "col_gap", fl.col_gap);
         put(f, "row_gap", fl.row_gap);
+        if (fl.spacing.width) put(f, "wspace", *fl.spacing.width);
+        if (fl.spacing.height) put(f, "hspace", *fl.spacing.height);
         if (fl.pick_radius) put(f, "pick_radius", *fl.pick_radius);
         put(f, "col_ratios", fl.col_ratios);
         put(f, "row_ratios", fl.row_ratios);
@@ -1082,8 +1085,20 @@ void read_doc(const Node& root, const FigLevel& cur, GridShape have, const std::
             f.set("suptitle", fe.suptitle);
             f.set("background", fe.background);
             f.section("margins", cur.margins, fe.margins);
-            f.set("col_gap", fe.col_gap);
-            f.set("row_gap", fe.row_gap);
+            const auto gap = [&](const char* pixels, const char* fraction, float current,
+                                 std::optional<float>& px, std::optional<float>& relative) {
+                const auto read = [&](const char* key, std::optional<float>& dst) {
+                    float value = 0;
+                    if (!f.leaf(key, value)) return;
+                    if (std::isfinite(value) && value >= 0.0f) dst = value;
+                    else is.add(f.sub(key) + ": must be finite and >= 0");
+                };
+                read(pixels, px);
+                read(fraction, relative);
+                if (relative && !px) px = current;
+            };
+            gap("col_gap", "wspace", cur.col_gap, fe.col_gap, fe.spacing.width);
+            gap("row_gap", "hspace", cur.row_gap, fe.row_gap, fe.spacing.height);
             float pr = 0;
             if (f.leaf("pick_radius", pr)) {
                 if (std::isfinite(pr) && pr >= 0.0f) fr.pick = pr;
@@ -1193,6 +1208,7 @@ FigLevel snap_level(const FigureSnapshot& s) {
     f.margins = s.margins;
     f.col_gap = s.col_gap;
     f.row_gap = s.row_gap;
+    f.spacing = s.spacing;
     f.col_ratios = s.col_ratios;
     f.row_ratios = s.row_ratios;
     f.suptitle = s.suptitle;
@@ -1265,6 +1281,7 @@ struct Figure::Impl::StyleFile {
         f.margins = d.opts.margins;
         f.col_gap = d.opts.subplot_col_gap;
         f.row_gap = d.opts.subplot_row_gap;
+        f.spacing = d.spacing;
         f.col_ratios = d.col_ratios;
         f.row_ratios = d.row_ratios;
         f.suptitle = d.suptitle_text;

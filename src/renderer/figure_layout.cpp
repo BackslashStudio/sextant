@@ -1246,8 +1246,17 @@ namespace sextant {
         }
         const auto& m = fsnap.margins;
         GridTracks t;
-        tracks_1d(fig_w, m.left, m.right, fsnap.col_gap, grid_weights(fsnap.col_ratios, cols), t.col_x, t.col_w);
-        tracks_1d(fig_h, suptitle_band + m.top, m.bottom, fsnap.row_gap, grid_weights(fsnap.row_ratios, rows),
+        // available = n * mean + (n - 1) * fraction * mean. Resolve here so
+        // window resize, exports, drag boundaries and the inverse all agree.
+        auto gap = [](float px, std::optional<float> fraction, float available, int n) {
+            if (!fraction || n == 1) return px;
+            const double f = *fraction;
+            return static_cast<float>(std::max(0.0f, available) * f / (n + (n - 1) * f));
+        };
+        const float xgap = gap(fsnap.col_gap, fsnap.spacing.width, fig_w - m.left - m.right, cols);
+        const float ygap = gap(fsnap.row_gap, fsnap.spacing.height, fig_h - suptitle_band - m.top - m.bottom, rows);
+        tracks_1d(fig_w, m.left, m.right, xgap, grid_weights(fsnap.col_ratios, cols), t.col_x, t.col_w);
+        tracks_1d(fig_h, suptitle_band + m.top, m.bottom, ygap, grid_weights(fsnap.row_ratios, rows),
                   t.row_y, t.row_h);
         return t;
     }

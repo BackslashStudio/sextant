@@ -633,6 +633,7 @@ struct FigureEdits {
     // Figure-level layout.
     std::optional<FigureMargins> margins;
     std::optional<float>         col_gap, row_gap;
+    GridSpacing                  spacing; // carried with each gap for undo
     std::optional<Color>         background;
 
     // Grid weights from dragging or the Layout fields; journaled, so a drag
@@ -2404,9 +2405,14 @@ inline void merge_figure_edits(FigureEdits& dst, const FigureEdits& src) {
     take_latest(dst.suptitle_opts, src.suptitle_opts, ds.suptitle_style, ss.suptitle_style);
     take_latest(dst.margins, src.margins, ds.margins, ss.margins);
     take_latest(dst.background, src.background, ds.background, ss.background);
-    // No setter writes the gaps after create(), so they need no stamp.
-    if (src.col_gap) dst.col_gap = src.col_gap;
-    if (src.row_gap) dst.row_gap = src.row_gap;
+    if (src.col_gap && (!dst.col_gap || ss.col_gap >= ds.col_gap)) {
+        dst.spacing.width = src.spacing.width;
+        take_latest(dst.col_gap, src.col_gap, ds.col_gap, ss.col_gap);
+    }
+    if (src.row_gap && (!dst.row_gap || ss.row_gap >= ds.row_gap)) {
+        dst.spacing.height = src.spacing.height;
+        take_latest(dst.row_gap, src.row_gap, ds.row_gap, ss.row_gap);
+    }
 }
 
 // Applies the figure-level fields to Figure::Impl's (or a FigureSnapshot's)
@@ -2417,7 +2423,7 @@ template <class Suptitle, class Opts, class Margins, class Background, class Gap
 void apply_figure_edits(const FigureEdits& e, const FigureStamps& have,
                         Suptitle& suptitle, Opts& suptitle_opts, Margins& margins,
                         Background& background, Gap& col_gap, Gap& row_gap,
-                        FigureEdits* inv = nullptr) {
+                        FigureEdits* inv = nullptr, GridSpacing* spacing = nullptr) {
     const FigureStamps& seen = e.fig_seen;
     auto put = [](auto& d, const auto& v, auto* old) {
         if (old) *old = d;
@@ -2431,8 +2437,16 @@ void apply_figure_edits(const FigureEdits& e, const FigureStamps& have,
         put(margins, e.margins, inv ? &inv->margins : nullptr);
     if (e.background && have.background <= seen.background)
         put(background, e.background, inv ? &inv->background : nullptr);
-    if (e.col_gap) put(col_gap, e.col_gap, inv ? &inv->col_gap : nullptr);
-    if (e.row_gap) put(row_gap, e.row_gap, inv ? &inv->row_gap : nullptr);
+    if (e.col_gap && have.col_gap <= seen.col_gap) {
+        put(col_gap, e.col_gap, inv ? &inv->col_gap : nullptr);
+        if (spacing && inv) inv->spacing.width = spacing->width;
+        if (spacing) spacing->width = e.spacing.width;
+    }
+    if (e.row_gap && have.row_gap <= seen.row_gap) {
+        put(row_gap, e.row_gap, inv ? &inv->row_gap : nullptr);
+        if (spacing && inv) inv->spacing.height = spacing->height;
+        if (spacing) spacing->height = e.spacing.height;
+    }
 }
 
 // True if a per-axes edit (or inverse) carries nothing at all.
@@ -2591,6 +2605,8 @@ inline void compose_inverse(FigureEdits& older, const FigureEdits& newer) {
     keep_older(older.suptitle_opts, newer.suptitle_opts);
     keep_older(older.margins, newer.margins);
     keep_older(older.background, newer.background);
+    if (!older.col_gap && newer.col_gap) older.spacing.width = newer.spacing.width;
+    if (!older.row_gap && newer.row_gap) older.spacing.height = newer.spacing.height;
     keep_older(older.col_gap, newer.col_gap);
     keep_older(older.row_gap, newer.row_gap);
     keep_older(older.col_ratios, newer.col_ratios);
