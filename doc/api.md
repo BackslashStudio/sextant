@@ -26,7 +26,7 @@ own page, **[3d.md](3d.md)**; every option struct and enum is tabulated in
 - [Titles, legends, colorbars and ticks](#titles-legends-colorbars-and-ticks)
 - [Scales, shared and twin axes](#scales-shared-and-twin-axes): [log and symlog](#log-and-symlog-axes) ·
   [tick formats and minor ticks](#tick-formats-and-minor-ticks) · [shared axes](#shared-axes) ·
-  [twin axes](#twin-axes) · [equal aspect](#equal-aspect)
+  [twin axes](#twin-axes) · [secondary axes](#secondary-axes) · [equal aspect](#equal-aspect)
 - [Styling](#styling)
 - [Layout](#layout): [subplots and spans](#subplots-and-spans) · [a 3D cell](#a-3d-cell-in-the-same-grid) ·
   [sizing a figure](#sizing-a-figure)
@@ -1317,6 +1317,41 @@ axis can take its series' colour; its other spines are ignored. Events
 report the twin's coordinate as `Event::y2data` (`x2data` for a `twiny()`), and a
 pick names whose object it found in `Event::pick_twin`. In the window, a menu-bar
 selector next to the subplot selector picks which layer the panels edit.
+
+### Secondary axes
+
+For a second unit system on the same data, attach a conversion rather than a
+second plotting layer. A `SecondaryAxis` is not an `Axes`. It stores the conversion;
+it does not yet draw ticks or labels.
+
+```cpp
+auto top = host->secondary_xaxis(AxisTransform::affine(1.8, 32)); // °C to °F
+auto freezing = top->transform().inverse(32);                    // 0 °C
+auto right = host->secondary_yaxis(AxisTransform::table({0, 2, 6}, {10, 6, -6}));
+auto reading = right->transform().forward(4);                    // 0
+right->remove();
+```
+
+`forward()` takes primary units and `inverse()` takes secondary units. Both return
+`std::optional<double>`: non-finite inputs, overflow, division by zero, reciprocal underflow to zero and values
+outside a table's closed domain give `std::nullopt`.
+
+- `affine(a, b)` computes `a*x + b`; `reciprocal(k)` computes `k/x`.
+- `table(x, y)` owns the samples and interpolates linearly in both directions.
+  Supply equal lengths of at least two, strictly increasing `x` and strictly
+  increasing or strictly decreasing `y`.
+- All parameters and samples must be finite, and `a` and `k` must be nonzero.
+  Invalid construction throws `std::invalid_argument`.
+
+Cartesian hosts, including free cells and insets, have one top (`secondary_xaxis`)
+slot and one right (`secondary_yaxis`) slot. A `twiny()` needs the top and a
+`twinx()` needs the right. A same-edge conflict in either order, or asking a twin
+for a secondary axis, throws `std::invalid_argument`.
+
+Repeating the call updates the same shared handle. `remove()` returns `true` once.
+Removing the host, destroying it or calling its `cla()` also detaches the handle:
+`attached()` becomes false, `transform()` stays readable, and `remove()` returns
+false even if the edge has since been reused.
 
 ### Equal aspect
 

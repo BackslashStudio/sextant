@@ -21,6 +21,52 @@ namespace sextant {
         };
     }
 
+    // Owned conversion from primary to secondary units. Invalid parameters
+    // throw std::invalid_argument; undefined conversions return std::nullopt.
+    class SEXTANT_API AxisTransform {
+    public:
+        AxisTransform(const AxisTransform&) = default;
+        AxisTransform(AxisTransform&&) noexcept = default;
+        AxisTransform& operator=(AxisTransform&&) noexcept = default;
+        AxisTransform& operator=(const AxisTransform& other) {
+            // Copy both sample arrays before replacing either one.
+            if (this != &other) *this = AxisTransform(other);
+            return *this;
+        }
+
+        static AxisTransform affine(double a, double b); // a*x + b, a != 0
+        static AxisTransform reciprocal(double k);       // k/x, k != 0
+        // Strictly increasing x, strictly increasing or decreasing y. Linear
+        // between samples in either direction, never extrapolated.
+        static AxisTransform table(std::vector<double> x, std::vector<double> y);
+
+        std::optional<double> forward(double x) const;
+        std::optional<double> inverse(double y) const;
+
+    private:
+        enum class Kind { Affine, Reciprocal, Table };
+        AxisTransform(Kind kind, double a, double b) : kind_(kind), a_(a), b_(b) {}
+        Kind kind_;
+        double a_, b_;
+        std::vector<double> x_, y_;
+    };
+
+    // A conversion on one edge of a Cartesian host, not a plotting layer.
+    class SEXTANT_API SecondaryAxis {
+    public:
+        SecondaryAxis(const SecondaryAxis&) = delete;
+        SecondaryAxis& operator=(const SecondaryAxis&) = delete;
+        const AxisTransform& transform() const { return transform_; }
+        bool attached() const { return slot_ != nullptr; }
+        bool remove(); // false if already detached; the conversion stays readable
+
+    private:
+        friend class Axes;
+        SecondaryAxis(std::shared_ptr<SecondaryAxis>& slot, AxisTransform transform);
+        std::shared_ptr<SecondaryAxis>* slot_; // cleared before the host drops its handle
+        AxisTransform transform_;
+    };
+
     // Part of its Figure's object graph: any thread, one call at a time per graph,
     // window open or not (see Figure).
     class SEXTANT_API Axes {
@@ -407,6 +453,12 @@ namespace sextant {
         // xaxis_y or origin_y hold), its x title above it. set_axes_style()
         // keeps the twin's top spine instead of the right one.
         std::shared_ptr<Axes> twiny();
+
+        // Top (x) or right (y). Repeating replaces the transform on the same
+        // handle. A twin host layer or a twin occupying that edge in either
+        // creation order throws std::invalid_argument. cla() detaches both.
+        std::shared_ptr<SecondaryAxis> secondary_xaxis(AxisTransform transform);
+        std::shared_ptr<SecondaryAxis> secondary_yaxis(AxisTransform transform);
 
         // Draw one y unit `ratio` times as long as one x unit on screen (1 =
         // equal, a circle stays round), as matplotlib's set_aspect(); 0 = auto,

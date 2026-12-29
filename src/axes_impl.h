@@ -129,6 +129,9 @@ struct Axes::Impl {
     Impl* host = nullptr;
     int layer = 0;
     std::shared_ptr<Axes> twin_x, twin_y;
+    std::shared_ptr<SecondaryAxis> secondary_x, secondary_y;
+    std::shared_ptr<SecondaryAxis> make_secondary(bool x, AxisTransform transform);
+    void clear_secondary();
     Impl& cell() { return host ? *host : *this; }
     const Impl& cell() const { return host ? *host : *this; }
     // twinx() (x = true) / twiny().

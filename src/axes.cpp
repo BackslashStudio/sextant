@@ -41,6 +41,7 @@ Axes& Axes::set_cell_zorder(int zorder) {
 }
 int detail::EventLayers::key(const Axes& ax) { return ax.d->twin_key; }
 Axes::~Axes() {
+    d->clear_secondary();
     d->leave_groups();
     // A twin the caller still holds outlives its host as a plain axes.
     for (auto* t : {&d->twin_x, &d->twin_y})
@@ -106,6 +107,7 @@ void Axes::Impl::leave_groups() {
 }
 
 void Axes::Impl::detach() {
+    clear_secondary();
     indicators.clear();
     // A retained twin becomes a standalone axes. Neither its setters nor
     // cla() may reach the old host, even through the shared color cycle.
@@ -189,6 +191,8 @@ void Axes::Impl::twin_defaults() {
 std::shared_ptr<Axes> Axes::Impl::make_twin(bool x, const char* who) {
     if (host)
         throw std::invalid_argument(std::string(who) + ": this axes is a twin; twin its host instead");
+    if (x ? secondary_y : secondary_x)
+        throw std::invalid_argument(std::string(who) + ": a secondary axis already occupies this edge");
     std::shared_ptr<Axes>& slot = x ? twin_x : twin_y;
     if (slot) return slot;
     auto t = std::shared_ptr<Axes>(new Axes());
@@ -1313,6 +1317,7 @@ Axes& Axes::cla() {
     auto cycle = std::move(d->cycle);
     Impl* host = d->host;
     const int layer = d->layer;
+    d->clear_secondary();
     *d = Impl{};
     d->mathtext = mathtext;
     d->owner = owner;

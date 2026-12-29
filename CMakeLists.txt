@@ -399,6 +399,7 @@ set(SEXTANT_SOURCES
     src/text_metrics.cpp
     src/rich_text.cpp
     src/axes.cpp
+    src/secondary_axis.cpp
     src/derived.cpp
     src/axes3d.cpp
     src/plane2d.cpp
@@ -916,6 +917,7 @@ if(SEXTANT_BUILD_TESTS)
             tests/layout_test/axis_options.cpp
             tests/layout_test/share.cpp
             tests/layout_test/twin.cpp
+            tests/layout_test/secondary_axis.cpp
             tests/layout_test/tick_style.cpp
             tests/layout_test/aspect.cpp
             tests/layout_test/axis_off.cpp

@@ -253,6 +253,7 @@ namespace {
         {"axis_options", test_axis_options},
         {"share", test_share},
         {"twin", test_twin},
+        {"secondary_axis", test_secondary_axis},
         {"cell_identity", test_cell_identity},
         {"tick_style", test_tick_style},
         {"spines", test_spines},
