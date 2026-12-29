@@ -235,6 +235,7 @@ namespace lt {
 
     void test_legend_anchors();
     void test_legend_layout();
+    void test_figure_decorations();
 
     void test_colorbar_anchors();
 

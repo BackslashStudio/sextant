@@ -569,6 +569,14 @@ void objects_read(const Node& n, const Vec& cur, std::vector<Edit>& out, Issues&
         e.plot_index = static_cast<int>(i);
         e.opts = fresh;
         e.revision = revision;
+        if constexpr (std::is_same_v<O, TextOptions>) {
+            if (const auto* z = fields->find("zorder")) {
+                int value = 0;
+                std::string error;
+                e.revision.rejected_order = !(z->is_scalar() && !z->quoted && dt::parse_zorder(z->text, value))
+                                         && !dt::decode_leaf(*z, value, error);
+            }
+        }
         out.push_back(std::move(e));
     }
 }
@@ -902,6 +910,8 @@ struct FigLevel {
     std::string suptitle;
     SuptitleOptions suptitle_opts;
     FigureLegend legend;
+    const std::vector<FigureTextPlot>* texts = nullptr;
+    bool snapshot = false;
     // Only the live figure knows these (the window's size is the window's).
     std::optional<std::pair<int, int>> size;
     std::optional<float> pick_radius;
@@ -981,6 +991,7 @@ Node write_doc(const FigLevel& fl, GridShape g, const std::vector<C>& cells, boo
         put_section(f, "suptitle_style", fl.suptitle_opts);
         put(f, "legend", fl.legend.enabled);
         put_legend(f, fl.legend.opts, state);
+        if (!fl.texts->empty()) f.add("text", objects_node(*fl.texts));
         root.add("figure", std::move(f));
     }
 
@@ -1160,6 +1171,11 @@ void read_doc(const Node& root, const FigLevel& cur, GridShape have, const std::
             ratios("col_ratios", have.cols, fe.col_ratios);
             ratios("row_ratios", have.rows, fe.row_ratios);
             f.section("suptitle_style", cur.suptitle_opts, fe.suptitle_opts);
+            if (const Node* n = f.at("text")) {
+                objects_read(*n, *cur.texts, fe.texts, is, f.sub("text"),
+                             {next_snapshot_generation(), cur.snapshot});
+                for (auto& e : fe.texts) e.id = (*cur.texts)[e.plot_index].id;
+            }
             std::optional<bool> enabled;
             std::optional<LegendOptions> legend;
             f.set("legend", enabled);
@@ -1265,6 +1281,8 @@ FigLevel snap_level(const FigureSnapshot& s) {
     f.suptitle = s.suptitle;
     f.suptitle_opts = s.suptitle_opts;
     f.legend = s.legend;
+    f.texts = &s.texts;
+    f.snapshot = true;
     return f;
 }
 
@@ -1339,6 +1357,7 @@ struct Figure::Impl::StyleFile {
         f.suptitle = d.suptitle_text;
         f.suptitle_opts = d.suptitle_opts;
         f.legend = d.legend;
+        f.texts = &d.texts;
         f.size = std::pair{d.opts.width, d.opts.height};
         f.pick_radius = d.opts.pick_radius;
         return f;

@@ -919,7 +919,8 @@ One coordinate of a position, for `text()`, `annotate()`, the shapes and the slo
 
 ### TextOptions
 
-Passed to `text()`, `annotate()` and the `Axes3D` ones.
+Passed to `text()`, `annotate()` and the `Axes3D` ones, and to `Figure::text()` and
+`Figure::set_text_options()`. Figure text always clips at the canvas, regardless of `clip_to_frame`.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -938,7 +939,7 @@ Passed to `text()`, `annotate()` and the `Axes3D` ones.
 | `pad` | `float` | `4` | Box margin around the text |
 | `clip_to_frame` | `bool` | `false` | Cut at the plot frame; by default a text whose data position leaves the view is hidden whole |
 | `parse_math` | `bool` | `true` | Draw `$...$` as math (only when the figure's `mathtext` is on too) |
-| `zorder` | `int` | `0` | `Axes3D` texts only: a higher one draws over a lower one. Texts always draw over the scene |
+| `zorder` | `int` | `0` | `Figure` and `Axes3D` texts: a higher one draws over a lower one in the same text layer |
 
 ### ArrowOptions
 

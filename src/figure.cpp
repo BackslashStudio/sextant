@@ -213,6 +213,7 @@ FigureSnapshot Figure::Impl::build_figure_snapshot() const {
     fs.suptitle      = suptitle_text;
     fs.suptitle_opts = suptitle_opts;
     fs.legend = legend;
+    fs.texts = texts;
     fs.stamps        = stamps;
     fs.axes.reserve(slots.size());
     for (const auto& s : slots) {
@@ -249,7 +250,7 @@ void Figure::Impl::fold_ratios(const std::optional<std::vector<float>>& cols,
 
 void Figure::Impl::apply_figure_level(const FigureEdits& e) {
     apply_figure_edits(e, stamps, suptitle_text, suptitle_opts, opts.margins,
-                       opts.background, opts.subplot_col_gap, opts.subplot_row_gap, nullptr, &spacing, &legend);
+                       opts.background, opts.subplot_col_gap, opts.subplot_row_gap, nullptr, &spacing, &legend, &texts);
 }
 
 void Figure::Impl::apply_edits_and_publish() {
@@ -400,7 +401,8 @@ std::shared_ptr<FigureSnapshot> Figure::Impl::patched(const FigureSnapshot& prev
     // Figure-level edits, patched on the snapshot (also applied in
     // apply_edits_and_publish()) so they take effect without refresh().
     apply_figure_edits(edits, next->stamps, next->suptitle, next->suptitle_opts,
-                       next->margins, next->background, next->col_gap, next->row_gap, inv, &next->spacing, &next->legend);
+                       next->margins, next->background, next->col_gap, next->row_gap, inv, &next->spacing,
+                       &next->legend, &next->texts);
     for (auto& a : next->axes) {
         const auto* edit = edits.find_cell_edit(a.slot.cell_id);
         if (!edit) continue;
@@ -458,6 +460,27 @@ void Figure::Impl::ensure_host_snapshot() {
             }
         }
         if (i == slots.size()) {
+            // Retain journal cosmetics on surviving IDs, including when
+            // removing an earlier text shifts their indices.
+            if (texts.size() != snap->texts.size() || !std::ranges::equal(texts, snap->texts,
+                    [](const auto& a, const auto& b) {
+                        return a.id == b.id && a.data_stamp == b.data_stamp && a.opts_stamp <= b.opts_stamp
+                            && a.visible_stamp == b.visible_stamp && a.zorder_stamp == b.zorder_stamp;
+                    })) {
+                if (!moved) moved = std::make_shared<FigureSnapshot>(*snap);
+                moved->texts = texts;
+                for (auto& t : moved->texts) {
+                    const auto old = std::ranges::find(snap->texts, t.id, &FigureTextPlot::id);
+                    if (old == snap->texts.end() || t.opts_stamp > old->opts_stamp) continue;
+                    auto appearance = old->opts;
+                    if (t.visible_stamp > old->visible_stamp) appearance.visible = t.opts.visible;
+                    if (t.zorder_stamp > old->zorder_stamp) appearance.zorder = t.opts.zorder;
+                    t.opts = appearance;
+                    t.opts_stamp = old->opts_stamp;
+                    t.refresh_stamp = old->refresh_stamp;
+                    t.order_import = old->order_import;
+                }
+            }
             // Placement and stacking reuse cached measurements and data. Do
             // not drain the edit box: begin_panel_frame captures the inverse.
             if (moved) {
@@ -831,6 +854,8 @@ void Figure::clear() {
     d->apply_figure_level(journal);
     d->apply_figure_level(pending);
     remove_legend();
+    d->texts.clear();
+    d->last_object = 0;
     d->suptitle_text.clear();
     d->suptitle_opts = {};
     if (d->snapshot_box.load()) d->apply_edits_and_publish();
@@ -1317,6 +1342,101 @@ void Figure::legend(LegendOptions opts) {
 void Figure::remove_legend() {
     d->legend = {};
     d->stamps.legend = next_snapshot_generation();
+}
+
+ObjectId Figure::last_object() const { return d->last_object; }
+
+std::optional<std::size_t> Figure::text_index(ObjectId id) const {
+    const auto it = std::ranges::find(d->texts, id, &FigureTextPlot::id);
+    if (it == d->texts.end()) return std::nullopt;
+    return static_cast<std::size_t>(it - d->texts.begin());
+}
+
+bool Figure::remove(ObjectId id) {
+    if (const auto i = text_index(id)) {
+        d->texts.erase(d->texts.begin() + static_cast<std::ptrdiff_t>(*i));
+        return true;
+    }
+    object_remove::warn_missing("Figure::remove", "object", id);
+    return false;
+}
+
+bool Figure::set_zorder(ObjectId id, int z) {
+    if (const auto i = text_index(id)) {
+        auto& t = d->texts[*i];
+        t.opts.zorder = z;
+        t.zorder_stamp = next_snapshot_generation();
+        return true;
+    }
+    object_remove::warn_missing("Figure::set_zorder", "object", id);
+    return false;
+}
+
+std::optional<int> Figure::zorder(ObjectId id) const {
+    if (const auto i = text_index(id)) return d->texts[*i].opts.zorder;
+    object_remove::warn_missing("Figure::zorder", "object", id);
+    return std::nullopt;
+}
+
+static FigureTextData figure_text_data(std::string_view text, double x, double y, bool math) {
+    if (!std::isfinite(x) || !std::isfinite(y))
+        throw std::invalid_argument("Figure text requires finite figure fractions");
+    warn_math(math, "Figure::text", text);
+    return {std::string(text), x, y};
+}
+
+Figure& Figure::text(double x, double y, std::string_view text, const TextOptions& opts) {
+    auto data = figure_text_data(text, x, y, d->opts.mathtext && opts.parse_math);
+    d->texts.push_back({next_object_id(), std::move(data), opts});
+    d->last_object = d->texts.back().id;
+    return *this;
+}
+
+std::size_t Figure::text_count() const { return d->texts.size(); }
+
+std::vector<detail::CellAccess::TextOrder> detail::CellAccess::text_orders(const Figure& f) {
+    std::vector<TextOrder> orders;
+    orders.reserve(f.d->texts.size());
+    for (const auto& t : f.d->texts) orders.emplace_back(t.id, t.opts.zorder, t.order_import);
+    return orders;
+}
+
+FigureTextData Figure::text_data(std::size_t i) const {
+    return read_back::at(d->texts, i, "Figure::text_data").data;
+}
+
+Figure& Figure::set_text_data(std::size_t i, const FigureTextData& data) {
+    return set_text_data(i, data.text, data.x, data.y);
+}
+
+Figure& Figure::set_text_data(std::size_t i, std::string_view text, double x, double y) {
+    auto& t = read_back::at(d->texts, i, "Figure::set_text_data");
+    t.data = figure_text_data(text, x, y, d->opts.mathtext && t.opts.parse_math);
+    t.data_stamp = next_snapshot_generation();
+    return *this;
+}
+
+TextOptions Figure::text_options(std::size_t i) const {
+    return read_back::at(d->texts, i, "Figure::text_options").opts;
+}
+
+Figure& Figure::set_text_options(std::size_t i, const TextOptions& opts) {
+    auto& t = read_back::at(d->texts, i, "Figure::set_text_options");
+    if (!t.opts.parse_math && opts.parse_math) warn_math(d->opts.mathtext, "Figure::set_text_options", t.data.text);
+    t.opts = opts;
+    t.opts_stamp = next_snapshot_generation();
+    return *this;
+}
+
+Figure& Figure::set_text_visible(std::size_t i, bool visible) {
+    auto& t = read_back::at(d->texts, i, "Figure::set_text_visible");
+    t.opts.visible = visible;
+    t.visible_stamp = next_snapshot_generation();
+    return *this;
+}
+
+bool Figure::text_visible(std::size_t i) const {
+    return read_back::at(d->texts, i, "Figure::text_visible").opts.visible;
 }
 
 void Figure::suptitle(std::string_view text, float fontsize) {

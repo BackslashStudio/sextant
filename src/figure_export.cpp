@@ -326,6 +326,7 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
     fd.background    = fsnap.background;
     fd.suptitle      = fsnap.suptitle;
     fd.suptitle_opts = fsnap.suptitle_opts;
+    fd.texts = plan_figure_texts(fsnap.texts, width, height);
     fd.figure_legend = layout.figure_legend;
     fd.legend_opts = fsnap.legend.opts;
     fd.axes.reserve(fsnap.axes.size());

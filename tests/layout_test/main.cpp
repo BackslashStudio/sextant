@@ -51,6 +51,7 @@ namespace {
         {"placement", test_extended_frame},
         {"placement", test_legend_anchors},
         {"legend_layout", test_legend_layout},
+        {"figure_decorations", test_figure_decorations},
         {"placement", test_colorbar_anchors},
         {"placement", test_placement_grid},
         {"placement", test_frame_size_round_trip_anchors},

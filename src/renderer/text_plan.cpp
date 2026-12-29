@@ -266,6 +266,26 @@ TextDraw plan_tick_label(const std::string& label, const std::string& font_path,
     return d;
 }
 
+std::vector<TextDraw> plan_figure_texts(const std::vector<FigureTextPlot>& texts, int width, int height) {
+    std::vector<std::size_t> ordered;
+    for (std::size_t i = 0; i < texts.size(); ++i)
+        if (texts[i].opts.visible) ordered.push_back(i);
+    std::stable_sort(ordered.begin(), ordered.end(), [&](auto a, auto b) {
+        return texts[a].opts.zorder < texts[b].opts.zorder;
+    });
+    std::vector<TextDraw> out;
+    for (const auto i : ordered) {
+        const auto& t = texts[i];
+        const float x = static_cast<float>(t.data.x * width);
+        const float y = static_cast<float>((1.0 - t.data.y) * height);
+        if (!std::isfinite(x) || !std::isfinite(y)) continue;
+        TextDraw& d = out.emplace_back();
+        lay_out_block(t.data.text, t.opts, x, y, d);
+        d.clip = false; // the entire layer is clipped to the figure, not an axes
+    }
+    return out;
+}
+
 std::vector<TextDraw> plan_texts(const std::vector<TextPlot>& texts, const CoordTransform& tr,
                                  const PlotRect& frame) {
     std::vector<TextDraw> out;

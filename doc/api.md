@@ -1064,6 +1064,29 @@ fig->suptitle("Experiment 7");     // one title over the whole subplot grid
 "Title" names an axis or the whole axes; "label" is the text under an individual
 tick. `fontsize` is in pixels as drawn.
 
+**Figure text.** Place a note on the whole canvas, even without axes:
+
+```cpp
+fig->text(0.5, 0.1, "Trial 1\n$x^2$", {.ha = sextant::HAlign::Center, .rotation = 15});
+auto note = fig->last_object();
+if (auto i = fig->text_index(note)) {
+    sextant::FigureTextData data = fig->text_data(*i);
+    data.y = 0.2;
+    fig->set_text_data(*i, data);
+}
+```
+
+`x` and `y` are finite fractions from the bottom left. Notes follow a resize and clip at the
+figure edges. They take [TextOptions](reference.md#textoptions), not data coordinates or arrows.
+They affect neither limits nor legends. They draw above cells, below the suptitle and figure legend,
+in ascending `zorder` then creation order (`set_zorder(id, z)` and `zorder(id)`).
+
+`text_count()` includes hidden notes. `set_text_data(i, text, x, y)` keeps the ID and appearance;
+`text_options(i)` reads and `set_text_options(i, opts)` replaces all options. `set_text_visible(i, bool)` and `text_visible(i)`
+change and read visibility. `remove(id)` shifts later indices; `clear()` removes all notes and resets
+`last_object()` to zero. Style and State match existing notes in creation order and save only their
+appearance, never their strings or anchor coordinates.
+
 **Limits.** `set_xlim()` and `set_ylim()` pin the limits. `set_xlim_auto()`
 and `set_ylim_auto()` let either axis follow the data again, error bars included,
 without changing its scale or ticks. This also undoes a pan or zoom on that axis.

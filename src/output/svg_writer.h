@@ -106,6 +106,7 @@ namespace sextant {
         Color background = {0.93f, 0.93f, 0.93f, 1.0f};
         std::string suptitle;
         SuptitleOptions suptitle_opts;
+        std::vector<TextDraw> texts;
         CellLayout figure_legend;
         LegendOptions legend_opts;
         std::vector<SvgAxesData> axes;

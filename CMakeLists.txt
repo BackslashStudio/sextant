@@ -451,6 +451,11 @@ set(SEXTANT_SOURCES
     src/widgets/data_panel.cpp
 )
 
+if(MSVC)
+    # Debug builds instantiate the snapshot and edit paths for every object kind.
+    set_property(SOURCE src/figure.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()
+
 # Delaunay's error-free transforms and the histogram's bin edges need separately rounded intermediates.
 # MSVC defaults to /fp:precise without /fp:contract.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -858,6 +863,7 @@ if(SEXTANT_BUILD_TESTS)
             tests/layout_test/free_cells.cpp
             tests/layout_test/frame_size.cpp
             tests/layout_test/placement.cpp
+            tests/layout_test/figure_decorations.cpp
             tests/layout_test/stored_layout.cpp
             tests/layout_test/grid_ratios.cpp
             tests/layout_test/errorbar2d.cpp

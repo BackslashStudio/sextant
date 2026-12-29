@@ -114,6 +114,8 @@ struct Figure::Impl {
     std::string     suptitle_text;
     SuptitleOptions suptitle_opts;
     FigureLegend legend;
+    std::vector<FigureTextPlot> texts;
+    ObjectId last_object = 0;
     void check_legend(const LegendOptions& value) const;
     // Stamped by the figure-level setters (see FigureStamps).
     FigureStamps    stamps;
@@ -144,7 +146,7 @@ struct Figure::Impl {
     // Show/export supply a default axes only on a pristine figure. An
     // explicitly emptied figure must stay empty, even across a show().
     void ensure_any_axes() {
-        if (slots.empty() && next_cell_id == 1 && grid_epoch == 1)
+        if (slots.empty() && !last_object && next_cell_id == 1 && grid_epoch == 1)
             add_subplot_impl(1, 1, 1, 1);
     }
 

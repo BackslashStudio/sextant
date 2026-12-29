@@ -886,6 +886,15 @@ struct TextStyle {
     ArrowOptions arrow;
 };
 
+struct FigureTextPlot {
+    ObjectId id;
+    FigureTextData data;
+    TextOptions opts;
+    unsigned long long data_stamp = 0, order_import = 0;
+    unsigned long long opts_stamp = 0, refresh_stamp = 0;
+    unsigned long long visible_stamp = 0, zorder_stamp = 0;
+};
+
 struct TextPlot {
     TextContent content;
     TextStyle   opts;
@@ -2171,6 +2180,7 @@ struct FigureSnapshot {
     std::string suptitle;
     SuptitleOptions suptitle_opts;
     FigureLegend legend;
+    std::vector<FigureTextPlot> texts;
     FigureStamps stamps;
 };
 

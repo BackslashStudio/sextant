@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -229,6 +230,8 @@ namespace sextant {
         // Graph access for inset creation and adapter registry cleanup.
         struct CellAccess {
             static bool attached(const Axes&);
+            using TextOrder = std::tuple<ObjectId, int, unsigned long long>;
+            static std::vector<TextOrder> text_orders(const Figure&);
             // Adapter-only selection state, independent of saved cosmetics.
             static void reverse_legend(Axes&);
             static void reverse_legend(PolarAxes&);
@@ -332,7 +335,7 @@ namespace sextant {
         void remove_axes(const std::shared_ptr<Axes3D>& axes);
         void remove_axes(const std::shared_ptr<PolarAxes>& axes);
 
-        // Detach all axes and forget the grid, its weights, suptitle and legend.
+        // Detach all axes and forget the grid, its weights, figure objects, suptitle and legend.
         // Keep the window, size, appearance and event connections.
         void clear();
 
@@ -499,6 +502,27 @@ namespace sextant {
 
         // size_for_frame() followed by resize().
         void resize_to_frame(int frame_w, int frame_h, int slot_index = 1);
+
+        // Figure objects are independent of axes. The last creation id is 0
+        // before the first call and after clear(). Removal shifts later indices.
+        ObjectId last_object() const;
+        bool remove(ObjectId id);
+        bool set_zorder(ObjectId id, int zorder);
+        std::optional<int> zorder(ObjectId id) const;
+
+        // Fractions from the bottom left, clipped to the full figure. Drawn
+        // above cells in (zorder, id) order, below the suptitle and figure legend.
+        Figure& text(double x, double y, std::string_view text, const TextOptions& opts = {});
+        std::size_t text_count() const;
+        std::optional<std::size_t> text_index(ObjectId id) const;
+        FigureTextData text_data(std::size_t i) const;
+        Figure& set_text_data(std::size_t i, const FigureTextData& data);
+        Figure& set_text_data(std::size_t i, std::string_view text, double x, double y);
+        // Read a copy of the current appearance, or replace it in full.
+        TextOptions text_options(std::size_t i) const;
+        Figure& set_text_options(std::size_t i, const TextOptions& opts);
+        Figure& set_text_visible(std::size_t i, bool visible);
+        bool text_visible(std::size_t i) const;
 
         // fontsize is in pixels and stored in SuptitleOptions, so a later
         // set_suptitle_style() resets it.

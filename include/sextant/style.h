@@ -1229,7 +1229,7 @@ namespace sextant {
         // exported. Axes::set_text_visible() changes it after the call.
         bool visible = true;
 
-        // Axes3D only: higher draws over lower within the text overlay.
+        // Figure and Axes3D: higher draws over lower within the text overlay.
         int zorder = 0;
     };
 
@@ -1431,6 +1431,12 @@ namespace sextant {
         std::vector<double> values;
         std::vector<std::string> labels;
         std::vector<double> explode;
+    };
+
+    // Figure::text(): fractions of the full canvas, from the bottom left.
+    struct FigureTextData {
+        std::string text;
+        double x = 0.0, y = 0.0;
     };
 
     // Axes::text() and annotate(): the string and where it is. `arrow` is set

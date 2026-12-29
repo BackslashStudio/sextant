@@ -70,6 +70,8 @@ struct PlotRowEdit {
 struct AppearanceRevision {
     unsigned long long stamp = 0;
     bool refresh_only = false;
+    bool rejected_order = false;
+    unsigned long long inherited_order = 0;
 
     // Date an inverse when submitted, not when recorded. The snapshot and
     // journal use the same stamp.
@@ -630,6 +632,7 @@ struct FigureEdits {
     std::optional<std::string>     suptitle;
     std::optional<SuptitleOptions> suptitle_opts;
     std::optional<FigureLegend> legend;
+    std::vector<AxesEdit3D::ObjectEdit<TextOptions>> texts;
 
     // Figure-level layout.
     std::optional<FigureMargins> margins;
@@ -649,7 +652,7 @@ struct FigureEdits {
     // Must list every field above: a missing one is silently dropped when it
     // arrives without a per-axes edit.
     bool empty() const {
-        return per_axes.empty() && per_axes3d.empty() && cells.empty() && !legend && !suptitle && !suptitle_opts
+        return per_axes.empty() && per_axes3d.empty() && cells.empty() && texts.empty() && !legend && !suptitle && !suptitle_opts
                && !margins && !col_gap && !row_gap && !background
                && !col_ratios && !row_ratios;
     }
@@ -658,7 +661,7 @@ struct FigureEdits {
 // True if a drain holds only navigation (2D limits/ticks, 3D camera), which
 // leaves the stored layout alone. An allow-list: new fields count as changes.
 inline bool is_navigation_only(const FigureEdits& f) {
-    if (f.legend || f.suptitle || f.suptitle_opts || f.margins || f.col_gap || f.row_gap || f.background
+    if (!f.texts.empty() || f.legend || f.suptitle || f.suptitle_opts || f.margins || f.col_gap || f.row_gap || f.background
         || !f.cells.empty() || f.col_ratios || f.row_ratios)
         return false;
     for (const auto& [idx, e] : f.per_axes) {
@@ -1829,6 +1832,13 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
     // The program's `zorder`, likewise.
     std::optional<int> kept_z;
     if (p->zorder_stamp > zorder_seen) kept_z = zorder_field(p->opts);
+    if constexpr (requires { p->order_import; }) {
+        // A saved integer may equal the adapter rank it replaces, but no
+        // longer denotes the same float. Mark even those imports.
+        if (!kept_z && revision.inherited_order) p->order_import = revision.inherited_order;
+        else if (!kept_z && !revision.rejected_order)
+            p->order_import = revision.stamp ? revision.stamp : next_snapshot_generation();
+    }
     if constexpr (!requires { p->opts.hint_labels; }) {
         // A text, a reference line or span, a fill: nothing in its style is
         // data (a fill's mask moved out at the call). An unset `color` keeps
@@ -2109,6 +2119,23 @@ inline bool polar_relayouts(const AxesEdit& e, const RenderSnapshotPolar& s) {
     return false;
 }
 
+// Appearance-only edits shared by scene and figure objects.
+template <class Plots, class Edits>
+void apply_object_styles(Plots& plots, const Edits& edits, Edits* undo) {
+    for (const auto& oe : edits) {
+        if (!oe.opts) continue;
+        auto r = assign_plot_opts(plots, oe.plot_index, oe.id, *oe.opts, oe.visible_seen, oe.zorder_seen,
+                                  oe.opts_seen, oe.revision);
+        if (!r || !undo) continue;
+        auto u = oe;
+        u.revision = AppearanceRevision::inverse();
+        u.plot_index = r->index;
+        u.id = r->id;
+        u.opts = std::move(r->old);
+        edits_detail::prepend(undo, std::move(u));
+    }
+}
+
 // Apply a 3D edit to Axes3D::Impl (caller thread) or RenderSnapshot3D (render
 // thread); one template so both paths stay identical.
 template <typename T>
@@ -2148,18 +2175,7 @@ void apply_axes3d_edit(T& dst, const AxesEdit3D& e, AxesEdit3D* inv = nullptr,
 
     // The axes' own 3D objects; `hint_labels` is kept (it is data).
     auto objects = [](auto& plots, const auto& edits, auto* undo) {
-        for (const auto& oe : edits) {
-            if (!oe.opts) continue;
-            auto r = assign_plot_opts(plots, oe.plot_index, oe.id, *oe.opts, oe.visible_seen, oe.zorder_seen,
-                                      oe.opts_seen, oe.revision);
-            if (!r || !undo) continue;
-            auto u = oe;
-            u.revision = AppearanceRevision::inverse();
-            u.plot_index = r->index;
-            u.id = r->id;
-            u.opts = std::move(r->old);
-            edits_detail::prepend(undo, std::move(u));
-        }
+        apply_object_styles(plots, edits, undo);
     };
     objects(dst.bars3d, e.bars3d, inv ? &inv->bars3d : nullptr);
     objects(dst.surfaces, e.surfaces, inv ? &inv->surfaces : nullptr);
@@ -2405,6 +2421,31 @@ inline void merge_figure_edits(FigureEdits& dst, const FigureEdits& src) {
         if (!d.zorder || e.seen.zorder >= d.seen.zorder)
             take_latest(d.zorder, e.zorder, d.seen.zorder, e.seen.zorder);
     }
+    for (auto o : src.texts) {
+        if (!o.opts) continue;
+        // As for cells, a pending import may drain after a host undo.
+        // Keep exactly the fields the snapshot would have kept.
+        for (const auto& prior : dst.texts) {
+            if (prior.id != o.id || !prior.opts) continue;
+            if (prior.opts_seen > o.opts_seen) {
+                o.opts.reset();
+                break;
+            }
+            if (prior.visible_seen > o.visible_seen) {
+                o.visible_seen = prior.visible_seen;
+                o.opts->visible = prior.opts->visible;
+            }
+            if (prior.zorder_seen > o.zorder_seen ||
+                (o.revision.rejected_order && prior.zorder_seen == o.zorder_seen && prior.opts_seen == o.opts_seen)) {
+                o.zorder_seen = prior.zorder_seen;
+                o.opts->zorder = prior.opts->zorder;
+                o.revision.rejected_order = prior.revision.rejected_order;
+                o.revision.inherited_order = prior.revision.inherited_order ? prior.revision.inherited_order
+                    : prior.revision.rejected_order ? 0 : prior.revision.stamp;
+            }
+        }
+        if (o.opts) edits_detail::upsert(dst.texts, o, [](const auto& t) { return t.id; });
+    }
     FigureStamps& ds = dst.fig_seen;
     const FigureStamps& ss = src.fig_seen;
     if (!dst.legend || ss.legend >= ds.legend)
@@ -2432,7 +2473,8 @@ void apply_figure_edits(const FigureEdits& e, const FigureStamps& have,
                         Suptitle& suptitle, Opts& suptitle_opts, Margins& margins,
                         Background& background, Gap& col_gap, Gap& row_gap,
                         FigureEdits* inv = nullptr, GridSpacing* spacing = nullptr,
-                        FigureLegend* legend = nullptr) {
+                        FigureLegend* legend = nullptr, std::vector<FigureTextPlot>* texts = nullptr) {
+    if (texts) apply_object_styles(*texts, e.texts, inv ? &inv->texts : nullptr);
     const FigureStamps& seen = e.fig_seen;
     auto put = [](auto& d, const auto& v, auto* old) {
         if (old) *old = d;
@@ -2617,6 +2659,7 @@ inline void compose_inverse(FigureEdits& older, const FigureEdits& newer) {
         keep_older(d.rect, e.rect);
         keep_older(d.zorder, e.zorder);
     }
+    edits_detail::compose_entries(older.texts, newer.texts, [](const auto& t) { return t.id; });
     keep_older(older.legend, newer.legend);
     keep_older(older.suptitle, newer.suptitle);
     keep_older(older.suptitle_opts, newer.suptitle_opts);

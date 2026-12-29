@@ -2435,7 +2435,8 @@ std::string svg_document(const SvgFigureData& fd) {
         o << "  <rect width=\"" << fd.width << "\" height=\"" << fd.height
           << "\"" << background_fill(fd.background) << "/>\n";
 
-    if (has_free) {
+    const bool clip_canvas = has_free || !fd.texts.empty();
+    if (clip_canvas) {
         o << "  <defs><clipPath id=\"figureArea\"><rect width=\"" << fd.width
           << "\" height=\"" << fd.height << "\"/></clipPath></defs>\n"
           << "  <g clip-path=\"url(#figureArea)\">\n";
@@ -2444,7 +2445,8 @@ std::string svg_document(const SvgFigureData& fd) {
         return fd.axes[i].layout.slot;
     });
     for (auto i : order) emit_one_axes(o, fd, i);
-    if (has_free) o << "  </g>\n";
+    emit_texts(o, fd.texts, fd.axes.size());
+    if (clip_canvas) o << "  </g>\n";
 
     if (!fd.suptitle.empty()) {
         const auto& so  = fd.suptitle_opts;
