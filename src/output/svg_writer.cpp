@@ -2386,6 +2386,18 @@ static void emit_one_axes(std::ostringstream& o, const SvgFigureData& fd, std::s
     begin_decoration_clip(o, d, idx);
     for (const SvgAxesData* l : layers_of(d)) emit_titles(o, *l);
     end_decoration_clip(o, d);
+    for (const SvgAxesData* l : layers_of(d)) {
+        for (const auto& path : l->layout.indicator_paths) {
+            const auto& s = path.stroke;
+            const bool outline = path.x.size() > 2;
+            o << (outline ? "  <polygon" : "  <polyline")
+              << " fill=\"none\" stroke=\"" << rgb(s.color) << "\" stroke-opacity=\"" << s.color.a
+              << "\" stroke-width=\"" << s.linewidth << "\"" << dash_attr(s.linestyle) << " points=\"";
+            const auto count = path.x.size() - (outline ? 1 : 0); // polygon closes the last edge
+            for (std::size_t i = 0; i < count; ++i) o << path.x[i] << ',' << path.y[i] << ' ';
+            o << "\"/>\n";
+        }
+    }
     for (const SvgAxesData* l : layers_of(d)) emit_texts(o, l->texts, idx);
     begin_decoration_clip(o, d, idx);
     emit_legend(o, d, idx);

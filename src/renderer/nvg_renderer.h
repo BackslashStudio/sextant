@@ -73,6 +73,8 @@ public:
 
     void draw_titles(const CellLayout& cell, const RenderSnapshot& snap);
 
+    void draw_indicators(const CellLayout& cell, const PlotRect& canvas);
+
     // Texts from plan_texts()/plan_texts3d(): over the frame furniture, under
     // the legend and colorbar. `frame` is what clip_to_frame scissors to.
     void draw_texts(const std::vector<TextDraw>& texts, const PlotRect& frame,

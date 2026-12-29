@@ -1703,6 +1703,39 @@ namespace sextant {
             c.polar = std::move(pl);
         }
 
+        // Connect corresponding screen corners along the two outer tangents.
+        // For overlapping boxes without two tangents, use opposite corners.
+        void plan_indicator(CellLayout& parent, const InsetIndicator& p, const CellLayout& child) {
+            auto stroke = p.opts;
+            if (!stroke.visible || stroke.linestyle == LineStyle::None || !(stroke.linewidth > 0)) return;
+            stroke.color.a *= stroke.alpha;
+            const auto& tr = parent.tr;
+            const auto& b = p.bounds;
+            float l = tr.to_px(b ? b->left : child.tr.xmin);
+            float r = tr.to_px(b ? b->left + b->width : child.tr.xmax);
+            float t = tr.to_py(b ? b->bottom + b->height : child.tr.ymax);
+            float bot = tr.to_py(b ? b->bottom : child.tr.ymin);
+            // A pan can put the zoom box outside the parent's log domain.
+            if (!std::isfinite(l) || !std::isfinite(r) || !std::isfinite(t) || !std::isfinite(bot)) return;
+            if (l > r) std::swap(l, r);
+            if (t > bot) std::swap(t, bot);
+            auto& paths = parent.indicator_paths;
+            paths.push_back({{l, r, r, l, l}, {t, t, bot, bot, t}, stroke});
+            const auto& f = child.frame;
+            const float right = f.x + f.w, bottom = f.y + f.h;
+            const bool tl = (l < f.x) != (t < f.y), br = (r < right) != (bot < bottom);
+            const bool tright = (r < right) == (t < f.y), bl = (l < f.x) == (bot < bottom);
+            if (tl + br + tright + bl != 2) {
+                paths.push_back({{l, f.x}, {t, f.y}, stroke});
+                paths.push_back({{r, right}, {bot, bottom}, stroke});
+                return;
+            }
+            if (tl) paths.push_back({{l, f.x}, {t, f.y}, stroke});
+            if (br) paths.push_back({{r, right}, {bot, bottom}, stroke});
+            if (tright) paths.push_back({{r, right}, {t, f.y}, stroke});
+            if (bl) paths.push_back({{l, f.x}, {bot, bottom}, stroke});
+        }
+
         // Layout from stored measurements plus this frame's limits and ticks.
         FigureLayout layout_with(const FigureSnapshot& fsnap, const std::vector<CellPrep>& prep,
                                  const FigureMeasure& measure, int fig_w, int fig_h) {
@@ -1843,6 +1876,19 @@ namespace sextant {
                 out.cells.push_back(std::move(c));
             }
 
+            // Both transforms must be final, including aspect and navigation.
+            const auto indicators = [&](CellLayout& layer, const RenderSnapshot& snap) {
+                for (const auto& p : snap.indicators) {
+                    const auto it = placed.find(p.inset);
+                    if (it != placed.end()) plan_indicator(layer, p, out.cells[it->second]);
+                }
+            };
+            for (std::size_t i = 0; i < fsnap.axes.size(); ++i) {
+                const auto& a = fsnap.axes[i];
+                if (const auto* s = a.snap2d()) indicators(out.cells[i], *s);
+                for (std::size_t k = 0; k < a.twins.size(); ++k)
+                    indicators(out.cells[i].twins[k], a.twins[k].snap);
+            }
             return out;
         }
     } // namespace

@@ -37,6 +37,15 @@ namespace sextant {
         std::shared_ptr<Axes3D> inset_axes3d(AxesRect rect);
         std::shared_ptr<PolarAxes> inset_axes_polar(AxesRect rect);
 
+        // Outline a data rectangle and connect it to a direct Cartesian inset.
+        // The zoom form follows the inset's displayed limits. One annotation
+        // (last_object()), above the data, outside autoscale and the legend.
+        Axes& indicate_inset(AxesRect bounds, const Axes& inset, InsetIndicatorOptions opts = {});
+        Axes& indicate_inset_zoom(const Axes& inset, InsetIndicatorOptions opts = {});
+        std::size_t inset_indicator_count() const;
+        Axes& set_inset_indicator_visible(std::size_t i, bool visible);
+        bool inset_indicator_visible(std::size_t i) const;
+
         // The free cell's whole rectangle (shared with its twins), not its data frame.
         // Both calls throw std::invalid_argument for grid axes.
         AxesRect position() const;
@@ -520,7 +529,7 @@ namespace sextant {
         // sends a message (Figure::set_message_handler()). Removing shifts the indices
         // of the later objects of its kind, so `*_data(i)` and `set_*_data(i)` follow
         // the new order; the ids stay. find_object() is where an id is now: nothing for
-        // an unknown id, and for a text, axline or axspan (remove() takes those too).
+        // an unknown id, text, axline, axspan or inset indicator (remove() takes those too).
         ObjectId last_object() const;
         bool remove(ObjectId id);
         std::optional<ObjectLocation> find_object(ObjectId id) const;
@@ -528,7 +537,7 @@ namespace sextant {
         // Paint order (the `zorder` option of every 2D kind): set_zorder() changes
         // object `id`'s, zorder() reads it. Objects draw in ascending zorder, those
         // of an equal one in the order of the calls; hover follows it, while the
-        // legend and colorbars stay in call order. A text, an unknown id or a removed
+        // legend and colorbars stay in call order. A text, inset indicator, unknown id or removed
         // one changes nothing, sends a message and gives false (nothing from
         // zorder()), as remove().
         bool set_zorder(ObjectId id, int zorder);
@@ -860,6 +869,7 @@ namespace sextant {
     private:
         struct Impl;
         std::unique_ptr<Impl> d;
+        Axes& add_indicator(std::optional<AxesRect> bounds, const Axes& inset, InsetIndicatorOptions opts);
         friend class Figure;
         friend struct detail::EventLayers;
         friend struct detail::CellSharing;

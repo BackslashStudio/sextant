@@ -479,6 +479,21 @@ namespace sextant {
               style.font_path, style.title_fontsize);
     }
 
+    void NvgRenderer::draw_indicators(const CellLayout& cell, const PlotRect& canvas) {
+        if (cell.indicator_paths.empty()) return;
+        nvgSave(vg_);
+        for (const auto& path : cell.indicator_paths) {
+            const auto& s = path.stroke;
+            const float pad = nvg_dash_padding(s.linewidth);
+            const PlotRect clip{-pad, -pad, canvas.w + 2 * pad, canvas.h + 2 * pad};
+            nvgStrokeColor(vg_, nvgRGBAf(s.color.r, s.color.g, s.color.b, s.color.a));
+            nvgStrokeWidth(vg_, s.linewidth);
+            begin_styled_polyline(vg_, path.x, path.y, s.linestyle, &clip);
+            nvgStroke(vg_);
+        }
+        nvgRestore(vg_);
+    }
+
     // Heatmap contours with inline labels (in NanoVG because labels are text).
     // Called first in pass 3: above the data, below the furniture.
     void NvgRenderer::draw_contours(const CellLayout& cell, const RenderSnapshot& snap,

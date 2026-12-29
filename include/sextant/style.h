@@ -452,6 +452,15 @@ namespace sextant {
         std::vector<Color> colors;
     };
 
+    // The outline and both connectors share one stroke.
+    struct InsetIndicatorOptions {
+        Color color = Color::Gray;
+        float linewidth = 1.0f;
+        LineStyle linestyle = LineStyle::Solid;
+        float alpha = 0.5f;
+        bool visible = true;
+    };
+
     // A reference line across the frame (Axes::axline()).
     struct AxLineOptions {
         // Horizontal: a line at y = value, running along x (matplotlib's

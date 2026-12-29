@@ -25,6 +25,7 @@ struct Axes::Impl {
     std::vector<HeatmapPlot>  heatmaps;
     std::vector<ScatterZPlot> scatter_z;
     std::vector<TextPlot>     texts;
+    std::vector<InsetIndicator> indicators;
     std::vector<AxLinePlot>   axlines;
     std::vector<AxSpanPlot>   axspans;
     std::vector<FillPlot>     fills;
@@ -184,6 +185,7 @@ struct Axes::Impl {
         s.lines = lines; s.scatters = scatters; s.bars = bars; s.heatmaps = heatmaps;
         s.scatter_z = scatter_z;
         s.texts = texts;
+        s.indicators = indicators;
         s.axlines = axlines; s.axspans = axspans;
         s.fills = fills;
         s.quivers = quivers;

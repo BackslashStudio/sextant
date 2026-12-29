@@ -227,6 +227,7 @@ namespace sextant {
         // Graph access for inset creation and adapter registry cleanup.
         struct CellAccess {
             static bool attached(const Axes&);
+            static std::vector<ObjectId> indicator_ids(const Axes&);
             static bool attached(const Axes3D&);
             static bool attached(const PolarAxes&);
             template<class Child, class Parent>

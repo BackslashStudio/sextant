@@ -286,8 +286,14 @@ namespace sextant {
         bool stepped() const { return !band_t.empty(); }
     };
 
+    struct IndicatorPath {
+        std::vector<float> x, y;
+        InsetIndicatorOptions stroke;
+    };
+
     struct CellLayout {
         AxesSlot slot;
+        std::vector<IndicatorPath> indicator_paths;
         PlotRect cell; // the whole subplot: the grid's share, before insets
         PlotRect frame; // the data area, i.e. what the spine outlines
         CoordTransform tr;

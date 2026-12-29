@@ -214,6 +214,8 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
                 nvg.draw_texts(plan_texts(pie_texts(s.pies, s.axes_style.label_fontsize), tr, c.frame), c.frame);
             if (!s.texts.empty()) nvg.draw_texts(plan_texts(s.texts, tr, c.frame), c.frame, text_viewport);
         };
+        nvg.draw_indicators(c, canvas);
+        for (const auto& twin : c.twins) nvg.draw_indicators(twin, canvas);
         draw_texts_of(snap, c.tr);
         for (std::size_t k = 0; k < twins.size(); ++k) draw_texts_of(twins[k].snap, c.twins[k].tr);
         if (c.has_legend())   nvg.draw_legend(c, snap.legend_opts);

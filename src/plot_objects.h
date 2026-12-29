@@ -897,6 +897,16 @@ struct TextPlot {
     unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
+// A cell decoration, not a data series. Resolve the cross-cell reference
+// only within one snapshot, after both frames have been fitted.
+struct InsetIndicator {
+    CellId inset;
+    std::optional<AxesRect> bounds;
+    InsetIndicatorOptions opts;
+    ObjectId id;
+    unsigned long long visible_stamp = 0;
+};
+
 // Axes::axline(): `value` on the axis the orientation names (y for Horizontal).
 struct AxLinePlot {
     double        value = 0.0;
@@ -1263,6 +1273,7 @@ inline constexpr double kAutoScalePad = 0.05;
 // Everything the render thread needs from Axes::Impl: decoration and limits
 // copied, plot data shared via CowVec. Built by Axes::Impl::build_snapshot().
 struct RenderSnapshot {
+    std::vector<InsetIndicator> indicators;
     std::vector<LinePlot>     lines;
     std::vector<ScatterPlot>  scatters;
     std::vector<BarPlot>      bars;

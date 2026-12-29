@@ -152,6 +152,57 @@ void test_free_cells() {
           "free cells: grid and invalid positions reject without mutation");
 
     {
+        auto scene = Figure::create({.width = 640, .height = 480});
+        auto root = scene->axes();
+        auto zoom = root->inset_axes({.55, .55, .45, .45});
+        auto& state = detail::FigureAccess::impl(*scene);
+        root->line(xy, xy).legend();
+        const auto limits = root->xlim();
+        zoom->set_xlim(1, 3).set_ylim(1, 3);
+        root->indicate_inset({2, 2, 2, 2}, *zoom, {.linestyle = LineStyle::Dashed});
+        const auto fixed = root->last_object();
+        root->indicate_inset_zoom(*zoom, {.color = {1, 0, 0, 1}, .linewidth = 4, .alpha = 1});
+        const auto live = root->last_object();
+        check(fixed && live != fixed && root->xlim().lo == limits.lo && root->xlim().hi == limits.hi &&
+              zoom->xlim().hi == 3 && root->inset_indicator_count() == 2 &&
+              rejects([&] { root->indicate_inset_zoom(*a); }) &&
+              rejects([&] { zoom->indicate_inset_zoom(*root); }) &&
+              rejects([&] { root->indicate_inset({0, 0, 0, 1}, *zoom); }) && root->last_object() == live,
+              "indicators: one parent id each, no autoscale, validate before mutation");
+        root->set_xlim(0, 10).set_ylim(0, 10);
+        const auto frozen = measure_figure(state.build_figure_snapshot());
+        const auto verify = [&](int w, int h, double x) {
+            const auto fit = compute_figure_layout(state.build_figure_snapshot(), frozen, w, h);
+            const auto& c = fit.cells[0];
+            const auto& f = fit.cells[1].frame;
+            const auto& paths = c.indicator_paths;
+            check(paths.size() == 6 && paths[0].x[0] == c.tr.to_px(2) && paths[0].y[0] == c.tr.to_py(4) &&
+                  paths[3].x[0] == c.tr.to_px(x) && paths[3].y[0] == c.tr.to_py(3) &&
+                  paths[4].x[0] == c.tr.to_px(x) && paths[4].y[0] == c.tr.to_py(3) &&
+                  paths[4].x[1] == f.x && paths[4].y[1] == f.y &&
+                  paths[5].x[0] == c.tr.to_px(x + 2) && paths[5].y[0] == c.tr.to_py(1) &&
+                  paths[5].x[1] == f.x + f.w && paths[5].y[1] == f.y + f.h && !c.has_legend(),
+                  "indicators: fixed and live corners and tangent endpoints follow navigation and resize");
+        };
+        verify(640, 480, 1);
+        zoom->set_xlim(2, 4);
+        verify(640, 480, 2);
+        root->set_xlim(-1, 12);
+        verify(800, 520, 2);
+        const auto shown = scene->render_rgba();
+        const auto svg = scene->render_svg().svg;
+        root->set_inset_indicator_visible(1, false);
+        check(!root->inset_indicator_visible(1) && shown.pixels != scene->render_rgba().pixels &&
+              svg != scene->render_svg().svg && svg.find("stroke-dasharray") != std::string::npos,
+              "indicators: visibility affects both raster and SVG");
+        check(root->remove(fixed) && !root->inset_indicator_visible(0), "indicators: removal shifts indices");
+        root->set_inset_indicator_visible(0, true);
+        scene->remove_axes(zoom);
+        check(root->inset_indicator_count() == 0 && rejects([&] { root->indicate_inset_zoom(*zoom); }),
+              "indicators: inset removal drops references");
+    }
+
+    {
         auto stack = Figure::create({.width = 480, .height = 360});
         const AxesRect full{0, 0, 1, 1};
         auto red = stack->add_axes(full);

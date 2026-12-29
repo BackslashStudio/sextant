@@ -630,6 +630,12 @@ std::shared_ptr<PolarAxes> Figure::add_axes_polar(AxesRect rect) {
     return d->make_cell<PolarAxes>(0, 0, -1, -1, rect);
 }
 
+std::vector<ObjectId> detail::CellAccess::indicator_ids(const Axes& a) {
+    std::vector<ObjectId> ids;
+    for (const auto& indicator : a.d->indicators) ids.push_back(indicator.id);
+    return ids;
+}
+
 bool detail::CellAccess::attached(const Axes& a) { return !a.d->cell().figure.expired(); }
 bool detail::CellAccess::attached(const Axes3D& a) { return !a.d->figure.expired(); }
 bool detail::CellAccess::attached(const PolarAxes& a) { return !a.d->sheet.figure.expired(); }
@@ -648,6 +654,33 @@ std::shared_ptr<Child> detail::CellAccess::inset(Parent& parent, AxesRect rect) 
 std::shared_ptr<Axes> Axes::inset_axes(AxesRect r) { return detail::CellAccess::inset<Axes>(*this, r); }
 std::shared_ptr<Axes3D> Axes::inset_axes3d(AxesRect r) { return detail::CellAccess::inset<Axes3D>(*this, r); }
 std::shared_ptr<PolarAxes> Axes::inset_axes_polar(AxesRect r) { return detail::CellAccess::inset<PolarAxes>(*this, r); }
+
+Axes& Axes::add_indicator(std::optional<AxesRect> bounds, const Axes& inset, InsetIndicatorOptions opts) {
+    const auto& c = opts.color;
+    if (!std::isfinite(opts.linewidth) || !std::isfinite(opts.alpha) || !std::isfinite(c.r) ||
+        !std::isfinite(c.g) || !std::isfinite(c.b) || !std::isfinite(c.a) || !std::isfinite(c.a * opts.alpha))
+        throw std::invalid_argument("indicate_inset: stroke options must be finite");
+    const auto fig = d->cell().figure.lock();
+    if (fig) {
+        for (const auto& slot : detail::FigureAccess::impl(*fig).slots) {
+            if (slot.parent != cell_id() || slot.as2d() != &inset) continue;
+            d->indicators.push_back({inset.cell_id(), bounds, opts, d->new_id()});
+            return *this;
+        }
+    }
+    throw std::invalid_argument("indicate_inset: expected a direct Cartesian inset of this axes");
+}
+
+Axes& Axes::indicate_inset(AxesRect bounds, const Axes& inset, InsetIndicatorOptions opts) {
+    check_axes_rect(bounds);
+    if (!std::isfinite(bounds.left + bounds.width) || !std::isfinite(bounds.bottom + bounds.height))
+        throw std::invalid_argument("indicate_inset: bounds must have finite endpoints");
+    return add_indicator(bounds, inset, opts);
+}
+
+Axes& Axes::indicate_inset_zoom(const Axes& inset, InsetIndicatorOptions opts) {
+    return add_indicator(std::nullopt, inset, opts);
+}
 
 std::shared_ptr<Axes> Axes3D::inset_axes(AxesRect r) { return detail::CellAccess::inset<Axes>(*this, r); }
 std::shared_ptr<Axes3D> Axes3D::inset_axes3d(AxesRect r) { return detail::CellAccess::inset<Axes3D>(*this, r); }
@@ -729,8 +762,15 @@ void Figure::Impl::remove_axes(const std::shared_ptr<A>& axes) {
             std::unordered_set<CellId> removed{axes->cell_id()};
             for (auto child = it + 1; child != slots.end(); ++child)
                 if (removed.contains(child->parent)) removed.insert(child->address().cell_id);
-            for (auto& slot : slots)
+            for (auto& slot : slots) {
                 if (removed.contains(slot.address().cell_id)) detach(slot);
+                else if (auto* host = slot.as2d(); host && host->cell_id() == it->parent) {
+                    for (auto* layer : {host, host->d->twin_x.get(), host->d->twin_y.get()})
+                        if (layer) std::erase_if(layer->d->indicators, [&](const auto& indicator) {
+                            return removed.contains(indicator.inset);
+                        });
+                }
+            }
             std::erase_if(slots, [&](const Slot& slot) { return removed.contains(slot.address().cell_id); });
             // Retire the old snapshot's share membership before another
             // panel patch can journal a removed layer's edits onto a survivor.

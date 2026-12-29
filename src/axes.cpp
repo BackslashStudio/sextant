@@ -104,6 +104,7 @@ void Axes::Impl::leave_groups() {
 }
 
 void Axes::Impl::detach() {
+    indicators.clear();
     // A retained twin becomes a standalone axes. Neither its setters nor
     // cla() may reach the old host, even through the shared color cycle.
     if (host) {
@@ -1374,7 +1375,19 @@ bool Axes::set_zorder(ObjectId id, int z) {
 std::optional<int> Axes::zorder(ObjectId id) const {
     return read_back::zorder(*d, id, "Axes::zorder");
 }
-bool Axes::remove(ObjectId id) { return object_remove::remove(*d, id, "Axes::remove"); }
+bool Axes::remove(ObjectId id) {
+    if (std::erase_if(d->indicators, [id](const auto& p) { return p.id == id; })) return true;
+    return object_remove::remove(*d, id, "Axes::remove");
+}
+
+std::size_t Axes::inset_indicator_count() const { return d->indicators.size(); }
+Axes& Axes::set_inset_indicator_visible(std::size_t i, bool visible) {
+    read_back::set_visible(d->indicators, i, visible, "set_inset_indicator_visible");
+    return *this;
+}
+bool Axes::inset_indicator_visible(std::size_t i) const {
+    return read_back::visible(d->indicators, i, "inset_indicator_visible");
+}
 std::optional<ObjectLocation> Axes::find_object(ObjectId id) const {
     return to_location(d->find_object(id));
 }

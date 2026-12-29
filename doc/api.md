@@ -1385,6 +1385,29 @@ fig->set_margins({.left = 20.0f, .right = 20.0f,
                   .top = 20.0f, .bottom = 20.0f});
 ```
 
+### Inset indicators
+
+```cpp
+auto detail = ax->inset_axes({.55, .55, .45, .45}); // fractions of the parent frame
+detail->set_xlim(2, 4).set_ylim(1, 3);
+ax->indicate_inset_zoom(*detail, {.color = Color::Gray, .linewidth = 2});
+auto id = ax->last_object();
+```
+
+Use `ax->indicate_inset({2, 1, 2, 2}, *detail)` instead for a fixed rectangle
+(left, bottom, positive width and height **in parent data units**). Both calls require a
+Cartesian parent and its direct Cartesian inset. The zoom form uses the inset's displayed
+limits, including aspect adjustment. Each draw maps the rectangle through the parent and
+chooses two corner connectors to the inset frame. The annotation is skipped when a corner
+is outside the parent scale's domain.
+
+`InsetIndicatorOptions` defaults to gray, `linewidth = 1` pixel, solid `linestyle`,
+`alpha = 0.5` and `visible = true`. The three strokes are one parent annotation above
+the data, with no legend key, picking or autoscale effect. Use `inset_indicator_count()`,
+`inset_indicator_visible(i)`, `set_inset_indicator_visible(i, false)` or `remove(id)` on
+the parent. Removing the inset drops its indicators; clearing the parent with `cla()`
+removes its indicators but keeps the inset.
+
 ### A 3D cell in the same grid
 
 `add_subplot3d()` puts an `Axes3D` in a cell, under the same grid rules, so 2D
