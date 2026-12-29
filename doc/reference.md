@@ -869,6 +869,7 @@ Passed to `legend()`.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
+| `entries` | `std::optional<std::vector<LegendEntry>>` | unset | Automatic when unset; an empty vector selects none. Each key takes `ObjectId id`, optional `std::size_t component` (stack layer or pie slice, zero-based) and optional `std::string label` |
 | `anchor` | `LegendAnchor` | `OutsideRT` | Alignment inside or outside the frame |
 | `anchor_x`, `anchor_y` | `std::optional<float>` | unset | Override position in frame fractions from the lower left, without reserving space. Values may lie outside 0–1 |
 | `ncols` | `int` | `0` | Automatic wrapping. Positive counts fill down columns, extra entries in the first columns, capped at entry count. Negative throws |

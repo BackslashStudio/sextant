@@ -1341,6 +1341,7 @@ namespace sextant {
 
         // Keys every named series of this axes, then of its planes in plane order.
         Axes3D& legend(LegendOptions opts = {});
+        Axes3D& remove_legend();
 
         // Styling only, for every colorbar in the cell (including those requested by
         // plot objects on planes). A colorbar is requested by the plot object.

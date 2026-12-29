@@ -98,6 +98,11 @@ namespace lt {
                 std::string s = std::to_string(x.size());
                 for (const auto& e : x) s += kSep + num(e.value, 17) + " " + num(e.alpha, 9);
                 return s;
+            } else if constexpr (std::is_same_v<X, decltype(LegendOptions::entries)>) {
+                if (!x) return "auto";
+                std::string s = std::to_string(x->size());
+                for (const auto& entry : *x) s += kSep + std::to_string(entry.id);
+                return s;
             } else if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) {
                 // This fixture has no figure, so round-trip figure-wide rules.
                 std::string s = std::to_string(x.size());
@@ -160,6 +165,12 @@ namespace lt {
             } else if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) {
                 x.clear();
                 for (const auto& e : split(s)) x.push_back({{}, {}, std::strtof(e.c_str(), nullptr)});
+            } else if constexpr (std::is_same_v<X, decltype(LegendOptions::entries)>) {
+                x.reset();
+                if (s != "auto") {
+                    x.emplace();
+                    for (const auto& e : split(s)) x->push_back({std::stoull(e)});
+                }
             } else static_assert(kAlwaysFalse<X>, "describe.h: a leaf type the list does not name");
         }
 
@@ -228,6 +239,8 @@ namespace lt {
                 x.push_back({1.5 + k, 0.75f});
             } else if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) {
                 x = SvgExportOptions{}.vectorize().raster_res(144).rules;
+            } else if constexpr (std::is_same_v<X, decltype(LegendOptions::entries)>) {
+                x = std::vector<LegendEntry>{{13}, {7}, {13}};
             } else static_assert(kAlwaysFalse<X>, "describe.h: a leaf type the list does not name");
         }
 

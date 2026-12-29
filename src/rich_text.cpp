@@ -1770,8 +1770,8 @@ std::string resolve_math_font(MathFontset set, const std::string& custom_path, s
     return {};
 }
 
-void warn_math(bool mathtext, std::string_view who, std::string_view s) {
-    if (!mathtext || s.find('$') == std::string_view::npos) return;
+bool warn_math(bool mathtext, std::string_view who, std::string_view s) {
+    if (!mathtext || s.find('$') == std::string_view::npos) return false;
     const bool multi = s.find('\n') != std::string_view::npos;
     std::size_t start = 0, line_no = 1;
     for (;; ++line_no) {
@@ -1783,9 +1783,9 @@ void warn_math(bool mathtext, std::string_view who, std::string_view s) {
             if (multi) msg += "line " + std::to_string(line_no) + ", ";
             msg += "column " + std::to_string(e->column) + ": " + e->reason + "; drawn as written";
             emit_message(msg);
-            return;
+            return true;
         }
-        if (nl == std::string_view::npos) return;
+        if (nl == std::string_view::npos) return false;
         start = nl + 1;
     }
 }

@@ -1213,9 +1213,20 @@ Axes& Axes::set_axes_style(AxesStyle opts) {
     d->axes_style = std::move(opts);
     d->style_stamps.style = next_snapshot_generation(); return *this;
 }
-Axes& Axes::legend(LegendOptions opts) {
-    read_back::check_legend(opts);
+Axes& Axes::remove_legend() {
     Impl& c = d->cell();
+    c.legend_enabled = false;
+    c.legend_opts = {};
+    c.style_stamps.legend = next_snapshot_generation();
+    return *this;
+}
+Axes& Axes::legend(LegendOptions opts) {
+    Impl& c = d->cell();
+    read_back::check_legend(opts, c.mathtext, [&](read_back::LegendSources& sources) {
+        read_back::add_legend_sources(sources, c);
+        if (c.twin_x) read_back::add_legend_sources(sources, *c.twin_x->d);
+        if (c.twin_y) read_back::add_legend_sources(sources, *c.twin_y->d);
+    });
     c.legend_enabled = true; c.legend_opts = std::move(opts);
     c.style_stamps.legend = next_snapshot_generation(); return *this;
 }

@@ -940,13 +940,13 @@ namespace sextant {
                             nvgLineTo(vg_, sx0 + (sx1 - sx0) * f1 + 0.5f, cy);
                             nvgStrokeColor(vg_, nvgRGBAf(c[0] / 255.0f, c[1] / 255.0f,
                                                          c[2] / 255.0f, e.color.a));
-                            nvgStrokeWidth(vg_, 2.0f);
+                            nvgStrokeWidth(vg_, e.linewidth);
                             nvgStroke(vg_);
                         }
                         break;
                     }
                     begin_styled_segment(vg_, sx0, cy, sx1, cy, e.style);
-                    nvgStrokeWidth(vg_, 2.0f);
+                    nvgStrokeWidth(vg_, e.linewidth);
                     nvgStroke(vg_);
                     if (!e.line_marker) break;
                     [[fallthrough]];   // the line's marker over its stroke

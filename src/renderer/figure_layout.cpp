@@ -7,6 +7,7 @@
 #include "../ticker.h"
 #include "marker_shape.h"
 #include "../pie_geometry.h"
+#include "../reference_lines.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -504,12 +505,13 @@ namespace sextant {
             }
         }
 
-        void fill_legend(CellDecorations& d, std::vector<LegendEntry> entries, const LegendOptions& lo) {
+        void fill_legend(CellDecorations& d, std::vector<LegendKey> entries, const LegendOptions& lo) {
             d.legend_entries = std::move(entries);
             if (d.legend_entries.empty()) return;
             float row_h = legend_row_height(lo.fontsize);
             d.legend_entry_w.reserve(d.legend_entries.size());
             for (const auto& e: d.legend_entries) {
+                if (e.kind == LegendKind::Line) row_h = std::max(row_h, e.linewidth + 4.0f);
                 const float w = label_width(lo.font_path, lo.fontsize, e.name);
                 d.legend_entry_w.push_back(kLegendSwatchW + kLegendGap + w);
                 // A name with a fraction or root: its ink plus 2 px each way.
@@ -855,7 +857,7 @@ namespace sextant {
 
     // A line marker's key is its stroke alone, in `ink` (the fill's color, or
     // black for a colormapped series, whose fill key is white), with no outline.
-    static void line_marker_key(LegendEntry& e, Color ink) {
+    static void line_marker_key(LegendKey& e, Color ink) {
         if (!is_line_marker(e.marker)) return;
         e.color = ink;
         e.edge = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -863,11 +865,12 @@ namespace sextant {
 
     // A markerless scatter can carry a box plot. Key the box with the same
     // outlined patch as a fill, using the error bar's own color and opacity.
-    static bool box_key(std::vector<LegendEntry>& entries, const auto& plot, Color fallback) {
+    static bool box_key(std::vector<LegendKey>& entries, const auto& plot, Color fallback, bool selected) {
         if (plot.opts.marker != MarkerStyle::None || (!plot.err.has_x_box() && !plot.err.has_y_box()))
             return false;
         const auto& eb = plot.opts.errorbar;
         const bool boxed = eb.linewidth > 0.0f && eb.color.value_or(fallback).a > 0.0f;
+        if (selected && !boxed && eb.box_line <= 0.0f) return false;
         Color edge = eb.color.value_or(fallback);
         if (!boxed && eb.box_line > 0.0f) edge = eb.box_line_color.value_or(edge); // only the lines show
         edge.a *= std::clamp(plot.opts.alpha, 0.0f, 1.0f);
@@ -877,10 +880,42 @@ namespace sextant {
         return true;
     }
 
+    // Retain the legacy stroke for automatic zero-width lines and keep
+    // nonfinite plot widths out of both measurement and drawing.
+    static float key_width(float width) {
+        return width > 0 && std::isfinite(width) ? width : 2.0f;
+    }
+
+    static bool whisker_key(std::vector<LegendKey>& entries, const auto& plot, Color fallback) {
+        const auto& o = plot.opts;
+        if (o.marker != MarkerStyle::None || !(o.errorbar.linewidth > 0) ||
+            (!plot.err.has_x_cap() && !plot.err.has_y_cap())) return false;
+        Color ink = o.errorbar.color.value_or(fallback);
+        ink.a *= std::clamp(o.alpha, 0.0f, 1.0f);
+        entries.push_back({ink, o.name, LegendKind::Line});
+        entries.back().linewidth = key_width(o.errorbar.linewidth);
+        return true;
+    }
+
+    struct LegendFilter {
+        const LegendEntry* entry = nullptr;
+
+        auto components(auto layers) const {
+            if (!entry || !entry->component) return layers;
+            const auto i = *entry->component;
+            return i < layers.size() ? layers.subspan(i, 1) : layers.first(0);
+        }
+        bool named(const std::string& name) const {
+            return !name.empty() || (entry && entry->label && !entry->label->empty());
+        }
+        bool operator()(const auto& opts) const {
+            return (entry || opts.show_legend) && named(opts.name);
+        }
+    };
+
     // One 2D object's key, if it has one.
-    static void add_legend_entry(std::vector<LegendEntry>& entries, const RenderSnapshot& snap,
-                                 const ObjectRef& r) {
-        auto keyed = [](const auto& opts) { return opts.show_legend && !opts.name.empty(); };
+    static void add_legend_entry(std::vector<LegendKey>& entries, const RenderSnapshot& snap,
+                                 const ObjectRef& r, LegendFilter keyed = {}) {
         {
             switch (r.kind) {
                 case PlotKind::Line: {
@@ -889,9 +924,10 @@ namespace sextant {
                     const auto& lp = snap.lines[r.index];
                     if (!keyed(lp.opts)) break;
                     const bool markers = has_line_markers(lp);
-                    if (lp.opts.linestyle != LineStyle::None) {
+                    if (lp.opts.linestyle != LineStyle::None && (!keyed.entry || lp.opts.linewidth > 0)) {
                         entries.push_back({*lp.opts.color, lp.opts.name, LegendKind::Line,
                                            lp.opts.linestyle});
+                        entries.back().linewidth = key_width(lp.opts.linewidth);
                         if (markers) {
                             entries.back().marker = lp.opts.marker;
                             entries.back().line_marker = true;
@@ -906,16 +942,11 @@ namespace sextant {
                 case PlotKind::Scatter: {
                     const auto& sp = snap.scatters[r.index];
                     if (keyed(sp.opts)) {
-                        if (box_key(entries, sp, *sp.opts.color)) break;
+                        if (box_key(entries, sp, *sp.opts.color, keyed.entry != nullptr)) break;
                         // With only a range (e.g. a violin without a body or
                         // median dot), key the whisker instead of a missing marker.
-                        if (sp.opts.marker == MarkerStyle::None && (sp.err.has_x_cap() || sp.err.has_y_cap()) &&
-                            sp.opts.errorbar.linewidth > 0) {
-                            Color ink = sp.opts.errorbar.color.value_or(*sp.opts.color);
-                            ink.a *= std::clamp(sp.opts.alpha, 0.0f, 1.0f);
-                            entries.push_back({ink, sp.opts.name, LegendKind::Line});
-                            break;
-                        }
+                        if (whisker_key(entries, sp, *sp.opts.color)) break;
+                        if (keyed.entry && sp.opts.marker == MarkerStyle::None) break;
                         entries.push_back({
                             marker_key_fill(*sp.opts.color, marker_face_alpha(sp.opts)), sp.opts.name,
                             LegendKind::Marker, LineStyle::Solid, sp.opts.marker,
@@ -931,7 +962,11 @@ namespace sextant {
                     // colorbar explains the colors.
                     const auto& zp = snap.scatter_z[r.index];
                     if (keyed(zp.opts)) {
-                        if (box_key(entries, zp, Color::Black)) break;
+                        if (box_key(entries, zp, Color::Black, keyed.entry != nullptr)) break;
+                        if (keyed.entry && zp.opts.marker == MarkerStyle::None) {
+                            whisker_key(entries, zp, Color::Black);
+                            break;
+                        }
                         entries.push_back({
                             marker_key_fill(Color::White, marker_face_alpha(zp.opts)), zp.opts.name,
                             LegendKind::Marker,
@@ -943,17 +978,20 @@ namespace sextant {
                 }
                 case PlotKind::Bar: {
                     const auto& bp = snap.bars[r.index];
-                    if (keyed(bp.opts))
-                        entries.push_back({bp.color_at(0), bp.opts.name, LegendKind::Bar,
-                                           LineStyle::Solid});
+                    if (keyed(bp.opts)) {
+                        entries.push_back({bp.color_at(0), bp.opts.name, LegendKind::Bar, LineStyle::Solid});
+                        if (keyed.entry && bp.opts.linewidth > 0) entries.back().edge = bar_edge(bp);
+                    }
                     break;
                 }
                 case PlotKind::AxLine: {
                     // As a line's key; LineStyle::None draws nothing, so no key.
                     const auto& ap = snap.axlines[r.index];
-                    if (keyed(ap.opts) && ap.opts.linestyle != LineStyle::None)
+                    if (keyed(ap.opts) && ap.opts.linestyle != LineStyle::None && (!keyed.entry || ap.opts.linewidth > 0)) {
                         entries.push_back({*ap.opts.color, ap.opts.name, LegendKind::Line,
                                            ap.opts.linestyle});
+                        entries.back().linewidth = key_width(ap.opts.linewidth);
+                    }
                     break;
                 }
                 case PlotKind::AxSpan: {
@@ -964,6 +1002,7 @@ namespace sextant {
                         Color c = *sp.opts.color;
                         c.a *= sp.opts.alpha;
                         entries.push_back({c, sp.opts.name, LegendKind::Bar, LineStyle::Solid});
+                        if (keyed.entry && sp.opts.linewidth > 0) entries.back().edge = axspan_edge(sp);
                     }
                     break;
                 }
@@ -974,7 +1013,7 @@ namespace sextant {
                     if (keyed(fp.opts)) {
                         Color c = *fp.opts.color;
                         c.a *= fp.opts.alpha;
-                        LegendEntry e{c, fp.opts.name, LegendKind::Bar, LineStyle::Solid};
+                        LegendKey e{c, fp.opts.name, LegendKind::Bar, LineStyle::Solid};
                         if (fp.opts.linewidth > 0.0f && fp.opts.linestyle != LineStyle::None)
                             e.edge = fill_edge(fp);
                         entries.push_back(std::move(e));
@@ -984,12 +1023,12 @@ namespace sextant {
                 case PlotKind::Stack: {
                     // One patch per named layer, bottom first, as a fill's.
                     const StackPlot& sp = snap.stacks[r.index];
-                    if (!sp.opts.show_legend || !sp.opts.visible) break;
-                    for (const FillPlot& fp : stack_layers(sp)) {
-                        if (fp.opts.name.empty()) continue;
+                    if (!keyed.entry && !sp.opts.show_legend) break;
+                    for (const FillPlot& fp : keyed.components(stack_layers(sp))) {
+                        if (!keyed.named(fp.opts.name)) continue;
                         Color c = *fp.opts.color;
                         c.a *= fp.opts.alpha;
-                        LegendEntry e{c, fp.opts.name, LegendKind::Bar, LineStyle::Solid};
+                        LegendKey e{c, fp.opts.name, LegendKind::Bar, LineStyle::Solid};
                         if (fp.opts.linewidth > 0.0f && fp.opts.linestyle != LineStyle::None)
                             e.edge = fill_edge(fp);
                         entries.push_back(std::move(e));
@@ -999,11 +1038,12 @@ namespace sextant {
                 case PlotKind::BarStack: {
                     // One patch per named layer, bottom first, as a bar's.
                     const BarStackPlot& sp = snap.bar_stacks[r.index];
-                    if (!sp.opts.show_legend || !sp.opts.visible) break;
-                    for (const BarPlot& bp : bar_stack_layers(sp))
-                        if (!bp.opts.name.empty())
-                            entries.push_back({*bp.opts.color, bp.opts.name, LegendKind::Bar,
-                                               LineStyle::Solid});
+                    if (!keyed.entry && !sp.opts.show_legend) break;
+                    for (const BarPlot& bp : keyed.components(bar_stack_layers(sp))) {
+                        if (!keyed.named(bp.opts.name)) continue;
+                        entries.push_back({*bp.opts.color, bp.opts.name, LegendKind::Bar, LineStyle::Solid});
+                        if (keyed.entry && bp.opts.linewidth > 0) entries.back().edge = bar_edge(bp);
+                    }
                     break;
                 }
                 case PlotKind::Poly: case PlotKind::Circle: case PlotKind::Wedge: {
@@ -1013,7 +1053,7 @@ namespace sextant {
                         if (!keyed(o)) return;
                         Color c = *o.color;
                         c.a *= o.alpha;
-                        LegendEntry e{c, o.name, LegendKind::Bar, LineStyle::Solid};
+                        LegendKey e{c, o.name, LegendKind::Bar, LineStyle::Solid};
                         if (o.linewidth > 0.0f && o.linestyle != LineStyle::None) {
                             e.edge = o.edgecolor.value_or(*o.color);
                             e.edge.a *= o.alpha;
@@ -1028,12 +1068,17 @@ namespace sextant {
                 case PlotKind::Pie: {
                     // One patch per labelled slice, named by its label.
                     const PiePlot& p = snap.pies[r.index];
-                    if (!p.opts.show_legend) break;
-                    for (std::size_t k = 0; k < p.labels.size() && k < p.values.size(); ++k) {
-                        if (p.labels[k].empty()) continue;
+                    if (!keyed.entry && !p.opts.show_legend) break;
+                    const auto component = keyed.entry ? keyed.entry->component : std::nullopt;
+                    const auto first = component.value_or(0);
+                    if (first >= p.values.size()) break;
+                    const auto end = component ? first + 1 : p.values.size();
+                    for (auto k = first; k < end; ++k) {
+                        const std::string name = k < p.labels.size() ? p.labels[k] : "";
+                        if (!keyed.named(name)) continue;
                         Color c = pie_color(p.opts, k);
                         c.a *= p.opts.alpha;
-                        LegendEntry e{c, p.labels[k], LegendKind::Bar, LineStyle::Solid};
+                        LegendKey e{c, name, LegendKind::Bar, LineStyle::Solid};
                         if (p.opts.linewidth > 0.0f) e.edge = pie_edge(p.opts, k);
                         entries.push_back(std::move(e));
                     }
@@ -1059,10 +1104,73 @@ namespace sextant {
         }
     }
 
+    static void add_legend_entry(std::vector<LegendKey>& entries, const RenderSnapshot3D& snap,
+                                 const ObjectRef& r, LegendFilter keyed = {});
+
+    // Resolve against this snapshot only. A removed id or component contributes
+    // nothing; a hidden one can reappear on the next publication.
+    struct LegendSources {
+        struct Source {
+            ObjectRef ref;
+            const RenderSnapshot* sheet;
+            const RenderSnapshot3D* scene;
+        };
+        std::unordered_map<ObjectId, Source> sources;
+
+        static bool eligible(const auto& plot) {
+            if (!object_shown(plot)) return false;
+            const auto& o = plot.opts;
+            if constexpr (requires { o.alpha; })
+                if (o.alpha <= 0) return false;
+            // A synthetic black outline on a mapped key cannot make a
+            // hollow, unstroked marker visible. Markerless boxes are separate.
+            if constexpr (requires { o.filled; o.marker; o.edge_linewidth; })
+                if (o.marker != MarkerStyle::None && marker_face_alpha(o) <= 0)
+                    return o.edge_linewidth > 0 && (!o.edgecolor || o.edgecolor->a > 0);
+            return true;
+        }
+        void index(const auto& snap, const auto& kinds, const RenderSnapshot* sheet, const RenderSnapshot3D* scene) {
+            for (const auto kind : kinds)
+                with_kind(snap, kind, [&](const auto& plots) {
+                    for (std::size_t i = 0; i < plots.size(); ++i)
+                        if (eligible(plots[i])) sources.emplace(plots[i].id, Source{{kind, i}, sheet, scene});
+                    return true;
+                }, false);
+        }
+        void add(const RenderSnapshot& sheet) { index(sheet, kPlotKinds2D, &sheet, nullptr); }
+        void add(const RenderSnapshot3D& scene) {
+            index(scene, kPlotKinds3D, nullptr, &scene);
+            for (const auto& plane : scene.planes) add(plane.sheet);
+        }
+        std::vector<LegendKey> select(const std::vector<LegendEntry>& entries) const {
+            std::vector<LegendKey> keys;
+            for (const auto& entry : entries) {
+                const auto it = sources.find(entry.id);
+                if (it == sources.end()) continue;
+                const auto& [ref, sheet, scene] = it->second;
+                const auto start = keys.size();
+                if (sheet) add_legend_entry(keys, *sheet, ref, {&entry});
+                else add_legend_entry(keys, *scene, ref, {&entry});
+                keys.erase(std::remove_if(keys.begin() + static_cast<std::ptrdiff_t>(start), keys.end(), [](const LegendKey& key) {
+                    return !key.swept && key.color.a <= 0 && key.edge.a <= 0;
+                }), keys.end());
+                if (entry.label && !entry.label->empty())
+                    for (auto i = start; i < keys.size(); ++i) keys[i].name = *entry.label;
+            }
+            return keys;
+        }
+    };
+
     // In call order (call_order(), not draw_order(): zorder does not reorder it).
-    std::vector<LegendEntry> collect_legend_entries(const RenderSnapshot& snap) {
-        std::vector<LegendEntry> entries;
-        for (const ObjectRef& r: call_order(snap)) add_legend_entry(entries, snap, r);
+    std::vector<LegendKey> collect_legend_entries(const RenderSnapshot& snap) {
+        std::vector<LegendKey> entries;
+        if (snap.legend_opts.entries) {
+            LegendSources sources;
+            sources.add(snap);
+            return sources.select(*snap.legend_opts.entries);
+        } else {
+            for (const ObjectRef& r: call_order(snap)) add_legend_entry(entries, snap, r);
+        }
         return entries;
     }
 
@@ -1074,16 +1182,22 @@ namespace sextant {
         return out;
     }
 
-    std::vector<LegendEntry> collect_legend_entries(const FigureAxesSnapshot& fa) {
+    std::vector<LegendKey> collect_legend_entries(const FigureAxesSnapshot& fa) {
         if (const RenderSnapshot3D* s3 = fa.snap3d())
-            return s3->legend_enabled ? collect_legend_entries(*s3) : std::vector<LegendEntry>{};
+            return s3->legend_enabled ? collect_legend_entries(*s3) : std::vector<LegendKey>{};
         const RenderSnapshot& s = *fa.snap2d();
         if (!s.legend_enabled) return {};
         if (fa.twins.empty()) return collect_legend_entries(s);
         const std::vector<const RenderSnapshot*> layers = cell_layers(fa);
-        std::vector<LegendEntry> entries;
-        for (const LayerRef& r: layered_call_order<RenderSnapshot>(layers))
-            add_legend_entry(entries, *layers[r.layer], r.ref);
+        std::vector<LegendKey> entries;
+        if (s.legend_opts.entries) {
+            LegendSources sources;
+            for (const auto* layer : layers) sources.add(*layer);
+            return sources.select(*s.legend_opts.entries);
+        } else {
+            for (const LayerRef& r: layered_call_order<RenderSnapshot>(layers))
+                add_legend_entry(entries, *layers[r.layer], r.ref);
+        }
         return entries;
     }
 
@@ -1100,23 +1214,26 @@ namespace sextant {
     // 3D: the axes' own kinds first, in call order, then each plane's (same
     // function per sheet). A surface is keyed only when flat; a colormapped one
     // is explained by its colorbar.
-    std::vector<LegendEntry> collect_legend_entries(const RenderSnapshot3D& snap) {
-        std::vector<LegendEntry> entries;
-        auto keyed = [](const auto& opts) { return opts.show_legend && !opts.name.empty(); };
-        for (const ObjectRef& r: call_order(snap)) {
+    static void add_legend_entry(std::vector<LegendKey>& entries, const RenderSnapshot3D& snap,
+                                 const ObjectRef& r, LegendFilter keyed) {
+        {
+            const auto patch = [&](const auto& opts) {
+                if (!keyed(opts)) return;
+                LegendKey key{*opts.color, opts.name, LegendKind::Bar, LineStyle::Solid};
+                if (keyed.entry && opts.edges && opts.edge_linewidth > 0) {
+                    key.edge = opts.edgecolor;
+                    key.edge.a *= std::clamp(opts.alpha, 0.0f, 1.0f);
+                }
+                entries.push_back(std::move(key));
+            };
             switch (r.kind) {
                 case PlotKind::Bar3D: {
-                    const auto& bp = snap.bars3d[r.index];
-                    if (keyed(bp.opts))
-                        entries.push_back({*bp.opts.color, bp.opts.name, LegendKind::Bar,
-                                           LineStyle::Solid});
+                    patch(snap.bars3d[r.index].opts);
                     break;
                 }
                 case PlotKind::Surface: {
                     const auto& sp = snap.surfaces[r.index];
-                    if (keyed(sp.opts) && !sp.opts.colormap)
-                        entries.push_back({*sp.opts.color, sp.opts.name, LegendKind::Bar,
-                                           LineStyle::Solid});
+                    if (!sp.opts.colormap) patch(sp.opts);
                     break;
                 }
                 case PlotKind::Scatter3D: {
@@ -1142,16 +1259,18 @@ namespace sextant {
                 }
                 case PlotKind::Line3D: {
                     // A path: its color when flat, the colormap swept along the stroke
-                    // when not (see LegendEntry::swept). No linestyle gate (paths have
+                    // when not (see LegendKey::swept). No linestyle gate (paths have
                     // no LineStyle).
                     const auto& lp = snap.lines3d[r.index];
-                    if (keyed(lp.opts) && lp.opts.linewidth > 0.0f)
+                    if (keyed(lp.opts) && lp.opts.linewidth > 0.0f) {
                         entries.push_back({
-                            *lp.opts.color, lp.opts.name, LegendKind::Line,
+                            lp.colormapped() ? Color::White : *lp.opts.color, lp.opts.name, LegendKind::Line,
                             LineStyle::Solid, MarkerStyle::Circle,
                             Color{0.0f, 0.0f, 0.0f, 0.0f},
                             lp.colormapped(), lp.opts.cmap
                         });
+                        entries.back().linewidth = key_width(lp.opts.linewidth);
+                    }
                     break;
                 }
                 case PlotKind::Isosurface:
@@ -1164,9 +1283,7 @@ namespace sextant {
                 case PlotKind::SurfaceTri: {
                     // A mesh follows the surface rule: keyed only when flat.
                     const auto& sm = snap.surface_tri[r.index];
-                    if (keyed(sm.opts) && !sm.colormapped())
-                        entries.push_back({*sm.opts.color, sm.opts.name, LegendKind::Bar,
-                                           LineStyle::Solid});
+                    if (!sm.colormapped()) patch(sm.opts);
                     break;
                 }
                 case PlotKind::Quiver3D: {
@@ -1186,6 +1303,16 @@ namespace sextant {
                 default: break;
             }
         }
+    }
+
+    std::vector<LegendKey> collect_legend_entries(const RenderSnapshot3D& snap) {
+        std::vector<LegendKey> entries;
+        if (snap.legend_opts.entries) {
+            LegendSources sources;
+            sources.add(snap);
+            return sources.select(*snap.legend_opts.entries);
+        }
+        for (const ObjectRef& r : call_order(snap)) add_legend_entry(entries, snap, r);
         for (const auto& pl: snap.planes) {
             auto one = collect_legend_entries(pl.sheet);
             entries.insert(entries.end(), one.begin(), one.end());
@@ -1992,7 +2119,10 @@ namespace sextant {
         const bool due = refit_ || !measure_ || fsnap.layout_generation == 0
                          || fsnap.layout_generation != generation_ || fig_w != w_ || fig_h != h_
                          || !measure_fits(*measure_, fsnap);
-        if (!due) return compute_figure_layout(fsnap, *measure_, fig_w, fig_h);
+        if (!due) {
+            const MathTextScope math(fsnap.mathtext, fsnap.math_font);
+            return layout_with(fsnap, prepare_all(fsnap), *measure_, fig_w, fig_h);
+        }
 
         auto fresh = std::make_shared<FigureMeasure>();
         FigureLayout out = compute_figure_layout(fsnap, fig_w, fig_h, fresh.get()); {

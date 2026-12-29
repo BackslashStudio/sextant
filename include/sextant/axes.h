@@ -454,6 +454,7 @@ namespace sextant {
         Axes& set_axes_style(AxesStyle opts = {});
 
         Axes& legend(LegendOptions opts = {});
+        Axes& remove_legend();
 
         // Styling only; a colorbar is requested by HeatmapOptions/ScatterZOptions::colorbar.
         Axes& set_colorbar_style(ColorbarOptions opts = {});

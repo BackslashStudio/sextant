@@ -881,6 +881,11 @@ namespace lt {
 
         // ---- The key
         {
+            auto transparent = l;
+            transparent.opts.color = Color{1, 0, 0, 0};
+            const auto swept = collect_legend_entries(*with_path(transparent).axes[0].snap3d());
+            check(swept.size() == 1 && swept[0].swept && swept[0].color.a == 1,
+                  "line3d legend: the gradient ignores the unused flat colour's opacity");
             const auto e = collect_legend_entries(*with_path(l).axes[0].snap3d());
             check(e.size() == 1 && e[0].kind == LegendKind::Line && e[0].name == "path",
                   "line3d legend: a path is keyed by a stroke, and by its own label");

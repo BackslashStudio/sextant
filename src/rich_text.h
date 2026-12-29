@@ -128,7 +128,7 @@ std::string resolve_math_font(MathFontset set, const std::string& custom_path, s
 // For a string set through the API: one emit_message() when math is on and
 // the math in `s` does not parse ("<who>: math not parsed at column N: ...;
 // drawn as written"). Each line of `s` is judged on its own, as it is drawn.
-// The caller must hold no sextant lock.
-void warn_math(bool mathtext, std::string_view who, std::string_view s);
+// Returns true if it warned. The caller must hold no sextant lock.
+bool warn_math(bool mathtext, std::string_view who, std::string_view s);
 
 } // namespace sextant

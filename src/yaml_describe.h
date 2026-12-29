@@ -60,7 +60,8 @@ namespace sextant::yaml {
         // Stack and pie colors are style; bar colors are a data column.
         if (bar && (name == "colors" || name == "widths")) return true;
         if (name == "hint_labels") return true;
-        if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) return true;
+        if constexpr (std::is_same_v<X, decltype(LegendOptions::entries)>) return true;
+        else if constexpr (std::is_same_v<X, std::vector<SvgExportOptions::Rule>>) return true;
         else if constexpr (std::is_same_v<X, std::vector<double>>) return name == "sizes" || name == "bottom";
         else return false;
     }
@@ -358,6 +359,7 @@ namespace sextant::yaml {
 
             // Export rules refer to live axes handles, not serializable style.
             void operator()(std::string_view, const std::vector<SvgExportOptions::Rule>&) {}
+            void operator()(std::string_view, const decltype(LegendOptions::entries)&) {}
 
             template <class X>
             void operator()(std::string_view name, const X& x) {
@@ -381,6 +383,7 @@ namespace sextant::yaml {
 
             // Leave any such key for report_unknown().
             void operator()(std::string_view, std::vector<SvgExportOptions::Rule>&) {}
+            void operator()(std::string_view, decltype(LegendOptions::entries)&) {}
 
             template <class X>
             void operator()(std::string_view name, X& x) {

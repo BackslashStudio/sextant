@@ -27,7 +27,7 @@ namespace sextant {
 
     enum class LegendKind { Line, Marker, Bar, Arrow };
 
-    struct LegendEntry {
+    struct LegendKey {
         Color color;
         std::string name;
         LegendKind kind = LegendKind::Line;
@@ -46,16 +46,17 @@ namespace sextant {
         // Line entries only: `marker` drawn at the swatch's middle over the stroke
         // (a line with LineOptions::marker).
         bool line_marker = false;
+        float linewidth = 2.0f;
     };
 
-    std::vector<LegendEntry> collect_legend_entries(const RenderSnapshot& snap);
+    std::vector<LegendKey> collect_legend_entries(const RenderSnapshot& snap);
 
     // 3D: the axes' own keys, then each plane's, in plane order.
-    std::vector<LegendEntry> collect_legend_entries(const RenderSnapshot3D& snap);
+    std::vector<LegendKey> collect_legend_entries(const RenderSnapshot3D& snap);
 
     // A whole cell's: with twins (Axes::twinx()), every layer's series in one
     // call order (layered_call_order()), when the cell's own axes has its legend on.
-    std::vector<LegendEntry> collect_legend_entries(const FigureAxesSnapshot& fa);
+    std::vector<LegendKey> collect_legend_entries(const FigureAxesSnapshot& fa);
 
     // A whole cell's colorbars: its own axes' requests, then each twin's.
     std::vector<ColorbarRequest> cell_colorbar_requests(const FigureAxesSnapshot& fa);
@@ -114,7 +115,7 @@ namespace sextant {
         std::vector<ColorbarSpec> colorbars;
         float colorbar_block = 0.0f; // the sum of their blocks
 
-        std::vector<LegendEntry> legend_entries;
+        std::vector<LegendKey> legend_entries;
         // Each entry's swatch + gap + text width, for row layout.
         std::vector<float> legend_entry_w;
         // Fixed columns (one by default). Automatic top/bottom rows reflow instead.
@@ -349,7 +350,7 @@ namespace sextant {
         // As drawn (offset included); w <= 0 = absent. `legend_slots` parallels
         // the entries: swatch left edge and row centre.
         PlotRect legend{};
-        std::vector<LegendEntry> legend_entries;
+        std::vector<LegendKey> legend_entries;
         std::vector<LegendSlot> legend_slots;
         float legend_title_x = 0.0f, legend_title_y = 0.0f;
 

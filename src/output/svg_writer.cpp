@@ -1609,11 +1609,11 @@ static void emit_legend(std::ostringstream& o, const SvgAxesData& d, std::size_t
             o << "    </linearGradient>\n";
             o << "    <line x1=\"" << sx0 << "\" y1=\"" << cy
               << "\" x2=\"" << sx1 << "\" y2=\"" << cy
-              << "\" stroke=\"url(#" << gid << ")\" stroke-width=\"2\"/>\n";
+              << "\" stroke=\"url(#" << gid << ")\" stroke-width=\"" << e.linewidth << "\"/>\n";
         } else if (e.kind == LegendKind::Line) {
             o << "    <line x1=\"" << sx0 << "\" y1=\"" << cy
               << "\" x2=\"" << sx1 << "\" y2=\"" << cy
-              << "\" stroke=\"" << fill << "\" stroke-width=\"2\"";
+              << "\" stroke=\"" << fill << "\" stroke-width=\"" << e.linewidth << "\"";
             if (e.color.a < 1.0f) o << " stroke-opacity=\"" << e.color.a << "\"";
             o << dash_attr(e.style) << "/>\n";
             if (e.line_marker)   // the line's marker over its stroke, as the raster's

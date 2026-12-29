@@ -5,6 +5,7 @@
 #include "object_remove.h"
 #include "plot_objects.h"
 #include "contour_plot.h"
+#include "rich_text.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -13,6 +14,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace sextant::read_back {
@@ -197,7 +199,42 @@ namespace sextant::read_back {
             throw std::invalid_argument(std::string(who) + ": errorbar.box_line must be finite and >= 0");
     }
 
-    inline void check_legend(const LegendOptions& opts) {
+    // Validate identity and component against the caller's graph, not current
+    // visibility, naming or style: those can all change after legend().
+    struct LegendSource {
+        bool supported = true;
+        std::size_t components = 0;
+    };
+    using LegendSources = std::unordered_map<ObjectId, LegendSource>;
+
+    inline LegendSource legend_source(const auto& sheet, PlotKind kind, std::size_t i) {
+        switch (kind) {
+            case PlotKind::Text: case PlotKind::Heatmap: case PlotKind::HeatmapTri:
+            case PlotKind::Contour: case PlotKind::Volume:
+                return {false, 0};
+            default: break;
+        }
+        if constexpr (requires { sheet.stacks; }) {
+            if (kind == PlotKind::Stack) return {true, sheet.stacks[i].layer_count()};
+            if (kind == PlotKind::BarStack) return {true, sheet.bar_stacks[i].layer_count()};
+            if (kind == PlotKind::Pie) return {true, sheet.pies[i].values.size()};
+        }
+        return {};
+    }
+
+    inline void add_legend_sources(LegendSources& sources, const auto& sheet) {
+        std::span<const PlotKind> kinds = kPlotKinds2D;
+        if constexpr (requires { sheet.bars3d; }) kinds = kPlotKinds3D;
+        for (PlotKind kind : kinds)
+            with_kind(sheet, kind, [&](const auto& v) {
+                for (std::size_t i = 0; i < v.size(); ++i)
+                    if (v[i].id != 0 && v[i].id != kNoObject)
+                        sources.emplace(v[i].id, legend_source(sheet, kind, i));
+                return true;
+            }, false);
+    }
+
+    inline void check_legend(const LegendOptions& opts, bool mathtext, const auto& collect_sources) {
         if (opts.ncols < 0) throw std::invalid_argument("legend: ncols must be non-negative");
         if (!std::isfinite(opts.fontsize) || (opts.title_fontsize &&
             (!std::isfinite(*opts.title_fontsize) || *opts.title_fontsize <= 0)))
@@ -206,6 +243,20 @@ namespace sextant::read_back {
             throw std::invalid_argument("legend: margin and offsets must be finite");
         if ((opts.anchor_x && !std::isfinite(*opts.anchor_x)) || (opts.anchor_y && !std::isfinite(*opts.anchor_y)))
             throw std::invalid_argument("legend: anchor coordinates must be finite");
+        if (opts.entries && !opts.entries->empty()) {
+            LegendSources sources;
+            collect_sources(sources);
+            for (const auto& entry : *opts.entries) {
+                const auto it = sources.find(entry.id);
+                if (it == sources.end()) throw std::invalid_argument("legend: object not found in this cell");
+                if (!it->second.supported) throw std::invalid_argument("legend: object has no legend key");
+                if (entry.component && *entry.component >= it->second.components)
+                    throw std::invalid_argument("legend: invalid component for object");
+            }
+        }
+        if (warn_math(mathtext, "legend", opts.title) || !opts.entries) return;
+        for (const auto& entry : *opts.entries)
+            if (entry.label && warn_math(mathtext, "legend", *entry.label)) break;
     }
 
     // LineOptions::markersize: finite and >= 0.

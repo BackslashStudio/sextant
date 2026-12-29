@@ -186,6 +186,74 @@ namespace lt {
         exercise(*polar, *pa);
         exercise(*scene, *three);
 
+        using Entries = std::vector<LegendEntry>;
+        auto keys = [](Figure& f) {
+            return collect_legend_entries(detail::FigureAccess::impl(f).build_figure_snapshot().axes.front());
+        };
+        const auto id = ax->last_object();
+        int warnings = 0;
+        const auto previous = Figure::set_message_handler([&](std::string_view) { ++warnings; });
+        const Entries malformed{{id, {}, "$x^$"}, {id, {}, "$y^$"}};
+        ax->legend({.entries = malformed});
+        const int override_warnings = warnings;
+        warnings = 0;
+        ax->legend({.title = "$z^$", .entries = malformed});
+        Figure::set_message_handler(previous);
+        check(override_warnings == 1, "legend: warn once for multiple malformed overrides");
+        check(warnings == 1, "legend: warn once for a malformed title and overrides together");
+        auto twin = ax->twinx();
+        twin->line(v, v, {.name = "other", .show_legend = false});
+        const auto other = twin->last_object();
+        twin->legend({.entries = Entries{{other}, {id, {}, "alias"}, {id, {}, ""}}});
+        auto live = keys(*fig);
+        check(live.size() == 3 && live[0].name == "other" && live[1].name == "alias" && live[2].name == "second",
+              "explicit twin selection keeps order, duplicates and empty-label fallback");
+        auto style = ax->line_options(1);
+        style.name = "updated";
+        style.color = Color::Red;
+        style.marker = MarkerStyle::Square;
+        style.linewidth = 5;
+        ax->set_line_options(1, style);
+        live = keys(*fig);
+        check(live.size() == 3 && live[1].name == "alias" && live[2].name == "updated" && live[1].linewidth == 5
+              && live[2].marker == MarkerStyle::Square && live[2].line_marker && live[1].color.r == Color::Red.r,
+              "duplicate keys resolve current name, marker, colour and stroke width");
+        for (int columns : {0, 1}) {
+            ax->legend({.anchor = A::OutsideTC, .ncols = columns, .entries = Entries{{id}, {id}}});
+            LayoutStore stored;
+            auto fit_live = [&] {
+                return stored.fit(detail::FigureAccess::impl(*fig).build_figure_snapshot(), 480, 480).cells.front();
+            };
+            const auto before = fit_live();
+            style.linewidth = 40;
+            ax->set_line_options(1, style);
+            const auto after = fit_live();
+            check(after.legend.h > before.legend.h && after.legend.h >= (columns ? 88 : 44)
+                  && same_rect(after.legend, fit_live().legend), "live wide swatches fit automatic and fixed rows");
+            style.linewidth = 5;
+            ax->set_line_options(1, style);
+        }
+        twin->legend({.entries = Entries{{other}, {id, {}, "alias"}, {id, {}, ""}}});
+        ax->set_line_visible(1, false);
+        check(keys(*fig).size() == 1, "hidden keys disappear");
+        ax->set_line_visible(1, true);
+        check(keys(*fig).size() == 3 && twin->remove(other) && keys(*fig).size() == 2,
+              "revealed keys return; removed ids are skipped");
+        for (LegendEntry bad : Entries{{0}, {other}, {id, 0}, {pa->last_object()}}) {
+            bool rejected = false;
+            try { ax->legend({.entries = Entries{bad}}); } catch (const std::invalid_argument&) { rejected = true; }
+            check(rejected && keys(*fig).size() == 2, "invalid entry leaves the cell legend intact");
+        }
+        twin->remove_legend();
+        check(keys(*fig).empty(), "removing through the twin clears the cell legend");
+        auto plane = three->plane(PlaneOrientation::XY, 0.0);
+        plane->bar_stack(v, std::vector<std::vector<double>>{v, v}, {.names = {"low", "high"}});
+        const auto stack = plane->last_object();
+        three->legend({.entries = Entries{{stack, 1}, {three->last_object()}, {stack}}});
+        const auto mixed = keys(*scene);
+        check(mixed.size() == 4 && mixed[0].name == "high" && mixed[1].name == "second"
+              && mixed[2].name == "low" && mixed[3].name == "high", "plane components mix with 3D keys");
+
         LegendOptions lo{.anchor = A::InsideC, .fontsize = 18, .text_color = {1, 0, 1, 1}, .title = "Heading"};
         ax->legend(lo);
         const auto inherited = fig->render_svg().svg;

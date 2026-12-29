@@ -1083,7 +1083,7 @@ ax->line(y).set_xlim(1, 2);              // just the middle two points
 ax->set_xmargin(0).set_xlim_auto();      // all four, x from 0 to 3
 ```
 
-**Legend.** A series appears in the legend when it has a non-empty `name` and
+**Legend.** By default, a series appears in the legend when it has a non-empty `name` and
 `show_legend` is left `true`. `legend()` places it: `LegendOptions::anchor` puts
 it inside the frame (`InsideC` centres it, reserving no space) or outside it
 (`OutsideRT` by default), where the plot shrinks to make room. By default the keys
@@ -1093,6 +1093,19 @@ columns from top to bottom instead.
 ```cpp
 ax->legend({.anchor = sextant::LegendAnchor::OutsideTC, .ncols = 2, .title = "Signals $x_i$"});
 ```
+
+`legend()` replaces the cell's legend; `remove_legend()` removes it. Select live keys by
+`last_object()` ID from this cell, including its twins or planes:
+
+```cpp
+ax->legend({.entries = std::vector<sextant::LegendEntry>{{ax->last_object(), {}, "Signal"}}});
+```
+
+Entries keep order and duplicates and ignore `show_legend`. The optional `component` selects a
+zero-based stack layer or pie slice; omit it for all. Missing or empty `label` follows the source
+name; an override never changes the plot. Hidden, removed, undrawable or still unnamed keys are
+skipped. Invalid components, unsupported objects and IDs outside the cell throw `std::invalid_argument`
+without replacing the legend.
 
 **Colorbars.** A colorbar appears because a plot object asked for one
 (`colorbar = true` on a heatmap, `scatter_z` or colored `quiver`), and its `name` titles it along

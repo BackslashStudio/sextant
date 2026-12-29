@@ -180,6 +180,7 @@ namespace sextant {
         PolarAxes& set_title(std::string_view text, float fontsize = 18.0f);
         std::string title() const;
         PolarAxes& legend(LegendOptions opts = {});
+        PolarAxes& remove_legend();
         PolarAxes& set_color_cycle(std::vector<Color> colors);
         // The grid is on by default here: rings at the r ticks, spokes at the
         // θ grid lines.

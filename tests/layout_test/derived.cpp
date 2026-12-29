@@ -823,7 +823,11 @@ namespace lt {
             violin(*ka, V{1, 2, 4}, {.medians = false, .line_color = Color{1, 0, 0, .25f}, .body_alpha = 0, .name = "range"});
             ka->legend();
             const auto key = kf->render_svg({}, 400, 300).svg;
-            check(key.find("stroke-width=\"2\" stroke-opacity=\"0.25\"") != std::string::npos, "violin: a range's legend key keeps its opacity in SVG");
+            const auto label = key.find(">range</text>");
+            const auto line = key.rfind("<line ", label);
+            check(label != std::string::npos && line != std::string::npos &&
+                  key.find("stroke-width=\"1\" stroke-opacity=\"0.25\"", line) < key.find("/>", line),
+                  "violin: a range's legend key keeps its width and opacity in SVG");
         }
 
         void empirical() {

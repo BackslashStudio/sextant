@@ -1,5 +1,6 @@
 #pragma once
 #include "export.h"
+#include "object_id.h"
 #include <compare>
 #include <string>
 #include <string_view>
@@ -950,6 +951,13 @@ namespace sextant {
         OutsideTC, OutsideBC, OutsideLC, OutsideRC,
     };
 
+    // A live reference within one cell, including its twins or planes.
+    struct LegendEntry {
+        ObjectId id = 0;
+        std::optional<std::size_t> component; // zero-based stack layer or pie slice; absent = all
+        std::optional<std::string> label; // absent or empty follows the source name
+    };
+
     struct LegendOptions {
         LegendAnchor anchor = LegendAnchor::OutsideRT;
 
@@ -981,6 +989,10 @@ namespace sextant {
         // Override the anchor position in frame fractions from the lower left.
         // The aligned edges still use margin. Point anchors reserve no space.
         std::optional<float> anchor_x, anchor_y;
+
+        // Absent = automatic. Explicit entries retain order and duplicates, even
+        // for show_legend=false. Hidden, removed and nameless keys are skipped.
+        std::optional<std::vector<LegendEntry>> entries;
     };
 
     // Which side of the extended frame colorbars go on. Top/Bottom bars are

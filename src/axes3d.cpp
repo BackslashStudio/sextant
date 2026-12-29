@@ -906,8 +906,18 @@ namespace sextant {
         return *this;
     }
 
+    Axes3D& Axes3D::remove_legend() {
+        d->legend_enabled = false;
+        d->legend_opts = {};
+        d->style_stamps.legend = next_snapshot_generation();
+        return *this;
+    }
     Axes3D& Axes3D::legend(LegendOptions opts) {
-        read_back::check_legend(opts);
+        read_back::check_legend(opts, d->mathtext, [&](read_back::LegendSources& sources) {
+            read_back::add_legend_sources(sources, *d);
+            for (std::size_t i = 0; i < d->plane_count(); ++i)
+                read_back::add_legend_sources(sources, d->plane_at(i).sheet);
+        });
         d->legend_enabled = true;
         d->legend_opts = std::move(opts);
         d->style_stamps.legend = next_snapshot_generation();

@@ -16,6 +16,7 @@
 // std::optional<Color>, std::optional<double>, std::optional<float>,
 // std::optional<int>, std::optional<bool>, std::optional<Range>, std::vector<double>, std::vector<bool>,
 // std::vector<std::string>, std::vector<Color>, std::vector<VolumeOpacity>,
+// std::optional<std::vector<LegendEntry>> (live references, not persisted),
 // std::vector<SvgExportOptions::Rule> (resolve axes against the host's figure), Colormap
 // (named by its name() and from_name(), since registered maps make it
 // open-ended), and the enums below, whose names enum_name() and
@@ -154,7 +155,7 @@ namespace sextant {
     SEXTANT_DESCRIBE(LegendOptions,
                      F(anchor) F(margin) F(offset_x) F(offset_y) F(fontsize) F(frameon)
                      F(text_color) F(frame_color) F(border_color) F(border_linewidth)
-                     F(font_path) F(ncols) F(title) F(title_fontsize) F(title_color) F(anchor_x) F(anchor_y))
+                     F(font_path) F(ncols) F(title) F(title_fontsize) F(title_color) F(anchor_x) F(anchor_y) F(entries))
     SEXTANT_DESCRIBE(ColorbarOptions,
                      F(anchor) F(width) F(margin) F(offset_x) F(offset_y) F(fontsize)
                      F(text_color) F(border_color) F(border_linewidth) F(font_path))
