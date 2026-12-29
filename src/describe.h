@@ -159,6 +159,8 @@ namespace sextant {
     SEXTANT_DESCRIBE(ColorbarOptions,
                      F(anchor) F(width) F(margin) F(offset_x) F(offset_y) F(fontsize)
                      F(text_color) F(border_color) F(border_linewidth) F(font_path))
+    SEXTANT_DESCRIBE(SharedTitleOptions,
+                     F(fontsize) F(color) F(font_path) F(align) F(offset_x) F(offset_y))
     SEXTANT_DESCRIBE(SuptitleOptions,
                      F(fontsize) F(color) F(font_path) F(align) F(offset_x) F(offset_y))
     SEXTANT_DESCRIBE(FigureMargins, F(left) F(right) F(top) F(bottom))

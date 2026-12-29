@@ -266,8 +266,15 @@ namespace sextant {
 
         // Figure-level, seeded once per grid (not per slot).
         std::uint64_t grid_epoch = 1;
-        char suptitle_buf[256]{};
-        SuptitleOptions suptitle_local;
+        template<class Options>
+        struct TitleFields {
+            std::string text;
+            Options opts;
+            unsigned text_id = 0;
+        };
+        TitleFields<SuptitleOptions> suptitle;
+        TitleFields<SharedTitleOptions> supxtitle, supytitle;
+        unsigned long long title_generation = 0;
         bool suptitle_synced = false;
 
         // Layout controls: figure-level, seeded once (re-seeding every frame would

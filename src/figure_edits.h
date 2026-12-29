@@ -631,6 +631,8 @@ struct FigureEdits {
     // Figure-level: the suptitle spans the whole grid.
     std::optional<std::string>     suptitle;
     std::optional<SuptitleOptions> suptitle_opts;
+    std::optional<std::string> supxtitle, supytitle;
+    std::optional<SharedTitleOptions> supxtitle_opts, supytitle_opts;
     std::optional<FigureLegend> legend;
     std::vector<AxesEdit3D::ObjectEdit<TextOptions>> texts;
 
@@ -653,6 +655,7 @@ struct FigureEdits {
     // arrives without a per-axes edit.
     bool empty() const {
         return per_axes.empty() && per_axes3d.empty() && cells.empty() && texts.empty() && !legend && !suptitle && !suptitle_opts
+               && !supxtitle && !supytitle && !supxtitle_opts && !supytitle_opts
                && !margins && !col_gap && !row_gap && !background
                && !col_ratios && !row_ratios;
     }
@@ -662,6 +665,7 @@ struct FigureEdits {
 // leaves the stored layout alone. An allow-list: new fields count as changes.
 inline bool is_navigation_only(const FigureEdits& f) {
     if (!f.texts.empty() || f.legend || f.suptitle || f.suptitle_opts || f.margins || f.col_gap || f.row_gap || f.background
+        || f.supxtitle || f.supytitle || f.supxtitle_opts || f.supytitle_opts
         || !f.cells.empty() || f.col_ratios || f.row_ratios)
         return false;
     for (const auto& [idx, e] : f.per_axes) {
@@ -2450,6 +2454,14 @@ inline void merge_figure_edits(FigureEdits& dst, const FigureEdits& src) {
     const FigureStamps& ss = src.fig_seen;
     if (!dst.legend || ss.legend >= ds.legend)
         take_latest(dst.legend, src.legend, ds.legend, ss.legend);
+    if (!dst.supxtitle || ss.supxtitle >= ds.supxtitle)
+        take_latest(dst.supxtitle, src.supxtitle, ds.supxtitle, ss.supxtitle);
+    if (!dst.supytitle || ss.supytitle >= ds.supytitle)
+        take_latest(dst.supytitle, src.supytitle, ds.supytitle, ss.supytitle);
+    if (!dst.supxtitle_opts || ss.supxtitle_style >= ds.supxtitle_style)
+        take_latest(dst.supxtitle_opts, src.supxtitle_opts, ds.supxtitle_style, ss.supxtitle_style);
+    if (!dst.supytitle_opts || ss.supytitle_style >= ds.supytitle_style)
+        take_latest(dst.supytitle_opts, src.supytitle_opts, ds.supytitle_style, ss.supytitle_style);
     take_latest(dst.suptitle, src.suptitle, ds.suptitle, ss.suptitle);
     take_latest(dst.suptitle_opts, src.suptitle_opts, ds.suptitle_style, ss.suptitle_style);
     take_latest(dst.margins, src.margins, ds.margins, ss.margins);
@@ -2473,7 +2485,8 @@ void apply_figure_edits(const FigureEdits& e, const FigureStamps& have,
                         Suptitle& suptitle, Opts& suptitle_opts, Margins& margins,
                         Background& background, Gap& col_gap, Gap& row_gap,
                         FigureEdits* inv = nullptr, GridSpacing* spacing = nullptr,
-                        FigureLegend* legend = nullptr, std::vector<FigureTextPlot>* texts = nullptr) {
+                        FigureLegend* legend = nullptr, std::vector<FigureTextPlot>* texts = nullptr,
+                        SharedTitles* titles = nullptr) {
     if (texts) apply_object_styles(*texts, e.texts, inv ? &inv->texts : nullptr);
     const FigureStamps& seen = e.fig_seen;
     auto put = [](auto& d, const auto& v, auto* old) {
@@ -2486,6 +2499,16 @@ void apply_figure_edits(const FigureEdits& e, const FigureStamps& have,
         put(*legend, e.legend, inv ? &inv->legend : nullptr);
         legend->opts.entries = std::move(entries);
         legend->reverse = reverse;
+    }
+    if (titles) {
+        if (e.supxtitle && have.supxtitle <= seen.supxtitle)
+            put(titles->x, e.supxtitle, inv ? &inv->supxtitle : nullptr);
+        if (e.supytitle && have.supytitle <= seen.supytitle)
+            put(titles->y, e.supytitle, inv ? &inv->supytitle : nullptr);
+        if (e.supxtitle_opts && have.supxtitle_style <= seen.supxtitle_style)
+            put(titles->x_opts, e.supxtitle_opts, inv ? &inv->supxtitle_opts : nullptr);
+        if (e.supytitle_opts && have.supytitle_style <= seen.supytitle_style)
+            put(titles->y_opts, e.supytitle_opts, inv ? &inv->supytitle_opts : nullptr);
     }
     if (e.suptitle && have.suptitle <= seen.suptitle)
         put(suptitle, e.suptitle, inv ? &inv->suptitle : nullptr);
@@ -2661,6 +2684,10 @@ inline void compose_inverse(FigureEdits& older, const FigureEdits& newer) {
     }
     edits_detail::compose_entries(older.texts, newer.texts, [](const auto& t) { return t.id; });
     keep_older(older.legend, newer.legend);
+    keep_older(older.supxtitle, newer.supxtitle);
+    keep_older(older.supytitle, newer.supytitle);
+    keep_older(older.supxtitle_opts, newer.supxtitle_opts);
+    keep_older(older.supytitle_opts, newer.supytitle_opts);
     keep_older(older.suptitle, newer.suptitle);
     keep_older(older.suptitle_opts, newer.suptitle_opts);
     keep_older(older.margins, newer.margins);

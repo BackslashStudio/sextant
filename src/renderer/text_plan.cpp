@@ -266,6 +266,14 @@ TextDraw plan_tick_label(const std::string& label, const std::string& font_path,
     return d;
 }
 
+TextDraw plan_shared_title(const std::string& text, const SharedTitleOptions& opts, bool y) {
+    TextDraw d;
+    lay_out_block(text, {.fontsize = opts.fontsize, .color = opts.color, .font_path = opts.font_path,
+                         .ha = opts.align, .va = VAlign::Center, .rotation = y ? 90.0f : 0.0f,
+                         .pad = 0.5f * kSuptitlePad}, opts.offset_x, opts.offset_y, d);
+    return d;
+}
+
 std::vector<TextDraw> plan_figure_texts(const std::vector<FigureTextPlot>& texts, int width, int height) {
     std::vector<std::size_t> ordered;
     for (std::size_t i = 0; i < texts.size(); ++i)

@@ -61,9 +61,17 @@ namespace lt {
         FigureEditBox box;
         std::size_t vertices = 0;
         for (int f = 0; f < 3; ++f) {
+            if (f == 1) {
+                ++fs.generation;
+                fs.shared_titles.x = std::string(254, 'a') + "\xe2\x88\x92";
+                fs.shared_titles.y_opts.fontsize = 31;
+            }
             ImGui::NewFrame();
             ImGui::SetNextWindowSize(ImVec2(420.0f, 820.0f));
             draw_cosmetic_window(fs, box, st);
+            check(st.cosmetic.supxtitle.text == fs.shared_titles.x &&
+                  st.cosmetic.supytitle.opts.fontsize == fs.shared_titles.y_opts.fontsize,
+                  "panel reads complete shared titles after unstamped import");
             ImGui::Render();
             vertices = 0;
             const ImDrawData* dd = ImGui::GetDrawData();

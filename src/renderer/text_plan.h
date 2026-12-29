@@ -65,6 +65,9 @@ struct TextDraw {
 // extent. The layout sets the final anchor after fitting the frame.
 TextDraw plan_tick_label(const std::string& label, const std::string& font_path, float size, Color color, float degrees);
 
+// The unrotated box height includes the full shared title band padding.
+TextDraw plan_shared_title(const std::string& text, const SharedTitleOptions& opts, bool y);
+
 // Full-canvas overlay, independent of the axes layout.
 std::vector<TextDraw> plan_figure_texts(const std::vector<FigureTextPlot>& texts, int width, int height);
 

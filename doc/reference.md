@@ -8,7 +8,7 @@ a row says otherwise; colours are `Color`.
 For how these are used, see the [API guide](api.md) and [3D plots](3d.md).
 
 - [Figure and output](#figure-and-output): [FigureOptions](#figureoptions) ·
-  [FigureMargins](#figuremargins) · [SuptitleOptions](#suptitleoptions) ·
+  [FigureMargins](#figuremargins) · [SuptitleOptions](#suptitleoptions) · [SharedTitleOptions](#sharedtitleoptions) ·
   [SubplotSpan](#subplotspan) · [FigureSize](#figuresize) ·
   [PngExportOptions](#pngexportoptions) · [SvgExportOptions](#svgexportoptions) ·
   [SvgSaveReport](#svgsavereport) · [SvgRender](#svgrender) · [RgbaImage](#rgbaimage) ·
@@ -87,6 +87,14 @@ Passed to `Figure::set_suptitle_style()`. The text is `Figure::suptitle()`.
 | `font_path` | `std::string` | empty | Absolute font file path; empty = default font |
 | `align` | `HAlign` | `Center` | `Left`/`Right` anchor to the figure edge |
 | `offset_x`, `offset_y` | `float` | `0` | Nudge as drawn; does not enlarge the title band |
+
+### SharedTitleOptions
+
+`Figure::set_supxtitle_style()` and `Figure::set_supytitle_style()` take independent
+settings with the same fields as [SuptitleOptions](#suptitleoptions). `fontsize` defaults
+to `16.5` px, also set by `supxtitle(text, fontsize)` or `supytitle(text, fontsize)`.
+`align` refers to the grid edge: `Left`/`Right` mean bottom/top on the rotated y title.
+Positive offsets move right and down on screen without changing the reserved space.
 
 ### SubplotSpan
 

@@ -113,6 +113,7 @@ struct Figure::Impl {
 
     std::string     suptitle_text;
     SuptitleOptions suptitle_opts;
+    SharedTitles shared_titles;
     FigureLegend legend;
     std::vector<FigureTextPlot> texts;
     ObjectId last_object = 0;

@@ -1262,10 +1262,17 @@ struct FigureStamps {
 
     unsigned long long col_gap = 0, row_gap = 0, legend = 0;
 
+    unsigned long long supxtitle = 0, supxtitle_style = 0, supytitle = 0, supytitle_style = 0;
+
     static constexpr FigureStamps any() {
         constexpr auto m = ~0ull;
-        return { m, m, m, m, m, m, m };
+        return { m, m, m, m, m, m, m, m, m, m, m };
     }
+};
+
+struct SharedTitles {
+    std::string x, y;
+    SharedTitleOptions x_opts, y_opts;
 };
 
 struct FigureLegend {
@@ -2179,6 +2186,7 @@ struct FigureSnapshot {
     // Figure-level title.
     std::string suptitle;
     SuptitleOptions suptitle_opts;
+    SharedTitles shared_titles;
     FigureLegend legend;
     std::vector<FigureTextPlot> texts;
     FigureStamps stamps;

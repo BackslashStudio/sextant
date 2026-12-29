@@ -1273,6 +1273,17 @@ namespace sextant {
         float offset_y = 0.0f;
     };
 
+    // Shared axis titles align along the grid edge. Offsets are in screen
+    // pixels (right, down), independent of rotation and band measurement.
+    struct SharedTitleOptions {
+        float fontsize = 16.5f;
+        Color color = {0.1f, 0.1f, 0.1f, 1.0f};
+        std::string font_path;
+        HAlign align = HAlign::Center;
+        float offset_x = 0.0f;
+        float offset_y = 0.0f;
+    };
+
     // Space in pixels between the figure edge and the subplot grid. Gaps between
     // subplots are FigureOptions::subplot_col_gap / subplot_row_gap.
     struct FigureMargins {

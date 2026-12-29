@@ -202,6 +202,7 @@ namespace sextant {
     struct FigureMeasure {
         std::vector<CellMeasure> cells; // index-parallel with FigureSnapshot::axes
         CellMeasure figure_legend;
+        TextDraw supxtitle, supytitle; // box.h reserves the bottom / left band
         float suptitle_band = 0.0f;
     };
 
@@ -398,6 +399,7 @@ namespace sextant {
     struct FigureLayout {
         std::vector<CellLayout> cells; // index-parallel with FigureSnapshot::axes
         CellLayout figure_legend;
+        std::vector<TextDraw> shared_titles;
         GridTracks tracks;
         float suptitle_band = 0.0f;
     };

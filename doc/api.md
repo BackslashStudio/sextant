@@ -1064,6 +1064,21 @@ fig->suptitle("Experiment 7");     // one title over the whole subplot grid
 "Title" names an axis or the whole axes; "label" is the text under an individual
 tick. `fontsize` is in pixels as drawn.
 
+**Shared axis titles.** Give the grid one x title below it and one y title on the left:
+
+```cpp
+fig->supxtitle("Elapsed time (s)");
+fig->supytitle("Power (W)");
+fig->set_supxtitle_style({.fontsize = 18, .offset_y = 2});
+```
+
+Both default to 16.5 px and centre on the grid, not the canvas. The y title reads
+bottom to top. Each gets a band measured from its text, including math and line breaks.
+Pass `""` to release just that band. Outside figure legends sit beyond these bands,
+but a top legend stays below the suptitle. Free axes keep their rectangles.
+`set_supxtitle_style()` and `set_supytitle_style()` each replace all
+[SharedTitleOptions](reference.md#sharedtitleoptions) for that title, including its size.
+
 **Figure text.** Place a note on the whole canvas, even without axes:
 
 ```cpp
@@ -1078,7 +1093,7 @@ if (auto i = fig->text_index(note)) {
 
 `x` and `y` are finite fractions from the bottom left. Notes follow a resize and clip at the
 figure edges. They take [TextOptions](reference.md#textoptions), not data coordinates or arrows.
-They affect neither limits nor legends. They draw above cells, below the suptitle and figure legend,
+They affect neither limits nor legends. They draw above cells, below the figure titles and legend,
 in ascending `zorder` then creation order (`set_zorder(id, z)` and `zorder(id)`).
 
 `text_count()` includes hidden notes. `set_text_data(i, text, x, y)` keeps the ID and appearance;
@@ -1675,7 +1690,7 @@ for (const std::string& m : other->load_style("house.yaml"))
 `StyleDetail::Style` is how the figure looks: margins, gaps and background, each
 axes' style, grid, legend, colorbars, scales, tick formats and aspect, the 3D camera
 and box, polar rings, and every plot object's options. `State` adds what is
-content-like: titles and the suptitle, limits, tick positions and labels, figure
+content-like: titles (including all three figure titles), limits, tick positions and labels, figure
 size, cell zorder and free-cell rectangles (including insets). Plot data is
 never written, nor annotation text or `dpi`. The file
 starts with `sextant_style: 1`, its format version. `style_yaml()` reads a shown

@@ -1,10 +1,113 @@
-// Full-canvas text: identity, placement, painting and appearance-only imports.
+// Figure titles and full-canvas text: placement, painting, edits and imports.
 #include "layout_test.h"
 #include "figure_impl.h"
 #include "style_file.h"
 
 namespace lt {
+    static void shared_titles() {
+        using namespace sextant;
+        using Access = detail::CellAccess;
+        auto f = Figure::create();
+        auto ax = f->add_subplot(1, 1, 1);
+        const std::vector<double> v{1, 2};
+        ax->line(v, v, {.name = "key"});
+        f->add_axes({.6, .6, .2, .2});
+        auto& impl = detail::FigureAccess::impl(*f);
+        auto fit = [&] { return compute_figure_layout(impl.build_figure_snapshot(), 720, 480); };
+        const auto plain = fit();
+        f->suptitle("Overview");
+        f->supxtitle("Elapsed");
+        f->supytitle("Signal");
+        const auto both = fit();
+        const auto grid = both.cells[0].cell;
+        const auto free = both.cells[1].cell;
+        auto near = [](float a, float b) { return std::abs(a - b) < .01f; };
+        check(both.shared_titles.size() == 2 && both.shared_titles[0].fontsize == 16.5f
+              && both.shared_titles[1].fontsize == 16.5f, "independent shared title defaults");
+        const auto& x = both.shared_titles.at(0);
+        const auto& y = both.shared_titles.at(1);
+        check(near(x.ax, grid.x + grid.w / 2) && near(x.ay, grid.y + grid.h + x.box.h / 2)
+              && near(y.ax, grid.x - y.box.h / 2) && near(y.ay, grid.y + grid.h / 2)
+              && near(y.angle, -1.5708f), "shared titles centre on grid edges and y reads upwards");
+        const auto orig = plain.cells[1].cell;
+        check(free.x == orig.x && free.y == orig.y && free.w == orig.w && free.h == orig.h,
+              "title bands do not move free cells");
+        const auto svg = f->render_svg().svg;
+        check(svg.find("rotate(-90") != std::string::npos && svg.find(">Signal<") != std::string::npos
+              && svg.find(">Elapsed<") != std::string::npos, "SVG paints both titles with rotated y");
+        f->supxtitle("");
+        const auto no_x = fit().cells[0].cell;
+        check(near(no_x.h, grid.h + x.box.h) && near(no_x.w, grid.w), "empty x frees only bottom band");
+        f->supxtitle("Elapsed");
+        f->supytitle("");
+        const auto no_y = fit().cells[0].cell;
+        check(near(no_y.w, grid.w + y.box.h) && near(no_y.h, grid.h), "empty y frees only left band");
+        f->supytitle("Signal");
+        f->suptitle("");
+        check(near(fit().cells[0].cell.h, grid.h + both.suptitle_band), "empty suptitle frees only top band");
+        f->suptitle("Overview");
+        f->supxtitle("Elapsed\n$\\frac{a}{b}$");
+        check(fit().cells[0].cell.h < grid.h, "multiline math increases measured title band");
+        for (auto side : {LegendAnchor::OutsideLC, LegendAnchor::OutsideBC, LegendAnchor::OutsideTC}) {
+            f->legend({.anchor = side});
+            const auto layout = fit();
+            const auto key = layout.figure_legend.legend;
+            const auto& tx = layout.shared_titles[0];
+            const auto& ty = layout.shared_titles[1];
+            check(key.w > 0 && (side == LegendAnchor::OutsideLC ? key.x + key.w <= ty.ax - ty.box.h / 2
+                              : side == LegendAnchor::OutsideBC ? key.y >= tx.ay + tx.box.h / 2
+                              : key.y >= layout.suptitle_band && key.y + key.h <= layout.cells[0].cell.y),
+                  "outside keys clear shared titles but stay below suptitle");
+            const auto fs = impl.build_figure_snapshot();
+            const auto size = figure_size_for_frame(fs, 1, 320, 200);
+            const auto frame = compute_figure_layout(fs, static_cast<int>(std::lround(size.width)),
+                                                     static_cast<int>(std::lround(size.height))).cells[0].frame;
+            check(std::abs(frame.w - 320) <= 1 && std::abs(frame.h - 200) <= 1, "inverse includes all bands");
+        }
+        f->set_supxtitle_style({.fontsize = 24, .offset_x = 7});
+        f->set_supytitle_style({.fontsize = 19, .align = HAlign::Right});
+        Access::set_shared_title_text(*f, false, "Time");
+        Access::set_shared_title_text(*f, true, "");
+        check(fit().shared_titles.size() == 1 && Access::shared_title(*f, true).second.fontsize == 19,
+              "text-only hide preserves shared title style");
+        Access::set_shared_title_text(*f, true, "Power");
+        auto dst = Figure::create();
+        dst->supxtitle("local");
+        dst->apply_style_yaml(f->style_yaml());
+        auto [name, look] = Access::shared_title(*dst, false);
+        check(name == "local" && look.fontsize == 24 && look.offset_x == 7
+              && Access::shared_title(*dst, true).first.empty()
+              && Access::shared_title(*dst, true).second.align == HAlign::Right, "Style transfers only looks");
+        dst->apply_style_yaml(f->style_yaml(Figure::StyleDetail::State));
+        check(Access::shared_title(*dst, false).first == "Time" && Access::shared_title(*dst, true).first == "Power",
+              "State transfers both shared title strings");
+        impl.apply_edits_and_publish();
+        FigureEdits edits;
+        edits.supxtitle = "panel";
+        edits.supytitle_opts = SharedTitleOptions{.fontsize = 32};
+        FigureEdits stale = edits;
+        stale.fig_seen = {};
+        stale.supxtitle = "stale";
+        stale.supytitle_opts->fontsize = 10;
+        merge_figure_edits(edits, stale);
+        check(edits.supxtitle == "panel" && edits.supytitle_opts->fontsize == 32,
+              "older queued title edits cannot displace a journaled undo");
+        auto undo = impl.apply_edits(edits);
+        auto titles = [&] { return impl.snapshot_box.load()->shared_titles; };
+        check(titles().x == "panel" && titles().y_opts.fontsize == 32, "panel changes text and appearance");
+        auto redo = impl.apply_edits(undo);
+        check(titles().x == "Time" && titles().y_opts.fontsize == 19, "undo restores both fields");
+        impl.apply_edits(redo);
+        f->supxtitle("program");
+        impl.apply_edits_and_publish();
+        check(titles().x == "program" && titles().y_opts.fontsize == 32, "new setter defeats only its own edits");
+        f->clear();
+        check(fit().shared_titles.empty() && Access::shared_title(*f, true).second.fontsize == 16.5f,
+              "clear removes shared titles and resets styles");
+    }
+
     void test_figure_decorations() {
+        shared_titles();
         using namespace sextant;
         auto f = Figure::create();
         check(!f->last_object() && !f->text_count(), "figure starts without objects");

@@ -392,9 +392,20 @@ void sync_figure_from_snapshot(CosmeticState& c, const FigureSnapshot& fsnap) {
         c.figure_legend = fsnap.legend;
         c.figure_legend_stamp = fsnap.stamps.legend;
     }
-    if (c.suptitle_synced) return;
-    std::snprintf(c.suptitle_buf, sizeof(c.suptitle_buf), "%s", fsnap.suptitle.c_str());
-    c.suptitle_local  = fsnap.suptitle_opts;
+    // Undo and panel imports publish new snapshots without caller setter stamps.
+    if (c.suptitle_synced && c.title_generation == fsnap.generation) return;
+    auto sync = [](auto& fields, const std::string& text, const auto& opts) {
+        if (fields.text != text) {
+            fields.text = text;
+            ++fields.text_id; // discard ImGui's active buffer on an external replacement
+        }
+        fields.opts = opts;
+    };
+    const auto& t = fsnap.shared_titles;
+    sync(c.suptitle, fsnap.suptitle, fsnap.suptitle_opts);
+    sync(c.supxtitle, t.x, t.x_opts);
+    sync(c.supytitle, t.y, t.y_opts);
+    c.title_generation = fsnap.generation;
     c.suptitle_synced = true;
 }
 
@@ -464,38 +475,52 @@ bool draw_tick_table(const char* table_id, std::vector<Tick>& scratch) {
     return changed;
 }
 
-// The suptitle controls, figure-level and shared by the 2D and 3D panels
-// (under the Figure group's "Suptitle" heading).
-void draw_suptitle_fields(CosmeticRefs& st, FigureEditBox& edit_box) {
-    auto push = [&]{ edit_box.update_figure([&](FigureEdits& f){ f.suptitle_opts = st.cosmetic.suptitle_local; }); };
+// Figure title controls shared by the 2D and 3D panels.
+template<class Options>
+void draw_title_fields(const char* label, CosmeticState::TitleFields<Options>& fields, FigureEditBox& edit_box,
+                       std::optional<std::string> FigureEdits::*text, std::optional<Options> FigureEdits::*style) {
+    ImGui::SeparatorText(label);
+    ImGui::PushID(label);
+    auto& opts = fields.opts;
+    auto push = [&]{ edit_box.update_figure([&](FigureEdits& f){ f.*style = opts; }); };
 
     // Three tables (the middle row has two pairs); matching first columns.
     if (begin_field_table("suptxt")) {
-        field_row("Suptitle");
-        if (ImGui::InputText("##suptitle", st.cosmetic.suptitle_buf, sizeof(st.cosmetic.suptitle_buf)))
-            edit_box.update_figure([&](FigureEdits& f){ f.suptitle = st.cosmetic.suptitle_buf; });
+        field_row(label);
+        ImGui::PushID(static_cast<int>(fields.text_id));
+        auto resize = [](ImGuiInputTextCallbackData* data) {
+            auto& value = *static_cast<std::string*>(data->UserData);
+            value.resize(static_cast<std::size_t>(data->BufTextLen));
+            data->Buf = value.data();
+            return 0;
+        };
+        if (ImGui::InputText("##suptitle", fields.text.data(), fields.text.size() + 1,
+                             ImGuiInputTextFlags_CallbackResize, resize, &fields.text))
+            edit_box.update_figure([&](FigureEdits& f){ f.*text = fields.text; });
+        ImGui::PopID();
         field_row("Font");
-        if (font_combo("##supfont", st.cosmetic.suptitle_local.font_path)) push();
+        if (font_combo("##supfont", opts.font_path)) push();
         end_field_table();
     }
     if (begin_field_table("supcs", 2)) {
         field_row("Color");
-        if (color_swatch("##supcol", st.cosmetic.suptitle_local.color)) push();
+        if (color_swatch("##supcol", opts.color)) push();
         field_next("Size");
-        if (drag_float("##supsz", &st.cosmetic.suptitle_local.fontsize, 1.0f, 96.0f, 0.2f, "%.1f px")) push();
+        if (drag_float("##supsz", &opts.fontsize, 1.0f, 96.0f, 0.2f, "%.1f px")) push();
         end_field_table();
     }
     if (begin_field_table("supal")) {
         field_row("Align");
-        if (halign_combo("##supalign", st.cosmetic.suptitle_local.align)) push();
+        if (halign_combo("##supalign", opts.align)) push();
         field_row("Offset");
         split_begin(2);
-        if (drag_float("##supox", &st.cosmetic.suptitle_local.offset_x, -2000.0f, 2000.0f, 0.5f, "x %.0f px")) push();
+        if (drag_float("##supox", &opts.offset_x, -2000.0f, 2000.0f, 0.5f, "x %.0f px")) push();
         split_next();
-        if (drag_float("##supoy", &st.cosmetic.suptitle_local.offset_y, -2000.0f, 2000.0f, 0.5f, "y %.0f px")) push();
+        if (drag_float("##supoy", &opts.offset_y, -2000.0f, 2000.0f, 0.5f, "y %.0f px")) push();
         split_end();
         end_field_table();
     }
+    ImGui::PopID();
 }
 
 // Margins and gaps: figure-level, shared by both panels (under "Layout").
@@ -638,8 +663,9 @@ void draw_legend_fields(LegendOptions& opts, bool& enabled, Push push_legend);
 void draw_figure_group(CosmeticRefs& st, const FigureSnapshot& fsnap,
                        FigureEditBox& edit_box, int idx) {
     if (!section("Figure")) return;
-    ImGui::SeparatorText("Suptitle");
-    draw_suptitle_fields(st, edit_box);
+    draw_title_fields("Suptitle", st.cosmetic.suptitle, edit_box, &FigureEdits::suptitle, &FigureEdits::suptitle_opts);
+    draw_title_fields("Shared x title", st.cosmetic.supxtitle, edit_box, &FigureEdits::supxtitle, &FigureEdits::supxtitle_opts);
+    draw_title_fields("Shared y title", st.cosmetic.supytitle, edit_box, &FigureEdits::supytitle, &FigureEdits::supytitle_opts);
     ImGui::SeparatorText("Figure legend");
     ImGui::PushID("figureLegend");
     auto& legend = st.cosmetic.figure_legend;

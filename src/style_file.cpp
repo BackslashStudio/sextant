@@ -909,6 +909,7 @@ struct FigLevel {
     std::vector<float> col_ratios, row_ratios;
     std::string suptitle;
     SuptitleOptions suptitle_opts;
+    SharedTitles shared_titles;
     FigureLegend legend;
     const std::vector<FigureTextPlot>* texts = nullptr;
     bool snapshot = false;
@@ -978,6 +979,8 @@ Node write_doc(const FigLevel& fl, GridShape g, const std::vector<C>& cells, boo
                 f.add("size", std::move(size));
             }
             put(f, "suptitle", fl.suptitle);
+            put(f, "supxtitle", fl.shared_titles.x);
+            put(f, "supytitle", fl.shared_titles.y);
         }
         put(f, "background", fl.background);
         put_section(f, "margins", fl.margins);
@@ -989,6 +992,8 @@ Node write_doc(const FigLevel& fl, GridShape g, const std::vector<C>& cells, boo
         put(f, "col_ratios", fl.col_ratios);
         put(f, "row_ratios", fl.row_ratios);
         put_section(f, "suptitle_style", fl.suptitle_opts);
+        put_section(f, "supxtitle_style", fl.shared_titles.x_opts);
+        put_section(f, "supytitle_style", fl.shared_titles.y_opts);
         put(f, "legend", fl.legend.enabled);
         put_legend(f, fl.legend.opts, state);
         if (!fl.texts->empty()) f.add("text", objects_node(*fl.texts));
@@ -1139,6 +1144,8 @@ void read_doc(const Node& root, const FigLevel& cur, GridShape have, const std::
                     is.add("figure.size: expected [width, height] of positive integers");
             }
             f.set("suptitle", fe.suptitle);
+            f.set("supxtitle", fe.supxtitle);
+            f.set("supytitle", fe.supytitle);
             f.set("background", fe.background);
             f.section("margins", cur.margins, fe.margins);
             const auto gap = [&](const char* pixels, const char* fraction, float current,
@@ -1171,6 +1178,8 @@ void read_doc(const Node& root, const FigLevel& cur, GridShape have, const std::
             ratios("col_ratios", have.cols, fe.col_ratios);
             ratios("row_ratios", have.rows, fe.row_ratios);
             f.section("suptitle_style", cur.suptitle_opts, fe.suptitle_opts);
+            f.section("supxtitle_style", cur.shared_titles.x_opts, fe.supxtitle_opts);
+            f.section("supytitle_style", cur.shared_titles.y_opts, fe.supytitle_opts);
             if (const Node* n = f.at("text")) {
                 objects_read(*n, *cur.texts, fe.texts, is, f.sub("text"),
                              {next_snapshot_generation(), cur.snapshot});
@@ -1280,6 +1289,7 @@ FigLevel snap_level(const FigureSnapshot& s) {
     f.row_ratios = s.row_ratios;
     f.suptitle = s.suptitle;
     f.suptitle_opts = s.suptitle_opts;
+    f.shared_titles = s.shared_titles;
     f.legend = s.legend;
     f.texts = &s.texts;
     f.snapshot = true;
@@ -1356,6 +1366,7 @@ struct Figure::Impl::StyleFile {
         f.row_ratios = d.row_ratios;
         f.suptitle = d.suptitle_text;
         f.suptitle_opts = d.suptitle_opts;
+        f.shared_titles = d.shared_titles;
         f.legend = d.legend;
         f.texts = &d.texts;
         f.size = std::pair{d.opts.width, d.opts.height};
@@ -1395,6 +1406,10 @@ struct Figure::Impl::StyleFile {
             }, slot.axes);
         }
         d.apply_figure_level(fe);
+        if (fe.supxtitle) d.stamps.supxtitle = next_snapshot_generation();
+        if (fe.supytitle) d.stamps.supytitle = next_snapshot_generation();
+        if (fe.supxtitle_opts) d.stamps.supxtitle_style = next_snapshot_generation();
+        if (fe.supytitle_opts) d.stamps.supytitle_style = next_snapshot_generation();
         if (fe.legend) d.stamps.legend = next_snapshot_generation();
         d.fold_ratios(fe.col_ratios, fe.row_ratios);
     }

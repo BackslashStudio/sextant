@@ -614,11 +614,19 @@ namespace sextant {
             return m;
         }
 
-        FigureMeasure measure_with(const FigureSnapshot& fsnap, const std::vector<CellPrep>& prep,
-                                   const FigureMeasure* frozen) {
+        FigureMeasure measure_decorations(const FigureSnapshot& fsnap) {
             FigureMeasure out;
             out.suptitle_band = suptitle_band_height(fsnap.suptitle, fsnap.suptitle_opts);
+            const auto& t = fsnap.shared_titles;
+            out.supxtitle = plan_shared_title(t.x, t.x_opts, false);
+            out.supytitle = plan_shared_title(t.y, t.y_opts, true);
             out.figure_legend = figure_legend_measure(fsnap);
+            return out;
+        }
+
+        FigureMeasure measure_with(const FigureSnapshot& fsnap, const std::vector<CellPrep>& prep,
+                                   const FigureMeasure* frozen) {
+            FigureMeasure out = measure_decorations(fsnap);
             out.cells.reserve(fsnap.axes.size());
             for (std::size_t i = 0; i < fsnap.axes.size(); ++i) {
                 CellMeasure m = measure(fsnap.axes[i], prep[i]);
@@ -1421,8 +1429,10 @@ namespace sextant {
     }
 
     // grid_tracks() at a fractional figure size (the inverse solves between pixels).
-    static GridTracks tracks_at(const FigureSnapshot& fsnap, float suptitle_band, float fig_w, float fig_h,
-                                const CellMeasure& legend, LegendRows* placed = nullptr) {
+    static GridTracks tracks_at(const FigureSnapshot& fsnap, const FigureMeasure& measure, float fig_w, float fig_h,
+                                LegendRows* placed = nullptr) {
+        const float suptitle_band = measure.suptitle_band;
+        const auto& legend = measure.figure_legend;
         int rows = std::max(1, fsnap.grid_rows), cols = std::max(1, fsnap.grid_cols);
         if (!fsnap.grid_rows || !fsnap.grid_cols) {
             // Synthetic snapshots need not carry an explicit grid shape.
@@ -1443,6 +1453,8 @@ namespace sextant {
             case DecorSide::Bottom: m.bottom += legend.legend_margin + keys.h; break;
             default: break;
         }
+        m.left += measure.supytitle.box.h;
+        m.bottom += measure.supxtitle.box.h;
         GridTracks t;
         // available = n * mean + (n - 1) * fraction * mean. Resolve here so
         // window resize, exports, drag boundaries and the inverse all agree.
@@ -1499,9 +1511,8 @@ namespace sextant {
         // Every frame grows with the figure (a group member's too), so each
         // side is a monotonic search: the width first, since the heights depend
         // on it (a wrapped legend) and not the other way round.
-        const float band = measure.suptitle_band;
         const auto fit_at = [&](float w, float h) {
-            const GridTracks t = tracks_at(fsnap, band, w, h, measure.figure_legend);
+            const GridTracks t = tracks_at(fsnap, measure, w, h);
             std::vector<PlotRect> cells;
             cells.reserve(fsnap.axes.size());
             for (const auto& a : fsnap.axes) cells.push_back(cell_rect(a.slot, t, {0, 0, w, h}));
@@ -1526,8 +1537,9 @@ namespace sextant {
 
     GridTracks grid_tracks(const FigureSnapshot& fsnap, float suptitle_band, int fig_w, int fig_h) {
         const MathTextScope math(fsnap.mathtext, fsnap.math_font);
-        return tracks_at(fsnap, suptitle_band, static_cast<float>(fig_w), static_cast<float>(fig_h),
-                         figure_legend_measure(fsnap));
+        auto measure = measure_decorations(fsnap);
+        measure.suptitle_band = suptitle_band;
+        return tracks_at(fsnap, measure, static_cast<float>(fig_w), static_cast<float>(fig_h));
     }
 
     float middle_baseline_offset(const std::string& font_path, float fontsize) {
@@ -1976,14 +1988,31 @@ namespace sextant {
             const std::vector<CellMeasure>& ms = measure.cells;
             LegendRows keys;
             const auto& legend = measure.figure_legend;
-            out.tracks = tracks_at(fsnap, out.suptitle_band, fw, fh, legend, &keys);
+            out.tracks = tracks_at(fsnap, measure, fw, fh, &keys);
             const auto& t = out.tracks;
+            const float left = t.col_x.front(), right = t.col_x.back() + t.col_w.back();
+            const float top = t.row_y.front(), bottom = t.row_y.back() + t.row_h.back();
+            const float xb = measure.supxtitle.box.h, yb = measure.supytitle.box.h;
+            auto anchor = [](HAlign align, float start, float end) {
+                if (align == HAlign::Left) return start;
+                if (align == HAlign::Right) return end;
+                return (start + end) * 0.5f;
+            };
+            if (xb > 0) {
+                auto& x = out.shared_titles.emplace_back(measure.supxtitle);
+                x.ax += anchor(x.ha, left, right);
+                x.ay += bottom + xb * 0.5f;
+            }
+            if (yb > 0) {
+                auto& y = out.shared_titles.emplace_back(measure.supytitle);
+                y.ax += left - yb * 0.5f;
+                y.ay += anchor(y.ha, bottom, top);
+            }
             if (!keys.slots.empty()) {
                 auto& c = out.figure_legend;
                 c.frame = {0, 0, fw, fh};
-                c.extended = {t.col_x.front(), t.row_y.front(),
-                              t.col_x.back() + t.col_w.back() - t.col_x.front(),
-                              t.row_y.back() + t.row_h.back() - t.row_y.front()};
+                // Outside keys surround the grid and both axis title bands.
+                c.extended = {left - yb, top, right - left + yb, bottom - top + xb};
                 c.legend_entries = legend.dec.legend_entries;
                 place_legend(c, fsnap.legend.opts, keys, legend.dec.legend_title_h);
             }

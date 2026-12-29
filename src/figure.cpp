@@ -212,6 +212,7 @@ FigureSnapshot Figure::Impl::build_figure_snapshot() const {
     fs.row_ratios    = row_ratios;
     fs.suptitle      = suptitle_text;
     fs.suptitle_opts = suptitle_opts;
+    fs.shared_titles = shared_titles;
     fs.legend = legend;
     fs.texts = texts;
     fs.stamps        = stamps;
@@ -250,7 +251,8 @@ void Figure::Impl::fold_ratios(const std::optional<std::vector<float>>& cols,
 
 void Figure::Impl::apply_figure_level(const FigureEdits& e) {
     apply_figure_edits(e, stamps, suptitle_text, suptitle_opts, opts.margins,
-                       opts.background, opts.subplot_col_gap, opts.subplot_row_gap, nullptr, &spacing, &legend, &texts);
+                       opts.background, opts.subplot_col_gap, opts.subplot_row_gap, nullptr, &spacing,
+                       &legend, &texts, &shared_titles);
 }
 
 void Figure::Impl::apply_edits_and_publish() {
@@ -402,7 +404,7 @@ std::shared_ptr<FigureSnapshot> Figure::Impl::patched(const FigureSnapshot& prev
     // apply_edits_and_publish()) so they take effect without refresh().
     apply_figure_edits(edits, next->stamps, next->suptitle, next->suptitle_opts,
                        next->margins, next->background, next->col_gap, next->row_gap, inv, &next->spacing,
-                       &next->legend, &next->texts);
+                       &next->legend, &next->texts, &next->shared_titles);
     for (auto& a : next->axes) {
         const auto* edit = edits.find_cell_edit(a.slot.cell_id);
         if (!edit) continue;
@@ -858,6 +860,7 @@ void Figure::clear() {
     d->last_object = 0;
     d->suptitle_text.clear();
     d->suptitle_opts = {};
+    d->shared_titles = {};
     if (d->snapshot_box.load()) d->apply_edits_and_publish();
 }
 
@@ -1437,6 +1440,40 @@ Figure& Figure::set_text_visible(std::size_t i, bool visible) {
 
 bool Figure::text_visible(std::size_t i) const {
     return read_back::at(d->texts, i, "Figure::text_visible").opts.visible;
+}
+
+std::pair<std::string, SharedTitleOptions> detail::CellAccess::shared_title(const Figure& f, bool y) {
+    const auto& t = f.d->shared_titles;
+    return y ? std::pair{t.y, t.y_opts} : std::pair{t.x, t.x_opts};
+}
+
+void detail::CellAccess::set_shared_title_text(Figure& f, bool y, std::string_view text) {
+    warn_math(f.d->opts.mathtext, y ? "Figure::supytitle" : "Figure::supxtitle", text);
+    auto& t = f.d->shared_titles;
+    (y ? t.y : t.x) = text;
+    (y ? f.d->stamps.supytitle : f.d->stamps.supxtitle) = next_snapshot_generation();
+}
+
+void Figure::supxtitle(std::string_view text, float fontsize) {
+    detail::CellAccess::set_shared_title_text(*this, false, text);
+    d->shared_titles.x_opts.fontsize = fontsize;
+    d->stamps.supxtitle_style = d->stamps.supxtitle;
+}
+
+void Figure::supytitle(std::string_view text, float fontsize) {
+    detail::CellAccess::set_shared_title_text(*this, true, text);
+    d->shared_titles.y_opts.fontsize = fontsize;
+    d->stamps.supytitle_style = d->stamps.supytitle;
+}
+
+void Figure::set_supxtitle_style(SharedTitleOptions opts) {
+    d->shared_titles.x_opts = std::move(opts);
+    d->stamps.supxtitle_style = next_snapshot_generation();
+}
+
+void Figure::set_supytitle_style(SharedTitleOptions opts) {
+    d->shared_titles.y_opts = std::move(opts);
+    d->stamps.supytitle_style = next_snapshot_generation();
 }
 
 void Figure::suptitle(std::string_view text, float fontsize) {

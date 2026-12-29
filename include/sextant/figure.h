@@ -239,6 +239,8 @@ namespace sextant {
             static void reverse_legend(Figure&);
             static void rebind_legend(Figure&, LegendOptions);
             static std::vector<std::string> legend_labels(Figure&);
+            static std::pair<std::string, SharedTitleOptions> shared_title(const Figure&, bool y);
+            static void set_shared_title_text(Figure&, bool y, std::string_view text);
             static std::pair<bool, bool> legend_flags(Figure&);
             template<class T> static std::pair<bool, bool> legend_flags(T&);
             template<class T> static auto& legend_cell(T&);
@@ -335,7 +337,7 @@ namespace sextant {
         void remove_axes(const std::shared_ptr<Axes3D>& axes);
         void remove_axes(const std::shared_ptr<PolarAxes>& axes);
 
-        // Detach all axes and forget the grid, its weights, figure objects, suptitle and legend.
+        // Detach all axes and forget the grid, its weights, figure objects, titles and legend.
         // Keep the window, size, appearance and event connections.
         void clear();
 
@@ -511,7 +513,7 @@ namespace sextant {
         std::optional<int> zorder(ObjectId id) const;
 
         // Fractions from the bottom left, clipped to the full figure. Drawn
-        // above cells in (zorder, id) order, below the suptitle and figure legend.
+        // above cells in (zorder, id) order, below the figure titles and legend.
         Figure& text(double x, double y, std::string_view text, const TextOptions& opts = {});
         std::size_t text_count() const;
         std::optional<std::size_t> text_index(ObjectId id) const;
@@ -529,6 +531,13 @@ namespace sextant {
         void suptitle(std::string_view text, float fontsize = 21.0f);
 
         void set_suptitle_style(SuptitleOptions opts = {});
+
+        // Shared axis titles below and left of the grid (y reads bottom to top).
+        // Empty text releases that band. Each style setter replaces all options.
+        void supxtitle(std::string_view text, float fontsize = 16.5f);
+        void supytitle(std::string_view text, float fontsize = 16.5f);
+        void set_supxtitle_style(SharedTitleOptions opts = {});
+        void set_supytitle_style(SharedTitleOptions opts = {});
 
         // Independent of cell legends. Collect all attached cells in creation
         // order, or select live objects anywhere in this figure with entries.

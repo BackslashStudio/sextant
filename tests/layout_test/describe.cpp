@@ -358,7 +358,7 @@ namespace lt {
         STRUCT(ViolinOptions)
         STRUCT(GridOptions)
         STRUCT(PolyOptions) STRUCT(CircleOptions) STRUCT(WedgeOptions) STRUCT(PieOptions)
-        STRUCT(Spine) STRUCT(Spines) STRUCT(AxesStyle) STRUCT(LegendOptions) STRUCT(ColorbarOptions) STRUCT(SuptitleOptions)
+        STRUCT(Spine) STRUCT(Spines) STRUCT(AxesStyle) STRUCT(LegendOptions) STRUCT(ColorbarOptions) STRUCT(SuptitleOptions) STRUCT(SharedTitleOptions)
         STRUCT(FigureMargins) STRUCT(TextOptions) STRUCT(ArrowOptions)
         STRUCT(FigureOptions) STRUCT(SvgExportOptions) STRUCT(PngExportOptions)
         STRUCT(Camera3D) STRUCT(Plane2DOptions) STRUCT(Bar3DOptions) STRUCT(SurfaceOptions)

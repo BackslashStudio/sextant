@@ -72,7 +72,7 @@ fig->show();
 
 | Part | What it edits |
 |---|---|
-| **Cosmetic panel** | The *axes*: titles, limits, ticks, grid, frame, legend, colorbar. The figure: suptitle, margins, gaps. In 3D: the camera and the box |
+| **Cosmetic panel** | The *axes*: titles, limits, ticks, grid, frame, legend, colorbar. The figure: suptitle, shared axis titles, margins, gaps. In 3D: the camera and the box |
 | **Data panel** | One tab per *plot object*: its appearance and its data as a table |
 | **Plot** | The picture. Click a subplot to select it; navigate with the mouse |
 | **Menu bar** | Save, resize, style files, show or hide either panel, navigation, hints and the subplot selector |
@@ -123,7 +123,7 @@ Four groups, each opened with its header. Groups share their names between 2D an
 
 | Group | Holds |
 |---|---|
-| **Figure** (closed by default) | **Suptitle**: text, font, colour, size, alignment, offset. **Layout**: background colour, margins, the gaps between subplots, and a readout of the plot frame and measured insets these settings give |
+| **Figure** (closed by default) | **Suptitle**, **Shared x title** and **Shared y title**: independent text, font, colour, size, alignment, offset. **Layout**: background colour, margins, the gaps between subplots, and a readout of the plot frame and measured insets these settings give |
 | **Axis** | **Titles**: title, x title, y title, with colour and size under each, and the axes font. **Axis frame**: plot-area colour, frame colour and width, margin, and for each of the four edges (Bottom, Left, Top, Right) whether it is drawn and its colour, which follows the frame colour until set. **Axis position**: where each axis sits (low, mid, high, or pinned at a value) |
 | **Ticks** | **Limits** (with *Auto*, aspect and adjust, and an **Axis** checkbox that turns the axes off and back on as `set_axis_visible()`, and X and Y boxes for one axis as `set_xaxis_visible()`), **Ticks & labels**, **Scale & format**, and the x and y tick tables |
 | **Legend & colorbar** (closed by default) | Legend: show, text, size, font, anchor, margin, offset, frame fill and border. Colorbar: text, size, font, border, anchor, bar width and margin |
@@ -363,12 +363,12 @@ while (!fig->wait_closed(1.0 / 30)) {
 another figure; **File → Import Style...** applies one to this figure. Both open one
 small dialog: a **File** path, and a **Scope**, *Whole figure* or *One axes* (with an
 **Axes** list, starting on the selected subplot). One axes leaves out the figure's
-own settings: suptitle, background, margins and gaps.
+own settings: figure title styles, background, margins and gaps.
 
 | Export **Content** | Writes |
 |---|---|
 | *Style* | The looks only: options, scales, grid, legend, camera |
-| *State* | The style plus titles (the suptitle too, for the whole figure), limits, tick positions, cell zorder and free-cell rectangles |
+| *State* | The style plus titles (including the suptitle and shared axis titles for the whole figure), limits, tick positions, cell zorder and free-cell rectangles |
 
 On import, *Whole file* applies the file as it is, and *Into one axes* applies the
 file's entry for that axes (or its only one) to the axes chosen. What the file does
