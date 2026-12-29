@@ -194,6 +194,18 @@ std::optional<RenderSnapshot3D> partition_groups(const RenderSnapshot3D& scene, 
 }
 } // namespace
 
+static void straight_alpha(RgbaImage& img) {
+    // Filter in premultiplied space first. PNG consumers apply alpha themselves.
+    for (std::size_t k = 0; k < img.pixels.size(); k += 4) {
+        const int a = img.pixels[k + 3];
+        if (a == 0 || a == 255) continue;
+        for (std::size_t c = 0; c < 3; ++c) {
+            auto& value = img.pixels[k + c];
+            value = static_cast<std::uint8_t>(std::min(255, (value * 255 + a / 2) / a));
+        }
+    }
+}
+
 RgbaImage render_svg_group(DataRenderer& data, const RenderSnapshot3D& group,
                            const Projector3D& proj, SvgRasterTarget target, float dpi, int supersample) {
     const auto& frame = proj.frame();
@@ -224,15 +236,7 @@ RgbaImage render_svg_group(DataRenderer& data, const RenderSnapshot3D& group,
     }
     RgbaImage img{fbo.width(), fbo.height(), fbo.read_pixels()};
     fbo.unbind();
-    // Filter in premultiplied space first. PNG consumers apply alpha themselves.
-    for (std::size_t k = 0; k < img.pixels.size(); k += 4) {
-        const int a = img.pixels[k + 3];
-        if (a == 0 || a == 255) continue;
-        for (std::size_t c = 0; c < 3; ++c) {
-            auto& value = img.pixels[k + c];
-            value = static_cast<std::uint8_t>(std::min(255, (value * 255 + a / 2) / a));
-        }
-    }
+    straight_alpha(img);
     return img;
 }
 
@@ -255,6 +259,7 @@ RgbaImage render_figure_rgba(RenderDevice& dev, DataRenderer& data,
                  fbo.render_width(), fbo.render_height());
     img.pixels = fbo.read_pixels();
     fbo.unbind();
+    if (fsnap.background.a < 1) straight_alpha(img);
     return img;
 }
 
@@ -326,6 +331,7 @@ std::optional<std::string> svg_attempt(const FigureSnapshot& fsnap, const Figure
     fd.background    = fsnap.background;
     fd.suptitle      = fsnap.suptitle;
     fd.suptitle_opts = fsnap.suptitle_opts;
+    fd.images = fsnap.images;
     fd.texts = plan_figure_texts(fsnap.texts, width, height);
     fd.texts.insert(fd.texts.end(), layout.shared_titles.begin(), layout.shared_titles.end());
     fd.figure_legend = layout.figure_legend;

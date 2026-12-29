@@ -658,7 +658,7 @@ namespace lt {
     }
 
     namespace {
-        // GL reads back premultiplied colours; embedded PNGs are straight.
+        // Compare coverage after applying opacity to both straight-alpha exports.
         void premultiply(sextant::RgbaImage& img) {
             for (std::size_t i = 0; i < img.pixels.size(); i += 4)
                 for (std::size_t c = 0; c < 3; ++c)
@@ -667,7 +667,7 @@ namespace lt {
     }
 
     // Compare a lone plane's embedded image at its actual SVG placement with
-    // PNG's premultiplied pixels. At 96 dpi a warp needs no viewer resampling.
+    // the PNG. At 96 dpi a warp needs no viewer resampling.
     bool plane_image_matches(sextant::FigureSnapshot fs, int w, int h) {
         using namespace sextant;
         fs.background = {0, 0, 0, 0};
@@ -708,6 +708,7 @@ namespace lt {
             DataRenderer data;
             ref = render_figure_rgba(dev, data, fs, w, h);
         }
+        premultiply(ref);
         int ink = 0, misses = 0;
         for (int y = 0; y < h; ++y) {
             for (int x = 0; x < w; ++x) {
@@ -793,8 +794,7 @@ namespace lt {
               tested == grads.size() && varied > 8 && worst <= 6, "SVG: polygons use the matching Gouraud ramp at both probes");
         ax->set_isosurface_options(0, {.color = Color::Orange, .alpha = 0.5f});
         const auto raster = fig->render_svg(SvgExportOptions{}.raster_res(96));
-        auto embedded = svg_image(raster.svg);
-        premultiply(embedded);
+        const auto embedded = svg_image(raster.svg);
         check(!raster.report.raster_fallback && embedded.width == w && same_render(embedded, fig->render_rgba()),
               "SVG: a translucent isosurface raster group matches PNG");
         ax->line3d(axis, axis, axis, {.zorder = 1});
@@ -956,7 +956,6 @@ namespace lt {
             if (glass) break;
         }
         check(glass && img.pixels[3] == 0, "SVG: translucent colour and transparent surround");
-        premultiply(img);
         check(same_render(img, fig->render_rgba({.dpi = 288})),
               "SVG: group pixels match the data-only PNG at that dpi");
         // 101 x 83 at 1.5x, with a nonzero frame origin. Compare the centres

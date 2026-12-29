@@ -9,6 +9,7 @@
 #include "axis_scale.h"
 #include "figure_edits.h"
 #include "figure_impl.h"
+#include "figure_image.h"
 #include "style_file.h"
 #include "sextant/figure.h"
 #include "tick.h"
@@ -561,7 +562,31 @@ void objects_read(const Node& n, const Vec& cur, std::vector<Edit>& out, Issues&
         const Node* fields = &n.seq[i];
         if constexpr (std::is_same_v<O, TextStyle>) fields = fields->find("text");
         if (fields && fields->find("zorder")) zorder_field(fresh) = zorder_field(cur[i].opts);
-        if constexpr (std::is_same_v<O, VolumeOptions>)
+        if constexpr (std::is_same_v<O, FigureImageOptions>) {
+            const auto& old = cur[i].opts;
+            fresh.xo = old.xo;
+            fresh.yo = old.yo;
+            if (fields->find("origin")) fresh.origin = old.origin;
+            if (fields->find("alpha")) fresh.alpha = old.alpha;
+            const auto path = at_index(at, i);
+            read_opts(*fields, fresh, is, path);
+            if (fresh.origin != "lower" && fresh.origin != "upper") {
+                is.add(join(path, "origin") + ": expected lower or upper");
+                fresh.origin = old.origin;
+            }
+            if (!(fresh.alpha >= 0 && fresh.alpha <= 1)) {
+                is.add(join(path, "alpha") + ": expected a value in [0, 1]");
+                fresh.alpha = old.alpha;
+            }
+            try {
+                figure_image::validate(*cur[i].data, fresh);
+            } catch (const std::invalid_argument& error) {
+                is.add(path + ": " + error.what());
+                fresh.norm = old.norm;
+                fresh.vmin = old.vmin;
+                fresh.vmax = old.vmax;
+            }
+        } else if constexpr (std::is_same_v<O, VolumeOptions>)
             volume_opts_read(n.seq[i], fresh, cur[i].opts, is, at_index(at, i));
         else
             read_opts(n.seq[i], fresh, is, at_index(at, i));
@@ -569,7 +594,7 @@ void objects_read(const Node& n, const Vec& cur, std::vector<Edit>& out, Issues&
         e.plot_index = static_cast<int>(i);
         e.opts = fresh;
         e.revision = revision;
-        if constexpr (std::is_same_v<O, TextOptions>) {
+        if constexpr (std::is_same_v<O, TextOptions> || std::is_same_v<O, FigureImageOptions>) {
             if (const auto* z = fields->find("zorder")) {
                 int value = 0;
                 std::string error;
@@ -912,6 +937,7 @@ struct FigLevel {
     SharedTitles shared_titles;
     FigureLegend legend;
     const std::vector<FigureTextPlot>* texts = nullptr;
+    const std::vector<FigureImagePlot>* images = nullptr;
     bool snapshot = false;
     // Only the live figure knows these (the window's size is the window's).
     std::optional<std::pair<int, int>> size;
@@ -997,6 +1023,7 @@ Node write_doc(const FigLevel& fl, GridShape g, const std::vector<C>& cells, boo
         put(f, "legend", fl.legend.enabled);
         put_legend(f, fl.legend.opts, state);
         if (!fl.texts->empty()) f.add("text", objects_node(*fl.texts));
+        if (!fl.images->empty()) f.add("image", objects_node(*fl.images));
         root.add("figure", std::move(f));
     }
 
@@ -1180,6 +1207,11 @@ void read_doc(const Node& root, const FigLevel& cur, GridShape have, const std::
             f.section("suptitle_style", cur.suptitle_opts, fe.suptitle_opts);
             f.section("supxtitle_style", cur.shared_titles.x_opts, fe.supxtitle_opts);
             f.section("supytitle_style", cur.shared_titles.y_opts, fe.supytitle_opts);
+            if (const Node* n = f.at("image")) {
+                objects_read(*n, *cur.images, fe.images, is, f.sub("image"),
+                             {next_snapshot_generation(), cur.snapshot});
+                for (auto& e : fe.images) e.id = (*cur.images)[e.plot_index].id;
+            }
             if (const Node* n = f.at("text")) {
                 objects_read(*n, *cur.texts, fe.texts, is, f.sub("text"),
                              {next_snapshot_generation(), cur.snapshot});
@@ -1292,6 +1324,7 @@ FigLevel snap_level(const FigureSnapshot& s) {
     f.shared_titles = s.shared_titles;
     f.legend = s.legend;
     f.texts = &s.texts;
+    f.images = &s.images;
     f.snapshot = true;
     return f;
 }
@@ -1369,6 +1402,7 @@ struct Figure::Impl::StyleFile {
         f.shared_titles = d.shared_titles;
         f.legend = d.legend;
         f.texts = &d.texts;
+        f.images = &d.images;
         f.size = std::pair{d.opts.width, d.opts.height};
         f.pick_radius = d.opts.pick_radius;
         return f;

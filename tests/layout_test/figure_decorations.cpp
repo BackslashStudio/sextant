@@ -1,7 +1,9 @@
-// Figure titles and full-canvas text: placement, painting, edits and imports.
+// Figure titles, text and images: placement, painting, edits and imports.
 #include "layout_test.h"
 #include "figure_impl.h"
 #include "style_file.h"
+#include <backends/imgui_impl_opengl3.h>
+#include <glad/glad.h>
 
 namespace lt {
     static void shared_titles() {
@@ -106,8 +108,173 @@ namespace lt {
               "clear removes shared titles and resets styles");
     }
 
+    static void live_image_alpha() {
+        using namespace sextant;
+        auto f = Figure::create({.background = {0, 0, 0, 0}});
+        const std::vector<double> red{1, 0, 0, .5};
+        f->figimage(red, 1, 1, 4, {.xo = 32, .yo = 32});
+        const auto snap = detail::FigureAccess::impl(*f).build_figure_snapshot();
+        GLContext gl({.width = 64, .height = 64, .title = "layout_test", .visible = false});
+        RenderDevice dev;
+        PlotView view;
+        PlotFbo target;
+        target.ensure_size(64, 64);
+        FigureEditBox box;
+        FigureWindowState st;
+        auto ctx = panel_ctx(snap, box, st);
+        auto* ui = ImGui::CreateContext();
+        ImGui::SetCurrentContext(ui);
+        ImGui::GetIO().IniFilename = nullptr;
+        ImGui::GetIO().DisplaySize = ImVec2(64, 64);
+        ImGui_ImplOpenGL3_Init("#version 410");
+        for (int ss : {1, 2}) {
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(64, 64));
+            ImGui::Begin("Plot", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
+            ImGui::SetCursorScreenPos(ImVec2(0, 0));
+            view.draw(ctx, dev, st.plot, {.size = ImVec2(64, 64), .supersample = ss});
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(36, 36), ImVec2(42, 42), IM_COL32(0, 255, 0, 128));
+            ImGui::End();
+            ImGui::Render();
+            const PlotFbo::Bound bound(target);
+            glClearColor(0, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            unsigned char pixel[4]{};
+            glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+            check(std::abs(pixel[0] - 128) <= 2, "live plot blends image alpha once");
+            glReadPixels(38, 25, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+            check(std::abs(pixel[1] - 128) <= 2, "ordinary ImGui blending restored after plot");
+        }
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui::DestroyContext(ui);
+    }
+
+    static void figure_images() {
+        using namespace sextant;
+        using Layer = FigureImageLayer;
+        auto f = Figure::create();
+        f->axes()->set_axes_style({.background = {0, 0, 1, 1}}).grid(false);
+        const unsigned char rgb[] = {255, 255, 255};
+        f->figimage(rgb, 1, 1, 3, {.xo = 150, .yo = 120, .zorder = 500});
+        const auto back = f->last_object();
+        const unsigned char rgba[] = {255, 0, 0, 255, 0, 255, 0, 128};
+        f->figimage(rgba, 2, 1, 4, {.xo = 150, .yo = 120, .layer = Layer::Foreground, .alpha = .5f});
+        const auto front = f->last_object();
+        check(f->image_count() == 2 && f->object_kind(front) == FigureObjectKind::Image
+              && f->image_data(1).data.back() == 128 / 255.0 && f->set_zorder(front, -20)
+              && f->zorder(front) == -20, "byte images have stable ids and normalized read-back");
+        const auto matches = [](const RgbaImage& im, int x, int y, int r, int g, int b) {
+            const auto* p = &im.pixels.at(4 * ((im.height - y - 1) * im.width + x));
+            return std::abs(p[0] - r) <= 2 && std::abs(p[1] - g) <= 2 && std::abs(p[2] - b) <= 2;
+        };
+        for (int h : {240, 400}) {
+            f->resize(2 * h, h);
+            for (bool upper : {true, false}) {
+                auto opts = f->image_options(1);
+                opts.origin = upper ? "upper" : "lower";
+                f->set_image_options(1, opts);
+                const auto im = f->render_rgba();
+                check(matches(im, 150, upper ? 121 : 120, 128, 0, 127)
+                      && matches(im, 150, upper ? 120 : 121, 0, 64, 191)
+                      && matches(im, 151, 120, 0, 0, 255) && matches(im, 150, 122, 0, 0, 255),
+                      "one logical pixel per sample, row order and multiplicative alpha above opaque cell");
+            }
+            const auto svg = f->render_svg().svg;
+            const auto bg = svg.find("<image x=\"150\" y=\"" + std::to_string(h - 121));
+            const auto fg = svg.find("<image x=\"150\" y=\"" + std::to_string(h - 122));
+            check(bg < fg && fg != std::string::npos && svg.find("data:image/png;base64,iVBOR", fg) != std::string::npos,
+                  "SVG embeds both layers at lower-left offsets independently of zorder");
+        }
+        f->set_image_visible(1, false);
+        check(!f->image_visible(1) && matches(f->render_rgba(), 150, 120, 0, 0, 255),
+              "cell covers background image");
+        check(f->remove(back) && !f->image_index(back) && f->image_index(front) == 0,
+              "removal shifts image indices but not ids");
+        f->set_image_data(0, {{1, 10, 100, -1}, 1, 4, 1});
+        f->set_image_options(0, {.xo = 150, .yo = 120, .layer = Layer::Foreground,
+                                 .cmap = Colormap::Gray, .norm = ColorNorm::log()});
+        const auto im = f->render_rgba();
+        check(matches(im, 150, 120, 0, 0, 0) && matches(im, 151, 120, 128, 128, 128)
+              && matches(im, 152, 120, 255, 255, 255) && matches(im, 153, 120, 0, 0, 255),
+              "log autoscale ignores masked values and maps scalar pixels in row order");
+        f->figimage(rgb, 1, 1, 3, {.xo = 150, .yo = 120, .layer = Layer::Foreground});
+        const auto overlay = f->last_object();
+        check(matches(f->render_rgba(), 150, 120, 255, 255, 255), "later image wins a tie within the layer");
+        f->set_zorder(overlay, -1);
+        check(matches(f->render_rgba(), 150, 120, 0, 0, 0), "lower image order goes behind earlier image");
+        f->text(.5, .5, "caption", {.zorder = -100});
+        const auto layered = f->render_svg().svg;
+        check(layered.rfind("<image ") < layered.find(">caption<") && layered.find(">caption<") != std::string::npos,
+              "text remains above foreground images even with lower order");
+        bool threw = false;
+        try { f->set_image_data(0, {{1}, 2, 3, 4}); } catch (const std::invalid_argument&) { threw = true; }
+        check(threw && f->image_data(0).cols == 4, "invalid replacement leaves the image intact");
+        f->clear();
+        check(!f->last_object() && !f->image_count() && !f->object_kind(front), "clear retires image ids");
+
+        const double scalar[] = {123.4567};
+        f->figimage(scalar, 1, 1, 1, {.xo = 30, .yo = 40, .origin = "lower", .layer = Layer::Foreground,
+                                      .cmap = Colormap::Gray, .vmin = 0, .vmax = 200, .alpha = .25f, .zorder = 7});
+        auto dst = Figure::create();
+        for (auto level : {Figure::StyleDetail::Style, Figure::StyleDetail::State}) {
+            const auto yaml = f->style_yaml(level);
+            dst->clear();
+            dst->apply_style_yaml(yaml);
+            check(!dst->image_count() && yaml.find("123.4567") == std::string::npos, "image pixels never saved or recreated");
+            dst->figimage(rgb, 1, 1, 3, {.xo = 5, .yo = 6});
+            const auto issues = dst->apply_style_yaml(yaml);
+            const auto o = dst->image_options(0);
+            check(issues.empty() && o.xo == 5 && o.yo == 6 && o.origin == "lower" && o.layer == Layer::Foreground
+                  && o.cmap == Colormap::Gray && o.vmax == 200 && o.alpha == .25f && o.zorder == 7
+                  && dst->image_data(0).channels == 3, "image imports preserve destination pixels and anchor");
+        }
+        auto& impl = detail::FigureAccess::impl(*dst);
+        dst->set_image_options(0, {});
+        impl.apply_edits_and_publish();
+        auto edit = snapshot_style_edits(f->style_yaml(), *impl.snapshot_box.load()).edits;
+        stamp_figure_edits(edit, *impl.snapshot_box.load());
+        auto undo = impl.apply_edits(edit);
+        auto redo = impl.apply_edits(undo);
+        check(impl.snapshot_box.load()->images.at(0).opts.alpha == 1, "undo image appearance");
+        impl.apply_edits(redo);
+        dst->set_image_visible(0, false);
+        impl.apply_edits_and_publish();
+        check(!dst->image_visible(0) && dst->image_options(0).alpha == .25f
+              && std::get<2>(detail::CellAccess::image_orders(*dst).at(0)), "image redo and order revision survive refresh");
+        dst->set_image_options(0, {.alpha = .8f});
+        impl.apply_figure_level(edit);
+        check(dst->image_options(0).alpha == .8f, "stale import cannot replace newer image options");
+        dst->set_image_options(0, {.xo = 30, .yo = 40});
+        impl.apply_edits_and_publish();
+        stamp_figure_edits(undo, *impl.snapshot_box.load());
+        impl.apply_edits(undo);
+        const auto moved = impl.snapshot_box.load()->images.at(0).opts;
+        check(moved.xo == 30 && moved.yo == 40, "appearance undo after a move keeps the current anchor");
+        dst->set_image_data(0, {{-1, 1}, 1, 2, 1});
+        dst->set_image_options(0, {});
+        impl.apply_edits_and_publish();
+        f->set_image_data(0, {{-1, 1}, 1, 2, 1});
+        f->set_image_options(0, {.norm = ColorNorm::two_slope(0), .alpha = .75f});
+        auto pending = snapshot_style_edits(f->style_yaml(), *impl.snapshot_box.load()).edits;
+        stamp_figure_edits(pending, *impl.snapshot_box.load());
+        impl.apply_edits(pending);
+        dst->set_image_data(0, {{1, 2}, 1, 2, 1});
+        const auto hosted = impl.host_frame()->images.at(0).opts;
+        check(hosted.norm == ColorNorm::linear() && hosted.alpha == .75f,
+              "host snapshot reconciles imported norm against replacement data");
+        impl.apply_edits_and_publish();
+        const auto replayed = dst->image_options(0);
+        check(replayed.norm == ColorNorm::linear() && replayed.alpha == .75f,
+              "image replay keeps valid bounds and norm after data replacement, but applies unrelated fields");
+    }
+
     void test_figure_decorations() {
         shared_titles();
+        figure_images();
+        live_image_alpha();
         using namespace sextant;
         auto f = Figure::create();
         check(!f->last_object() && !f->text_count(), "figure starts without objects");

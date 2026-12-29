@@ -658,6 +658,26 @@ namespace sextant {
         double lo = 0.0, hi = 1.0;
     };
 
+    enum class FigureObjectKind { Text, Image };
+    enum class FigureImageLayer { Background, Foreground };
+
+    struct FigureImageOptions {
+        int xo = 0, yo = 0; // logical pixels from the lower left
+        std::string origin = "upper"; // row zero: upper or lower
+        FigureImageLayer layer = FigureImageLayer::Background;
+        Colormap cmap = Colormap::Viridis;
+        std::optional<double> vmin, vmax; // absent bounds follow scalar data
+        ColorNorm norm;
+        float alpha = 1.0f;
+        bool visible = true;
+        int zorder = 0;
+    };
+
+    struct FigureImageData {
+        std::vector<double> data; // row-major, interleaved; RGB(A) in [0, 1]
+        int rows = 0, cols = 0, channels = 1;
+    };
+
     struct HeatmapOptions {
         Colormap cmap = Colormap::Viridis;
         float vmin = 0.0f;

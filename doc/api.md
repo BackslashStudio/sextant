@@ -1079,6 +1079,37 @@ but a top legend stays below the suptitle. Free axes keep their rectangles.
 `set_supxtitle_style()` and `set_supytitle_style()` each replace all
 [SharedTitleOptions](reference.md#sharedtitleoptions) for that title, including its size.
 
+**Figure images.** Place a raster at a fixed pixel offset, even without axes:
+
+```cpp
+const double samples[] = {0, 1, 2, 3, 4, 5};
+fig->figimage(samples, 2, 3, 1, {.xo = 20, .yo = 10,
+    .layer = sextant::FigureImageLayer::Foreground, .alpha = 0.8f});
+auto id = fig->last_object();
+if (auto i = fig->image_index(id)) {
+    auto pixels = fig->image_data(*i);
+    pixels.data[0] = 5;
+    fig->set_image_data(*i, pixels);
+}
+```
+
+`figimage(data, rows, cols, channels, options)` copies row-major samples. Each sample
+occupies one logical pixel regardless of figure size. `xo` and `yo` locate the image's
+lower left from the canvas's lower left. Negative offsets crop at the edge. `origin`
+only determines which row appears first from the top. See [FigureImageOptions](reference.md#figureimageoptions).
+
+Pass doubles for scalar (1 channel) or interleaved RGB or RGBA (3 or 4 channels).
+Colour channels are clipped to [0, 1]; `unsigned char` RGB(A) uses [0, 255].
+`FigureImageData` holds `data` as doubles, `rows`, `cols` and `channels`.
+`image_count()` includes hidden images. Use `image_options(i)` and `set_image_options(i, opts)`
+to read or replace all options, `image_visible(i)` and `set_image_visible(i, bool)` for visibility.
+Style and State copy appearance onto existing images in creation order, never pixels or offsets.
+
+Images and notes share `last_object()`, `object_kind(id)`, `remove(id)`, `set_zorder(id, z)`,
+`zorder(id)` and `clear()`. Neither reserves space. The figure paints its background,
+background images, cells, foreground images, notes, shared titles and figure legend in that
+order. Within each image or note layer, lower orders paint first, ties in creation order.
+
 **Figure text.** Place a note on the whole canvas, even without axes:
 
 ```cpp

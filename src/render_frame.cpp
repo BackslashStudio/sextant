@@ -1,4 +1,6 @@
 #include "render_frame.h"
+#include "figure_image.h"
+#include "nanovg.h"
 #include "coord_transform.h"
 #include "renderer/render_device.h"
 #include "renderer/nvg_renderer.h"
@@ -47,8 +49,8 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
     const int vp_w = static_cast<int>(std::lround(iw * ratio));
     const int vp_h = static_cast<int>(std::lround(ih * ratio));
     glViewport(0, 0, vp_w, vp_h);
-    glClearColor(fsnap.background.r, fsnap.background.g, fsnap.background.b,
-                 fsnap.background.a);
+    const auto bg = fsnap.background;
+    glClearColor(bg.r * bg.a, bg.g * bg.a, bg.b * bg.a, bg.a);
     // Always clear depth too (the targets already have a depth attachment).
     glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -226,6 +228,31 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
         return layout.cells[i].slot;
     });
     dev.begin_nvg_frame(iw, ih, ratio);
+    // Keep image handles alive until NanoVG has flushed both layers.
+    auto* vg = dev.nvg();
+    std::vector<int> handles;
+    const auto images = [&](FigureImageLayer layer) {
+        figure_image::draw(fsnap.images, layer, iw, ih,
+            [&](int x, int y, int w, int h, const auto& pixels) {
+                const int image = nvgCreateImageRGBA(vg, w, h, NVG_IMAGE_NEAREST, pixels.data());
+                if (!image) return;
+                handles.push_back(image);
+                const float left = static_cast<float>(x), top = static_cast<float>(y);
+                const float width = static_cast<float>(w), height = static_cast<float>(h);
+                // A cached volume colour copy must not bake in figure pixels either.
+                if (volume_cells && layer == FigureImageLayer::Background)
+                    painted.push_back(pixel_clip(left * ratio, top * ratio, (left + width) * ratio,
+                                                 (top + height) * ratio, vp_w, vp_h));
+                nvgSave(vg);
+                nvgShapeAntiAlias(vg, 0);
+                nvgBeginPath(vg);
+                nvgRect(vg, left, top, width, height);
+                nvgFillPaint(vg, nvgImagePattern(vg, left, top, width, height, 0, image, 1));
+                nvgFill(vg);
+                nvgRestore(vg);
+            });
+    };
+    images(FigureImageLayer::Background);
     // Even grid decorations can extend into the next cell. Flush them
     // together with its background before issuing that cell's GL calls.
     for (auto i : order) {
@@ -237,11 +264,13 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
         if (volume_cells && i != order.back())
             painted.push_back(dev.pending_bounds(layout.cells[i].frame, vp_w, vp_h, ratio));
     }
+    images(FigureImageLayer::Foreground);
     nvg.draw_texts(plan_figure_texts(fsnap.texts, iw, ih), canvas, &canvas);
     nvg.draw_texts(layout.shared_titles, canvas, &canvas);
     nvg.draw_suptitle(iw, layout.suptitle_band, fsnap.suptitle, fsnap.suptitle_opts);
     if (layout.figure_legend.has_legend()) nvg.draw_legend(layout.figure_legend, fsnap.legend.opts);
     dev.end_nvg_frame();
+    for (int image : handles) nvgDeleteImage(vg, image);
     data.end_frame(live_events != nullptr);
 }
 

@@ -2,6 +2,7 @@
 #include <cmath>
 #include "sextant/style.h"
 #include "plot_objects.h"
+#include "figure_image.h"
 #include "tick.h"
 #include <algorithm>
 #include <array>
@@ -635,6 +636,7 @@ struct FigureEdits {
     std::optional<SharedTitleOptions> supxtitle_opts, supytitle_opts;
     std::optional<FigureLegend> legend;
     std::vector<AxesEdit3D::ObjectEdit<TextOptions>> texts;
+    std::vector<AxesEdit3D::ObjectEdit<FigureImageOptions>> images;
 
     // Figure-level layout.
     std::optional<FigureMargins> margins;
@@ -654,7 +656,7 @@ struct FigureEdits {
     // Must list every field above: a missing one is silently dropped when it
     // arrives without a per-axes edit.
     bool empty() const {
-        return per_axes.empty() && per_axes3d.empty() && cells.empty() && texts.empty() && !legend && !suptitle && !suptitle_opts
+        return per_axes.empty() && per_axes3d.empty() && cells.empty() && texts.empty() && images.empty() && !legend && !suptitle && !suptitle_opts
                && !supxtitle && !supytitle && !supxtitle_opts && !supytitle_opts
                && !margins && !col_gap && !row_gap && !background
                && !col_ratios && !row_ratios;
@@ -664,7 +666,7 @@ struct FigureEdits {
 // True if a drain holds only navigation (2D limits/ticks, 3D camera), which
 // leaves the stored layout alone. An allow-list: new fields count as changes.
 inline bool is_navigation_only(const FigureEdits& f) {
-    if (!f.texts.empty() || f.legend || f.suptitle || f.suptitle_opts || f.margins || f.col_gap || f.row_gap || f.background
+    if (!f.texts.empty() || !f.images.empty() || f.legend || f.suptitle || f.suptitle_opts || f.margins || f.col_gap || f.row_gap || f.background
         || f.supxtitle || f.supytitle || f.supxtitle_opts || f.supytitle_opts
         || !f.cells.empty() || f.col_ratios || f.row_ratios)
         return false;
@@ -1849,6 +1851,8 @@ std::optional<ReplacedOpts<Opts>> assign_plot_opts(Vec& v, int idx, ObjectId id,
         // the object's, as below.
         ReplacedOpts<Opts> r{ static_cast<int>(p - v.data()), p->id, std::move(p->opts) };
         p->opts = o;
+        if constexpr (std::is_same_v<Opts, FigureImageOptions>)
+            figure_image::reconcile(p->opts, *p->data, r.old);
         if constexpr (requires { p->opts.color.has_value(); })
             if (!p->opts.color) p->opts.color = r.old.color;
         if (kept) visible_flag(p->opts) = *kept;
@@ -2425,11 +2429,11 @@ inline void merge_figure_edits(FigureEdits& dst, const FigureEdits& src) {
         if (!d.zorder || e.seen.zorder >= d.seen.zorder)
             take_latest(d.zorder, e.zorder, d.seen.zorder, e.seen.zorder);
     }
-    for (auto o : src.texts) {
-        if (!o.opts) continue;
+    const auto merge_object = [](auto& plots, auto o) {
+        if (!o.opts) return;
         // As for cells, a pending import may drain after a host undo.
         // Keep exactly the fields the snapshot would have kept.
-        for (const auto& prior : dst.texts) {
+        for (const auto& prior : plots) {
             if (prior.id != o.id || !prior.opts) continue;
             if (prior.opts_seen > o.opts_seen) {
                 o.opts.reset();
@@ -2448,8 +2452,10 @@ inline void merge_figure_edits(FigureEdits& dst, const FigureEdits& src) {
                     : prior.revision.rejected_order ? 0 : prior.revision.stamp;
             }
         }
-        if (o.opts) edits_detail::upsert(dst.texts, o, [](const auto& t) { return t.id; });
-    }
+        if (o.opts) edits_detail::upsert(plots, o, [](const auto& t) { return t.id; });
+    };
+    for (const auto& o : src.texts) merge_object(dst.texts, o);
+    for (const auto& o : src.images) merge_object(dst.images, o);
     FigureStamps& ds = dst.fig_seen;
     const FigureStamps& ss = src.fig_seen;
     if (!dst.legend || ss.legend >= ds.legend)
@@ -2486,7 +2492,8 @@ void apply_figure_edits(const FigureEdits& e, const FigureStamps& have,
                         Background& background, Gap& col_gap, Gap& row_gap,
                         FigureEdits* inv = nullptr, GridSpacing* spacing = nullptr,
                         FigureLegend* legend = nullptr, std::vector<FigureTextPlot>* texts = nullptr,
-                        SharedTitles* titles = nullptr) {
+                        SharedTitles* titles = nullptr, std::vector<FigureImagePlot>* images = nullptr) {
+    if (images) apply_object_styles(*images, e.images, inv ? &inv->images : nullptr);
     if (texts) apply_object_styles(*texts, e.texts, inv ? &inv->texts : nullptr);
     const FigureStamps& seen = e.fig_seen;
     auto put = [](auto& d, const auto& v, auto* old) {
@@ -2683,6 +2690,7 @@ inline void compose_inverse(FigureEdits& older, const FigureEdits& newer) {
         keep_older(d.zorder, e.zorder);
     }
     edits_detail::compose_entries(older.texts, newer.texts, [](const auto& t) { return t.id; });
+    edits_detail::compose_entries(older.images, newer.images, [](const auto& t) { return t.id; });
     keep_older(older.legend, newer.legend);
     keep_older(older.supxtitle, newer.supxtitle);
     keep_older(older.supytitle, newer.supytitle);

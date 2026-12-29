@@ -959,8 +959,9 @@ if(SEXTANT_BUILD_TESTS)
         target_link_libraries(sextant_layout_test PRIVATE sextant::internal)
         sextant_warnings(sextant_layout_test)
         if(MSVC)
-            # Per-option visitor and YAML checks exceed the COFF section limit in Debug.
-            set_property(SOURCE tests/layout_test/describe.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+            # Per-option visitor, YAML and panel checks exceed the COFF section limit in Debug.
+            set_property(SOURCE tests/layout_test/describe.cpp tests/layout_test/panel.cpp
+                         APPEND PROPERTY COMPILE_OPTIONS /bigobj)
         endif()
 
         # Diagnostic for painter splits: calls paint_order() directly (internal

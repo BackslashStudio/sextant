@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -232,6 +233,8 @@ namespace sextant {
             static bool attached(const Axes&);
             using TextOrder = std::tuple<ObjectId, int, unsigned long long>;
             static std::vector<TextOrder> text_orders(const Figure&);
+            using ImageOrder = std::tuple<ObjectId, int, unsigned long long, FigureImageLayer>;
+            static std::vector<ImageOrder> image_orders(const Figure&);
             // Adapter-only selection state, independent of saved cosmetics.
             static void reverse_legend(Axes&);
             static void reverse_legend(PolarAxes&);
@@ -511,6 +514,23 @@ namespace sextant {
         bool remove(ObjectId id);
         bool set_zorder(ObjectId id, int zorder);
         std::optional<int> zorder(ObjectId id) const;
+
+        std::optional<FigureObjectKind> object_kind(ObjectId id) const;
+
+        // One logical pixel per sample. Scalar (1 channel) or RGB(A) (3 or 4).
+        // Byte input is RGB(A) only; read-back always uses doubles.
+        Figure& figimage(std::span<const double> data, int rows, int cols, int channels,
+                         FigureImageOptions opts = {});
+        Figure& figimage(std::span<const unsigned char> data, int rows, int cols, int channels,
+                         FigureImageOptions opts = {});
+        std::size_t image_count() const;
+        std::optional<std::size_t> image_index(ObjectId id) const;
+        FigureImageData image_data(std::size_t i) const;
+        Figure& set_image_data(std::size_t i, const FigureImageData& data);
+        FigureImageOptions image_options(std::size_t i) const;
+        Figure& set_image_options(std::size_t i, const FigureImageOptions& opts);
+        Figure& set_image_visible(std::size_t i, bool visible);
+        bool image_visible(std::size_t i) const;
 
         // Fractions from the bottom left, clipped to the full figure. Drawn
         // above cells in (zorder, id) order, below the figure titles and legend.

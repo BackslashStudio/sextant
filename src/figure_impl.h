@@ -116,6 +116,7 @@ struct Figure::Impl {
     SharedTitles shared_titles;
     FigureLegend legend;
     std::vector<FigureTextPlot> texts;
+    std::vector<FigureImagePlot> images;
     ObjectId last_object = 0;
     void check_legend(const LegendOptions& value) const;
     // Stamped by the figure-level setters (see FigureStamps).

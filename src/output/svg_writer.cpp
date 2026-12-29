@@ -17,6 +17,7 @@
 #include "../renderer/marker_shape.h"
 #include "../renderer/error_bar_shape.h"
 #include "png_writer.h"
+#include "../figure_image.h"
 #include "file_write.h"
 #include <fstream>
 #include <sstream>
@@ -2435,7 +2436,16 @@ std::string svg_document(const SvgFigureData& fd) {
         o << "  <rect width=\"" << fd.width << "\" height=\"" << fd.height
           << "\"" << background_fill(fd.background) << "/>\n";
 
-    const bool clip_canvas = has_free || !fd.texts.empty();
+    const auto images = [&](FigureImageLayer layer) {
+        figure_image::draw(fd.images, layer, fd.width, fd.height,
+            [&](int x, int y, int w, int h, const auto& pixels) {
+                o << "  <image x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                  << "\" style=\"image-rendering: pixelated\" xlink:href=\"data:image/png;base64,"
+                  << base64_encode(write_png_to_memory(w, h, pixels)) << "\"/>\n";
+            });
+    };
+    const bool clip_canvas = has_free || !fd.texts.empty() || std::ranges::any_of(fd.images,
+        [](const auto& p) { return p.opts.visible && p.opts.alpha > 0; });
     if (clip_canvas) {
         o << "  <defs><clipPath id=\"figureArea\"><rect width=\"" << fd.width
           << "\" height=\"" << fd.height << "\"/></clipPath></defs>\n"
@@ -2444,7 +2454,9 @@ std::string svg_document(const SvgFigureData& fd) {
     const auto order = cell_paint_order(fd.axes.size(), [&](std::size_t i) -> const AxesSlot& {
         return fd.axes[i].layout.slot;
     });
+    images(FigureImageLayer::Background);
     for (auto i : order) emit_one_axes(o, fd, i);
+    images(FigureImageLayer::Foreground);
     emit_texts(o, fd.texts, fd.axes.size());
     if (clip_canvas) o << "  </g>\n";
 

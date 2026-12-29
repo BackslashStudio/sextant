@@ -103,6 +103,8 @@ namespace sextant {
     SEXTANT_DESCRIBE(QuiverOptions,
                      F(color) F(alpha) F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(amp) F(pivot) F(width) F(head_width) F(head_length) F(name)
                      F(show_legend) F(visible) F(zorder) F(hint_labels))
+    SEXTANT_DESCRIBE(FigureImageOptions,
+                     F(origin) F(layer) F(cmap) F(vmin) F(vmax) F(norm) F(alpha) F(visible) F(zorder))
     SEXTANT_DESCRIBE(HeatmapOptions,
                      F(cmap) F(vmin) F(vmax) F(norm) F(colorbar) F(name) F(visible) F(zorder) F(origin) F(contours)
                      F(contour_color) F(contour_linewidth) F(contour_labels) F(contour_fontsize)
@@ -331,6 +333,8 @@ namespace sextant {
     SEXTANT_ENUM_NAMES(ColorbarAnchor,
                        {"left", ColorbarAnchor::Left}, {"right", ColorbarAnchor::Right},
                        {"top", ColorbarAnchor::Top}, {"bottom", ColorbarAnchor::Bottom})
+    SEXTANT_ENUM_NAMES(FigureImageLayer,
+                       {"background", FigureImageLayer::Background}, {"foreground", FigureImageLayer::Foreground})
     SEXTANT_ENUM_NAMES(HAlign,
                        {"left", HAlign::Left}, {"center", HAlign::Center},
                        {"right", HAlign::Right})

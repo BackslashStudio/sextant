@@ -101,6 +101,7 @@ namespace sextant {
     // A whole figure. width/height are the canvas size; each SvgAxesData's own
     // width/height are unused here.
     struct SvgFigureData {
+        std::vector<FigureImagePlot> images;
         int width = 800;
         int height = 600;
         Color background = {0.93f, 0.93f, 0.93f, 1.0f};

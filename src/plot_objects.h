@@ -886,14 +886,18 @@ struct TextStyle {
     ArrowOptions arrow;
 };
 
-struct FigureTextPlot {
+template<class Data, class Options>
+struct FigureObjectPlot {
     ObjectId id;
-    FigureTextData data;
-    TextOptions opts;
+    Data data;
+    Options opts;
     unsigned long long data_stamp = 0, order_import = 0;
     unsigned long long opts_stamp = 0, refresh_stamp = 0;
     unsigned long long visible_stamp = 0, zorder_stamp = 0;
 };
+
+using FigureTextPlot = FigureObjectPlot<FigureTextData, TextOptions>;
+using FigureImagePlot = FigureObjectPlot<std::shared_ptr<const FigureImageData>, FigureImageOptions>;
 
 struct TextPlot {
     TextContent content;
@@ -2189,6 +2193,7 @@ struct FigureSnapshot {
     SharedTitles shared_titles;
     FigureLegend legend;
     std::vector<FigureTextPlot> texts;
+    std::vector<FigureImagePlot> images;
     FigureStamps stamps;
 };
 

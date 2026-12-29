@@ -163,8 +163,17 @@ PlotViewInfo PlotView::draw(FigureContext& fig, RenderDevice& dev, PlotViewState
 
     // GL textures are bottom-up; flip v.
     const ImVec2 image_pos = ImGui::GetCursorScreenPos();
+    // The plot already contains premultiplied colour, including after
+    // supersample resolve. Only this image needs different GL blending.
+    ImDrawList* draws = ImGui::GetWindowDrawList();
+    draws->AddCallback([](const ImDrawList*, const ImDrawCmd*) {
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    }, nullptr);
     ImGui::Image(static_cast<ImTextureID>(plot_fbo.color_texture()), avail,
                 ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+    draws->AddCallback([](const ImDrawList*, const ImDrawCmd*) {
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    }, nullptr);
 
     // An invisible button over the image provides hover/active tracking,
     // keeping a drag active if the cursor leaves the image.

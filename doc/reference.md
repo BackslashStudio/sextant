@@ -925,6 +925,22 @@ One coordinate of a position, for `text()`, `annotate()`, the shapes and the slo
 | `Pos::pixels(double p)` | Pixels from the same edge (y up); as a radius, a length |
 | `v`, `space` | The value and its `Coords` (`Data`, `Fraction`, `Pixels`) |
 
+### FigureImageOptions
+
+Passed to `Figure::figimage()` and `Figure::set_image_options()`. Colour mapping applies only to scalar images.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `xo`, `yo` | `int` | `0` | Logical pixels right and up from the canvas's lower left |
+| `origin` | `std::string` | `"upper"` | Row zero at the top (`"upper"`) or bottom (`"lower"`) |
+| `layer` | `FigureImageLayer` | `Background` | Behind cells, or `Foreground` above cells but below figure text |
+| `cmap` | `Colormap` | `Viridis` | Scalar colour map |
+| `vmin`, `vmax` | `std::optional<double>` | unset | Each missing bound follows finite values (positive only for log) |
+| `norm` | `ColorNorm` | linear | As for heatmaps; masked samples and NaNs are transparent |
+| `alpha` | `float` | `1` | Opacity in [0, 1], multiplying each pixel's alpha |
+| `visible` | `bool` | `true` | Draw the image |
+| `zorder` | `int` | `0` | Order within this image layer |
+
 ### TextOptions
 
 Passed to `text()`, `annotate()` and the `Axes3D` ones, and to `Figure::text()` and

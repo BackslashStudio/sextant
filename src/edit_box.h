@@ -178,15 +178,17 @@ inline void stamp_figure_edits(FigureEdits& f, const FigureSnapshot& snap) {
         }
     for (auto& [id, e] : f.cells)
         if (const auto* cell = snap.find_cell(id)) e.seen = cell->slot.cell_stamps;
-    for (auto& o : f.texts) {
+    const auto stamp = [](auto& o, const auto& plots) {
         o.revision.stamp_refresh();
-        if (const auto* t = edits_detail::find_object(snap.texts, o.plot_index, o.id)) {
+        if (const auto* t = edits_detail::find_object(plots, o.plot_index, o.id)) {
             o.id = t->id;
             o.opts_seen = t->opts_stamp;
             o.visible_seen = t->visible_stamp;
             o.zorder_seen = t->zorder_stamp;
         } else if (!o.id) o.id = kNoObject;
-    }
+    };
+    for (auto& o : f.texts) stamp(o, snap.texts);
+    for (auto& o : f.images) stamp(o, snap.images);
     f.fig_seen = snap.stamps;
 }
 

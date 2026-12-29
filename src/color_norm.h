@@ -36,7 +36,7 @@ inline bool norm_fits(const ColorNorm& n, double vmin, double vmax) {
             return vmin > 0.0 && vmax > 0.0 && std::isfinite(vmin) && std::isfinite(vmax);
         case ColorNorm::Kind::TwoSlope: {
             const double c = n.center;
-            return std::isfinite(c) && (c - vmin) * (vmax - c) > 0.0;
+            return std::isfinite(c) && ((vmin < c && c < vmax) || (vmax < c && c < vmin));
         }
         case ColorNorm::Kind::Boundaries: return norm_bounds_ok(n.bounds);
         case ColorNorm::Kind::Linear: break;
@@ -80,11 +80,25 @@ inline std::ptrdiff_t norm_band(const std::vector<double>& b, double v) {
 // boundaries. vmin == vmax puts everything at 0.
 inline double norm_t(ColorNorm::Kind kind, const ColorNorm& n, double vmin, double vmax, double v) {
     if (std::isnan(v)) return v;
+    const auto fraction = [v](double lo, double hi) {
+        if (lo == hi) return 0.0;
+        const double span = hi - lo, delta = v - lo;
+        if (!std::isfinite(span) || (!std::isfinite(delta) && std::isfinite(v)))
+            return (v * .5 - lo * .5) / (hi * .5 - lo * .5);
+        return delta / span;
+    };
     switch (kind) {
         case ColorNorm::Kind::Log: {
             if (!(v > 0.0)) return std::numeric_limits<double>::quiet_NaN();
-            const double lo = std::log(vmin), span = std::log(vmax) - lo;
-            return span != 0.0 ? (std::log(v) - lo) / span : 0.0;
+            if (vmin == vmax) return 0.0;
+            // Nearby positive endpoints can have identical rounded logs.
+            // Subtract before taking the log for small relative differences.
+            const auto distance = [vmin](double x) {
+                const double delta = x - vmin;
+                return std::abs(delta) <= vmin * 0.5 ? std::log1p(delta / vmin)
+                                                     : std::log(x) - std::log(vmin);
+            };
+            return distance(v) / distance(vmax);
         }
         case ColorNorm::Kind::Boundaries: {
             const std::ptrdiff_t i = norm_band(n.bounds, v);
@@ -94,13 +108,12 @@ inline double norm_t(ColorNorm::Kind kind, const ColorNorm& n, double vmin, doub
         case ColorNorm::Kind::TwoSlope: {
             const double c = n.center;
             // On vmin's side of the centre: vmin..c onto 0..0.5; else c..vmax onto 0.5..1.
-            if ((v - c) * (vmin - c) > 0.0) return 0.5 * (v - vmin) / (c - vmin);
-            return 0.5 + 0.5 * (v - c) / (vmax - c);
+            if ((v < c) == (vmin < c)) return 0.5 * fraction(vmin, c);
+            return 0.5 + 0.5 * fraction(c, vmax);
         }
         case ColorNorm::Kind::Linear: break;
     }
-    const double span = vmax - vmin;
-    return span != 0.0 ? (v - vmin) / span : 0.0;
+    return fraction(vmin, vmax);
 }
 
 // Whether a value has no colour under the norm in force beyond being NaN

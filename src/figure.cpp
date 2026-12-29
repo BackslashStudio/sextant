@@ -1,5 +1,6 @@
 #include "sextant/figure.h"
 #include "figure_impl.h"
+#include "figure_image.h"
 #include "axes_rect.h"
 #include "axes_impl.h"
 #include "axes3d_impl.h"
@@ -215,6 +216,7 @@ FigureSnapshot Figure::Impl::build_figure_snapshot() const {
     fs.shared_titles = shared_titles;
     fs.legend = legend;
     fs.texts = texts;
+    fs.images = images;
     fs.stamps        = stamps;
     fs.axes.reserve(slots.size());
     for (const auto& s : slots) {
@@ -252,7 +254,7 @@ void Figure::Impl::fold_ratios(const std::optional<std::vector<float>>& cols,
 void Figure::Impl::apply_figure_level(const FigureEdits& e) {
     apply_figure_edits(e, stamps, suptitle_text, suptitle_opts, opts.margins,
                        opts.background, opts.subplot_col_gap, opts.subplot_row_gap, nullptr, &spacing,
-                       &legend, &texts, &shared_titles);
+                       &legend, &texts, &shared_titles, &images);
 }
 
 void Figure::Impl::apply_edits_and_publish() {
@@ -404,7 +406,7 @@ std::shared_ptr<FigureSnapshot> Figure::Impl::patched(const FigureSnapshot& prev
     // apply_edits_and_publish()) so they take effect without refresh().
     apply_figure_edits(edits, next->stamps, next->suptitle, next->suptitle_opts,
                        next->margins, next->background, next->col_gap, next->row_gap, inv, &next->spacing,
-                       &next->legend, &next->texts, &next->shared_titles);
+                       &next->legend, &next->texts, &next->shared_titles, &next->images);
     for (auto& a : next->axes) {
         const auto* edit = edits.find_cell_edit(a.slot.cell_id);
         if (!edit) continue;
@@ -463,18 +465,22 @@ void Figure::Impl::ensure_host_snapshot() {
         }
         if (i == slots.size()) {
             // Retain journal cosmetics on surviving IDs, including when
-            // removing an earlier text shifts their indices.
-            if (texts.size() != snap->texts.size() || !std::ranges::equal(texts, snap->texts,
+            // removing an earlier object shifts their indices.
+            const auto sync = [&]<class T>(const std::vector<T>& plots, std::vector<T> FigureSnapshot::*member) {
+                const auto& prev = (*snap).*member;
+                if (std::ranges::equal(plots, prev,
                     [](const auto& a, const auto& b) {
                         return a.id == b.id && a.data_stamp == b.data_stamp && a.opts_stamp <= b.opts_stamp
                             && a.visible_stamp == b.visible_stamp && a.zorder_stamp == b.zorder_stamp;
-                    })) {
+                    })) return;
                 if (!moved) moved = std::make_shared<FigureSnapshot>(*snap);
-                moved->texts = texts;
-                for (auto& t : moved->texts) {
-                    const auto old = std::ranges::find(snap->texts, t.id, &FigureTextPlot::id);
-                    if (old == snap->texts.end() || t.opts_stamp > old->opts_stamp) continue;
+                (*moved).*member = plots;
+                for (auto& t : (*moved).*member) {
+                    const auto old = std::ranges::find(prev, t.id, &T::id);
+                    if (old == prev.end() || t.opts_stamp > old->opts_stamp) continue;
                     auto appearance = old->opts;
+                    if constexpr (std::is_same_v<T, FigureImagePlot>)
+                        figure_image::reconcile(appearance, *t.data, t.opts);
                     if (t.visible_stamp > old->visible_stamp) appearance.visible = t.opts.visible;
                     if (t.zorder_stamp > old->zorder_stamp) appearance.zorder = t.opts.zorder;
                     t.opts = appearance;
@@ -482,7 +488,9 @@ void Figure::Impl::ensure_host_snapshot() {
                     t.refresh_stamp = old->refresh_stamp;
                     t.order_import = old->order_import;
                 }
-            }
+            };
+            sync(texts, &FigureSnapshot::texts);
+            sync(images, &FigureSnapshot::images);
             // Placement and stacking reuse cached measurements and data. Do
             // not drain the edit box: begin_panel_frame captures the inverse.
             if (moved) {
@@ -857,6 +865,7 @@ void Figure::clear() {
     d->apply_figure_level(pending);
     remove_legend();
     d->texts.clear();
+    d->images.clear();
     d->last_object = 0;
     d->suptitle_text.clear();
     d->suptitle_opts = {};
@@ -1360,6 +1369,10 @@ bool Figure::remove(ObjectId id) {
         d->texts.erase(d->texts.begin() + static_cast<std::ptrdiff_t>(*i));
         return true;
     }
+    if (const auto i = image_index(id)) {
+        d->images.erase(d->images.begin() + static_cast<std::ptrdiff_t>(*i));
+        return true;
+    }
     object_remove::warn_missing("Figure::remove", "object", id);
     return false;
 }
@@ -1371,14 +1384,110 @@ bool Figure::set_zorder(ObjectId id, int z) {
         t.zorder_stamp = next_snapshot_generation();
         return true;
     }
+    if (const auto i = image_index(id)) {
+        auto& p = d->images[*i];
+        p.opts.zorder = z;
+        p.zorder_stamp = next_snapshot_generation();
+        return true;
+    }
     object_remove::warn_missing("Figure::set_zorder", "object", id);
     return false;
 }
 
 std::optional<int> Figure::zorder(ObjectId id) const {
     if (const auto i = text_index(id)) return d->texts[*i].opts.zorder;
+    if (const auto i = image_index(id)) return d->images[*i].opts.zorder;
     object_remove::warn_missing("Figure::zorder", "object", id);
     return std::nullopt;
+}
+
+std::optional<FigureObjectKind> Figure::object_kind(ObjectId id) const {
+    if (text_index(id)) return FigureObjectKind::Text;
+    if (image_index(id)) return FigureObjectKind::Image;
+    return std::nullopt;
+}
+
+static void check_image_shape(std::size_t size, int rows, int cols, int channels, bool bytes) {
+    if (rows <= 0 || cols <= 0 || (channels != 3 && channels != 4 && (bytes || channels != 1))
+        || static_cast<std::uint64_t>(rows) * cols * channels != size)
+        throw std::invalid_argument("Figure image requires rows x cols scalar or RGB(A) data (bytes: RGB(A) only)");
+}
+
+template<class T>
+static FigureImagePlot make_image(std::span<const T> data, int rows, int cols, int channels, FigureImageOptions opts) {
+    constexpr bool bytes = std::is_same_v<T, unsigned char>;
+    check_image_shape(data.size(), rows, cols, channels, bytes);
+    auto image = std::make_shared<FigureImageData>();
+    image->rows = rows;
+    image->cols = cols;
+    image->channels = channels;
+    image->data.assign(data.begin(), data.end());
+    if constexpr (bytes) for (auto& v : image->data) v /= 255.0;
+    figure_image::validate(*image, opts);
+    return {next_object_id(), std::move(image), std::move(opts)};
+}
+
+Figure& Figure::figimage(std::span<const double> data, int rows, int cols, int channels, FigureImageOptions opts) {
+    d->images.push_back(make_image(data, rows, cols, channels, std::move(opts)));
+    d->last_object = d->images.back().id;
+    return *this;
+}
+
+Figure& Figure::figimage(std::span<const unsigned char> data, int rows, int cols, int channels, FigureImageOptions opts) {
+    d->images.push_back(make_image(data, rows, cols, channels, std::move(opts)));
+    d->last_object = d->images.back().id;
+    return *this;
+}
+
+std::size_t Figure::image_count() const { return d->images.size(); }
+
+std::optional<std::size_t> Figure::image_index(ObjectId id) const {
+    const auto it = std::ranges::find(d->images, id, &FigureImagePlot::id);
+    if (it == d->images.end()) return std::nullopt;
+    return static_cast<std::size_t>(it - d->images.begin());
+}
+
+std::vector<detail::CellAccess::ImageOrder> detail::CellAccess::image_orders(const Figure& f) {
+    std::vector<ImageOrder> orders;
+    orders.reserve(f.d->images.size());
+    for (const auto& p : f.d->images) orders.emplace_back(p.id, p.opts.zorder, p.order_import, p.opts.layer);
+    return orders;
+}
+
+FigureImageData Figure::image_data(std::size_t i) const {
+    return *read_back::at(d->images, i, "Figure::image_data").data;
+}
+
+Figure& Figure::set_image_data(std::size_t i, const FigureImageData& data) {
+    auto& p = read_back::at(d->images, i, "Figure::set_image_data");
+    check_image_shape(data.data.size(), data.rows, data.cols, data.channels, false);
+    figure_image::validate(data, p.opts);
+    p.data = std::make_shared<const FigureImageData>(data);
+    p.data_stamp = next_snapshot_generation();
+    return *this;
+}
+
+FigureImageOptions Figure::image_options(std::size_t i) const {
+    return read_back::at(d->images, i, "Figure::image_options").opts;
+}
+
+Figure& Figure::set_image_options(std::size_t i, const FigureImageOptions& opts) {
+    auto& p = read_back::at(d->images, i, "Figure::set_image_options");
+    figure_image::validate(*p.data, opts);
+    p.opts = opts;
+    p.opts_stamp = next_snapshot_generation();
+    return *this;
+}
+
+Figure& Figure::set_image_visible(std::size_t i, bool visible) {
+    auto& p = read_back::at(d->images, i, "Figure::set_image_visible");
+    p.opts.visible = visible;
+    p.visible_stamp = next_snapshot_generation();
+    return *this;
+}
+
+bool Figure::image_visible(std::size_t i) const {
+    return read_back::at(d->images, i, "Figure::image_visible").opts.visible;
 }
 
 static FigureTextData figure_text_data(std::string_view text, double x, double y, bool math) {
