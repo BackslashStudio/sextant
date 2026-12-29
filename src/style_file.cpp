@@ -31,6 +31,7 @@
 #include <string_view>
 #include <system_error>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace sextant {
@@ -164,7 +165,40 @@ struct Obj {
             if (c->find("xtick_rotation")) fresh.xtick_rotation = cur.xtick_rotation;
             if (c->find("ytick_rotation")) fresh.ytick_rotation = cur.ytick_rotation;
         }
+        if constexpr (std::is_same_v<T, LegendOptions>) {
+            // A malformed value keeps its field; omitted style fields reset.
+            auto seed = [&](std::string_view key, auto& value, const auto& current) {
+                if (key == "title" || c->find(key)) value = current;
+            };
+            describe(seed, fresh, cur);
+        }
         read_opts(*c, fresh, is, sub(k));
+        if constexpr (std::is_same_v<T, LegendOptions>) {
+            for (auto [key, member] : {std::pair{"fontsize", &LegendOptions::fontsize},
+                                      std::pair{"margin", &LegendOptions::margin},
+                                      std::pair{"offset_x", &LegendOptions::offset_x},
+                                      std::pair{"offset_y", &LegendOptions::offset_y}}) {
+                if (!std::isfinite(fresh.*member)) {
+                    is.add(join(sub(k), key) + ": expected a finite number");
+                    fresh.*member = cur.*member;
+                }
+            }
+            if (fresh.title_fontsize && (!std::isfinite(*fresh.title_fontsize) || *fresh.title_fontsize <= 0)) {
+                is.add(join(sub(k), "title_fontsize") + ": expected a finite positive size");
+                fresh.title_fontsize = cur.title_fontsize;
+            }
+            if (fresh.ncols < 0) {
+                is.add(join(sub(k), "ncols") + ": expected a non-negative count");
+                fresh.ncols = cur.ncols;
+            }
+            for (auto [key, member] : {std::pair{"anchor_x", &LegendOptions::anchor_x},
+                                      std::pair{"anchor_y", &LegendOptions::anchor_y}}) {
+                if (fresh.*member && !std::isfinite(*(fresh.*member))) {
+                    is.add(join(sub(k), key) + ": expected a finite number");
+                    fresh.*member = cur.*member;
+                }
+            }
+        }
         if constexpr (std::is_same_v<T, AxesStyle>) {
             for (auto [key, member] : {std::pair{"xtick_rotation", &AxesStyle::xtick_rotation},
                                       std::pair{"ytick_rotation", &AxesStyle::ytick_rotation}}) {
@@ -541,15 +575,23 @@ void objects_read(const Node& n, const Vec& cur, std::vector<Edit>& out, Issues&
 
 // --- Axes ---------------------------------------------------------------------
 
+// Like the axes title, the legend title is content, not a style default.
+void put_legend(Node& m, LegendOptions opts, bool state) {
+    const auto title = std::exchange(opts.title, {});
+    Node section = opts_node(opts);
+    if (state) put(section, "title", title);
+    m.add("legend_options", std::move(section));
+}
+
 // The part shared by 2D, twin and polar axes: grid, legend, colorbar, frame style,
 // plots. `cell` false = a twin (title, legend and colorbar are the host's).
 template <class D>
-void look_node(Node& m, const D& d, bool host) {
+void look_node(Node& m, const D& d, bool host, bool state) {
     put(m, "grid", d.grid_enabled);
     put_section(m, "grid_options", d.grid_opts);
     if (host) {
         put(m, "legend", d.legend_enabled);
-        put_section(m, "legend_options", d.legend_opts);
+        put_legend(m, d.legend_opts, state);
         put_section(m, "colorbar_options", d.colorbar_opts);
     }
     put_section(m, "axes_style", d.axes_style);
@@ -581,7 +623,7 @@ Node axes2d_node(const D& d, bool state, int layer) {
         if (x) m.add("xticks", ticks_node(d.xticks_override));
         if (y) m.add("yticks", ticks_node(d.yticks_override));
     }
-    look_node(m, d, host);
+    look_node(m, d, host, state);
     if (x) m.add("xscale", scale_node(d.xscale));
     if (y) m.add("yscale", scale_node(d.yscale));
     if (x) put(m, "xtick_format", d.xtick_format);
@@ -626,7 +668,7 @@ Node polar_node(const P& p, bool state) {
         m.add("rticks", ticks_node(p.style.rticks_override));
         m.add("thetagrids", ticks_node(p.style.thetagrids_override));
     }
-    look_node(m, d, true);
+    look_node(m, d, true, state);
     Node v = Node::make_map();
     put(v, "theta_offset", p.view.theta_offset);
     put(v, "direction", p.view.direction);
@@ -701,7 +743,7 @@ Node axes3d_node(const A3& d, bool state) {
     put(m, "grid", d.grid_enabled);
     put_section(m, "grid_options", d.grid_opts);
     put(m, "legend", d.legend_enabled);
-    put_section(m, "legend_options", d.legend_opts);
+    put_legend(m, d.legend_opts, state);
     put_section(m, "colorbar_options", d.colorbar_opts);
     put_section(m, "axes_style", d.axes_style);
     put_section(m, "box_style", d.box_style);

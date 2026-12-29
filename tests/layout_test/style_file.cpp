@@ -217,6 +217,10 @@ namespace lt {
             restyle(*a);
             auto ax = a->add_subplot(2, 2, 1);
             ax->set_title("hello");
+            ax->legend({.anchor = LegendAnchor::OutsideTC, .ncols = 2, .title = "Series", .title_fontsize = 15.0f});
+            const auto style = a->style_yaml();
+            check(style.find("Series") == std::string::npos && style.find("ncols: 2") != std::string::npos,
+                  "legend style includes columns but not the title");
             ax->set_xtitle("time");
             ax->set_ylim(-1, 5);
             ax->set_xticks(V{1, 2, 3}, {"one", "two", "three"});
@@ -225,7 +229,8 @@ namespace lt {
             a->add_subplot3d(2, 2, 2)->set_title("three d");
             const std::string text = a->style_yaml(Figure::StyleDetail::State);
             check(text.find("detail: state") != std::string::npos, "state: names its detail");
-            check(text.find("hello") != std::string::npos && text.find("three") != std::string::npos,
+            check(text.find("hello") != std::string::npos && text.find("three") != std::string::npos
+                  && text.find("Series") != std::string::npos,
                   "state: titles and tick labels are written");
 
             auto b = make(1.0);
@@ -234,6 +239,13 @@ namespace lt {
             if (!msgs.empty()) std::printf("%s", joined(msgs).c_str());
             check(same_render(a->render_rgba(), b->render_rgba()), "state: round-trips onto a fresh figure of the same data");
             check(b->style_yaml(Figure::StyleDetail::State) == text, "state: writes back identically");
+            auto invalid = text;
+            const auto pos = invalid.find("title_fontsize: 15", invalid.find("legend_options:"));
+            if (pos != std::string::npos) invalid.replace(pos, 18, "title_fontsize: .nan");
+            const auto count = invalid.find("ncols: 2");
+            if (count != std::string::npos) invalid.replace(count, 8, "ncols: bad\n      margin: .inf");
+            check(b->apply_style_yaml(invalid).size() == 3 && b->style_yaml(Figure::StyleDetail::State) == text,
+                  "bad legend fields are reported and previous settings kept");
         }
 
         // Files.

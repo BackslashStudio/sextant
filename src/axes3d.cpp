@@ -907,6 +907,7 @@ namespace sextant {
     }
 
     Axes3D& Axes3D::legend(LegendOptions opts) {
+        read_back::check_legend(opts);
         d->legend_enabled = true;
         d->legend_opts = std::move(opts);
         d->style_stamps.legend = next_snapshot_generation();

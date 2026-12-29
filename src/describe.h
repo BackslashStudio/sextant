@@ -154,7 +154,7 @@ namespace sextant {
     SEXTANT_DESCRIBE(LegendOptions,
                      F(anchor) F(margin) F(offset_x) F(offset_y) F(fontsize) F(frameon)
                      F(text_color) F(frame_color) F(border_color) F(border_linewidth)
-                     F(font_path))
+                     F(font_path) F(ncols) F(title) F(title_fontsize) F(title_color) F(anchor_x) F(anchor_y))
     SEXTANT_DESCRIBE(ColorbarOptions,
                      F(anchor) F(width) F(margin) F(offset_x) F(offset_y) F(fontsize)
                      F(text_color) F(border_color) F(border_linewidth) F(font_path))
@@ -319,7 +319,12 @@ namespace sextant {
                        {"outside_lt", LegendAnchor::OutsideLT},
                        {"outside_lb", LegendAnchor::OutsideLB},
                        {"outside_rt", LegendAnchor::OutsideRT},
-                       {"outside_rb", LegendAnchor::OutsideRB})
+                       {"outside_rb", LegendAnchor::OutsideRB},
+                       {"inside_tc", LegendAnchor::InsideTC}, {"inside_bc", LegendAnchor::InsideBC},
+                       {"inside_cl", LegendAnchor::InsideCL}, {"inside_cr", LegendAnchor::InsideCR},
+                       {"inside_c", LegendAnchor::InsideC},
+                       {"outside_tc", LegendAnchor::OutsideTC}, {"outside_bc", LegendAnchor::OutsideBC},
+                       {"outside_lc", LegendAnchor::OutsideLC}, {"outside_rc", LegendAnchor::OutsideRC})
     SEXTANT_ENUM_NAMES(ColorbarAnchor,
                        {"left", ColorbarAnchor::Left}, {"right", ColorbarAnchor::Right},
                        {"top", ColorbarAnchor::Top}, {"bottom", ColorbarAnchor::Bottom})

@@ -1085,12 +1085,13 @@ ax->set_xmargin(0).set_xlim_auto();      // all four, x from 0 to 3
 
 **Legend.** A series appears in the legend when it has a non-empty `name` and
 `show_legend` is left `true`. `legend()` places it: `LegendOptions::anchor` puts
-it inside a corner of the frame (`InsideTL` … `InsideBR`, reserving no space) or
-outside it (`OutsideRT` by default, and eleven others), where the plot shrinks to
-make room.
+it inside the frame (`InsideC` centres it, reserving no space) or outside it
+(`OutsideRT` by default), where the plot shrinks to make room. By default the keys
+wrap above and below the frame and form one column elsewhere. Set `ncols` to fill
+columns from top to bottom instead.
 
 ```cpp
-ax->legend({.anchor = sextant::LegendAnchor::InsideTL});
+ax->legend({.anchor = sextant::LegendAnchor::OutsideTC, .ncols = 2, .title = "Signals $x_i$"});
 ```
 
 **Colorbars.** A colorbar appears because a plot object asked for one

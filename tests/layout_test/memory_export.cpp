@@ -60,7 +60,8 @@ namespace lt {
             auto a1 = fig->add_subplot(2, 2, 1);
             a1->line(x, s, {.color = Color::Blue, .name = "sin"});
             a1->scatter(x, c, {.color = Color::Red, .size = 12.0f, .name = "cos"});
-            a1->set_title("line & scatter").legend();
+            a1->set_title("line & scatter").legend({.anchor = LegendAnchor::OutsideBC, .ncols = 2,
+                                                   .title = "Signals $x_i$"});
 
             const std::vector<double> bx = {1, 2, 3, 4, 5}, bh = {3, 5, 2, 6, 4},
                                       be = {0.4, 0.6, 0.3, 0.8, 0.5};
@@ -243,7 +244,13 @@ namespace lt {
             fig.close();
         };
         auto g = gallery_2d();
-        windowed(*g, [&] { check_figure(*g, "mem_windowed"); });
+        auto ax = g->add_subplot(2, 2, 1);
+        ax->legend();
+        windowed(*g, [&] {
+            ax->legend({.anchor = LegendAnchor::OutsideBC, .ncols = 2, .title = "Signals $x_i$"});
+            g->refresh();
+            check_figure(*g, "mem_windowed");
+        });
 
         // The window's context draws the headless picture.
         check(same_picture("mem_windowed.png", "mem_gallery2d.png"),

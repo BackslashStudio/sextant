@@ -869,7 +869,12 @@ Passed to `legend()`.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `anchor` | `LegendAnchor` | `OutsideRT` | Inside a frame corner, or outside the frame |
+| `anchor` | `LegendAnchor` | `OutsideRT` | Alignment inside or outside the frame |
+| `anchor_x`, `anchor_y` | `std::optional<float>` | unset | Override position in frame fractions from the lower left, without reserving space. Values may lie outside 0–1 |
+| `ncols` | `int` | `0` | Automatic wrapping. Positive counts fill down columns, extra entries in the first columns, capped at entry count. Negative throws |
+| `title` | `std::string` | empty | Centred mathtext above the entries. Empty takes no space |
+| `title_fontsize` | `std::optional<float>` | unset | Inherits `fontsize` |
+| `title_color` | `std::optional<Color>` | unset | Inherits `text_color` |
 | `margin` | `float` | `10` | Distance from the anchor; space reserved for an outside legend |
 | `offset_x`, `offset_y` | `float` | `0` | Move the drawn box only |
 | `fontsize` | `float` | `10` | |
@@ -1265,7 +1270,7 @@ Pixel sizes here are measured at the box centre.
 | `MathFontset` | `Text`, `Stix`, `Cm`, `Custom` |
 | `CapStyle` | `Flat`, `Arrow` |
 | `AxisPosition` | `Auto` (bottom/left in 2D; the box silhouette in 3D), `Low`, `Mid`, `High` |
-| `LegendAnchor` | `InsideTL`, `InsideTR`, `InsideBL`, `InsideBR`, `OutsideTL`, `OutsideTR`, `OutsideBL`, `OutsideBR`, `OutsideLT`, `OutsideLB`, `OutsideRT`, `OutsideRB` |
+| `LegendAnchor` | `InsideTL`, `InsideTR`, `InsideBL`, `InsideBR`, `OutsideTL`, `OutsideTR`, `OutsideBL`, `OutsideBR`, `OutsideLT`, `OutsideLB`, `OutsideRT`, `OutsideRB`, `InsideTC`, `InsideBC`, `InsideCL`, `InsideCR`, `InsideC`, `OutsideTC`, `OutsideBC`, `OutsideLC`, `OutsideRC` |
 | `ColorbarAnchor` | `Left`, `Right`, `Top`, `Bottom` |
 | `HAlign` | `Left`, `Center`, `Right` |
 | `VAlign` | `Top`, `Center`, `Baseline`, `Bottom` |
@@ -1283,10 +1288,10 @@ Pixel sizes here are measured at the box centre.
 | `Aspect3D` | `Auto`, `Equal`, `EqualXY`, `EqualXZ`, `EqualYZ`: see [Aspect3D](#aspect3d) |
 | `SvgExportOptions::PlaneImage` | `Warped`, `Affine`: see [SvgExportOptions](#svgexportoptions) |
 
-`LegendAnchor`: `Inside*` sits in a corner of the frame and reserves no space.
-`OutsideT*`/`OutsideB*` sit above or below the frame, flush left or right, with
-entries in wrapping rows; `OutsideL*`/`OutsideR*` sit left or right, flush top or
-bottom, with entries in a column.
+`LegendAnchor`: `Inside*` overlays the frame and reserves no space. `C` means centre.
+`OutsideT*`/`OutsideB*` sit above or below the extended frame, aligned left, centre or right.
+`OutsideL*`/`OutsideR*` sit left or right, aligned top, centre or bottom. Automatic layout
+wraps into rows above and below and uses one column elsewhere.
 
 ---
 

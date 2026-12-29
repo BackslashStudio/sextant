@@ -508,11 +508,9 @@ namespace sextant {
             d.legend_entries = std::move(entries);
             if (d.legend_entries.empty()) return;
             float row_h = legend_row_height(lo.fontsize);
-            float text_w = 0.0f;
             d.legend_entry_w.reserve(d.legend_entries.size());
             for (const auto& e: d.legend_entries) {
                 const float w = label_width(lo.font_path, lo.fontsize, e.name);
-                text_w = std::max(text_w, w);
                 d.legend_entry_w.push_back(kLegendSwatchW + kLegendGap + w);
                 // A name with a fraction or root: its ink plus 2 px each way.
                 if (is_rich(e.name))
@@ -520,8 +518,30 @@ namespace sextant {
                         row_h = std::max(row_h, l.ink_top - l.ink_bottom + 4.0f);
             }
             d.legend_row_h = row_h;
-            d.legend_box_w = kLegendPad * 2.0f + kLegendSwatchW + kLegendGap + text_w;
-            d.legend_box_h = kLegendPad * 2.0f + row_h * static_cast<float>(d.legend_entries.size());
+            if (!lo.title.empty()) {
+                const float size = lo.title_fontsize.value_or(lo.fontsize);
+                d.legend_title_w = label_width(lo.font_path, size, lo.title);
+                d.legend_title_h = title_height(lo.title, lo.font_path, size) + kTitleGap;
+            }
+
+            // Split in call order, giving one extra entry to each leading column.
+            const auto n = d.legend_entries.size();
+            const auto cols = std::min(n, static_cast<std::size_t>(std::max(1, lo.ncols)));
+            d.legend_columns.reserve(n);
+            float width = 0.0f;
+            for (std::size_t col = 0; col < cols; ++col) {
+                const auto count = n / cols + (col < n % cols);
+                if (col) width += kLegendColGap;
+                float widest = 0.0f;
+                for (std::size_t row = 0; row < count; ++row) {
+                    widest = std::max(widest, d.legend_entry_w[d.legend_columns.size()]);
+                    d.legend_columns.push_back({kLegendPad + width, kLegendPad + d.legend_title_h
+                                                + row_h * static_cast<float>(row) + row_h * 0.5f});
+                }
+                width += widest;
+            }
+            d.legend_box_w = kLegendPad * 2.0f + std::max(width, d.legend_title_w);
+            d.legend_box_h = kLegendPad * 2.0f + d.legend_title_h + row_h * static_cast<float>(1 + (n - 1) / cols);
             d.legend_block = std::max(0.0f, lo.margin) + d.legend_box_w;
         }
 
@@ -530,12 +550,16 @@ namespace sextant {
         // ---------------------------------------------------------------------------
         DecorSide legend_side(LegendAnchor a) {
             switch (a) {
+                case LegendAnchor::OutsideTC:
                 case LegendAnchor::OutsideTL:
                 case LegendAnchor::OutsideTR: return DecorSide::Top;
+                case LegendAnchor::OutsideBC:
                 case LegendAnchor::OutsideBL:
                 case LegendAnchor::OutsideBR: return DecorSide::Bottom;
+                case LegendAnchor::OutsideLC:
                 case LegendAnchor::OutsideLT:
                 case LegendAnchor::OutsideLB: return DecorSide::Left;
+                case LegendAnchor::OutsideRC:
                 case LegendAnchor::OutsideRT:
                 case LegendAnchor::OutsideRB: return DecorSide::Right;
                 default: return DecorSide::None;
@@ -561,7 +585,10 @@ namespace sextant {
                 m.dec = compute_cell_decorations(fa);
                 m.legend_margin = std::max(0.0f, s.legend_opts.margin);
                 m.legend_fontsize = s.legend_opts.fontsize;
-                if (!m.dec.legend_entries.empty()) m.legend = legend_side(s.legend_opts.anchor);
+                const auto side = legend_side(s.legend_opts.anchor);
+                m.wrap_legend = s.legend_opts.ncols == 0 && (side == DecorSide::Top || side == DecorSide::Bottom);
+                if (!m.dec.legend_entries.empty() && !s.legend_opts.anchor_x && !s.legend_opts.anchor_y)
+                    m.legend = side;
                 m.bars = colorbar_side(s.colorbar_opts.anchor);
             });
             if (const RenderSnapshot* s2 = fa.snap2d()) {
@@ -616,20 +643,9 @@ namespace sextant {
 
         LegendRows legend_rows_for(const CellMeasure& m, float extended_w) {
             if (m.dec.legend_entries.empty()) return {};
-            if (m.legend == DecorSide::Top || m.legend == DecorSide::Bottom)
+            if (m.wrap_legend)
                 return layout_legend_rows(m.dec, m.legend_fontsize, extended_w - 2.0f * m.legend_margin);
-            // Every other anchor is one column.
-            LegendRows out;
-            const float row_h = m.dec.legend_row_h;
-            out.w = m.dec.legend_box_w;
-            out.h = m.dec.legend_box_h;
-            out.slots.reserve(m.dec.legend_entries.size());
-            for (std::size_t k = 0; k < m.dec.legend_entries.size(); ++k)
-                out.slots.push_back({
-                    kLegendPad,
-                    kLegendPad + row_h * static_cast<float>(k) + row_h * 0.5f
-                });
-            return out;
+            return {m.dec.legend_box_w, m.dec.legend_box_h, m.dec.legend_columns};
         }
 
         // ---------------------------------------------------------------------------
@@ -811,13 +827,13 @@ namespace sextant {
             const float x = cur > 0.0f ? cur + kLegendColGap : 0.0f;
             out.slots.push_back({
                 kLegendPad + x,
-                kLegendPad + row_h * static_cast<float>(row) + row_h * 0.5f
+                kLegendPad + dec.legend_title_h + row_h * static_cast<float>(row) + row_h * 0.5f
             });
             cur = x + ew;
             content_w = std::max(content_w, cur);
         }
-        out.w = kLegendPad * 2.0f + content_w;
-        out.h = kLegendPad * 2.0f + row_h * static_cast<float>(row + 1);
+        out.w = kLegendPad * 2.0f + std::max(content_w, dec.legend_title_w);
+        out.h = kLegendPad * 2.0f + dec.legend_title_h + row_h * static_cast<float>(row + 1);
         return out;
     }
 
@@ -1353,13 +1369,31 @@ namespace sextant {
     namespace {
         // The legend box and swatches in figure pixels for the requested anchor. `mg`
         // is the distance from the anchor corner; the offset moves the box only.
-        void place_legend(CellLayout& c, const LegendOptions& lo, const LegendRows& rows) {
-            const PlotRect& f = c.frame;
-            const PlotRect& e = c.extended;
+        void place_legend(CellLayout& c, const LegendOptions& lo, const LegendRows& rows, float title_h) {
+            PlotRect f = c.frame, e = c.extended;
+            // Collapse the reference rectangle at a frame-relative point, keeping
+            // the same edge alignment, margins and final pixel offsets.
+            if (lo.anchor_x) {
+                e.x = f.x = f.x + *lo.anchor_x * f.w;
+                e.w = f.w = 0.0f;
+            }
+            if (lo.anchor_y) {
+                e.y = f.y = f.y + (1.0f - *lo.anchor_y) * f.h;
+                e.h = f.h = 0.0f;
+            }
             const float mg = std::max(0.0f, lo.margin);
             const float w = rows.w, h = rows.h;
             float x = 0.0f, y = 0.0f;
             switch (lo.anchor) {
+                case LegendAnchor::InsideTC: x = f.x + (f.w - w) * 0.5f; y = f.y + mg; break;
+                case LegendAnchor::InsideBC: x = f.x + (f.w - w) * 0.5f; y = f.y + f.h - mg - h; break;
+                case LegendAnchor::InsideCL: x = f.x + mg; y = f.y + (f.h - h) * 0.5f; break;
+                case LegendAnchor::InsideCR: x = f.x + f.w - mg - w; y = f.y + (f.h - h) * 0.5f; break;
+                case LegendAnchor::InsideC: x = f.x + (f.w - w) * 0.5f; y = f.y + (f.h - h) * 0.5f; break;
+                case LegendAnchor::OutsideTC: x = e.x + (e.w - w) * 0.5f; y = e.y - mg - h; break;
+                case LegendAnchor::OutsideBC: x = e.x + (e.w - w) * 0.5f; y = e.y + e.h + mg; break;
+                case LegendAnchor::OutsideLC: x = e.x - mg - w; y = e.y + (e.h - h) * 0.5f; break;
+                case LegendAnchor::OutsideRC: x = e.x + e.w + mg; y = e.y + (e.h - h) * 0.5f; break;
                 case LegendAnchor::InsideTL: x = f.x + mg;
                     y = f.y + mg;
                     break;
@@ -1400,6 +1434,8 @@ namespace sextant {
             x += lo.offset_x;
             y += lo.offset_y;
             c.legend = {x, y, w, h};
+            c.legend_title_x = x + w * 0.5f;
+            c.legend_title_y = y + kLegendPad + (title_h - kTitleGap) * 0.5f;
             c.legend_slots.reserve(rows.slots.size());
             for (const LegendSlot& s: rows.slots) c.legend_slots.push_back({x + s.x, y + s.cy});
         }
@@ -1830,7 +1866,7 @@ namespace sextant {
                 // Legend first, then the bars outboard of it.
                 if (!me.dec.legend_entries.empty()) {
                     c.legend_entries = me.dec.legend_entries;
-                    place_legend(c, lo, rows);
+                    place_legend(c, lo, rows, me.dec.legend_title_h);
                 }
                 if (!me.dec.colorbars.empty()) {
                     const PlotRect& e = c.extended;

@@ -1214,6 +1214,7 @@ Axes& Axes::set_axes_style(AxesStyle opts) {
     d->style_stamps.style = next_snapshot_generation(); return *this;
 }
 Axes& Axes::legend(LegendOptions opts) {
+    read_back::check_legend(opts);
     Impl& c = d->cell();
     c.legend_enabled = true; c.legend_opts = std::move(opts);
     c.style_stamps.legend = next_snapshot_generation(); return *this;

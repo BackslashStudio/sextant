@@ -294,6 +294,7 @@ PolarAxes& PolarAxes::set_title(std::string_view text, float fontsize) {
 }
 std::string PolarAxes::title() const { return d->sheet.title; }
 PolarAxes& PolarAxes::legend(LegendOptions opts) {
+    read_back::check_legend(opts);
     d->sheet.legend_enabled = true;
     d->sheet.legend_opts = std::move(opts);
     d->sheet.style_stamps.legend = next_snapshot_generation();

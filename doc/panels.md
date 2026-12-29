@@ -126,7 +126,7 @@ Four groups, each opened with its header. Groups share their names between 2D an
 | **Figure** (closed by default) | **Suptitle**: text, font, colour, size, alignment, offset. **Layout**: background colour, margins, the gaps between subplots, and a readout of the plot frame and measured insets these settings give |
 | **Axis** | **Titles**: title, x title, y title, with colour and size under each, and the axes font. **Axis frame**: plot-area colour, frame colour and width, margin, and for each of the four edges (Bottom, Left, Top, Right) whether it is drawn and its colour, which follows the frame colour until set. **Axis position**: where each axis sits (low, mid, high, or pinned at a value) |
 | **Ticks** | **Limits** (with *Auto*, aspect and adjust, and an **Axis** checkbox that turns the axes off and back on as `set_axis_visible()`, and X and Y boxes for one axis as `set_xaxis_visible()`), **Ticks & labels**, **Scale & format**, and the x and y tick tables |
-| **Legend & colorbar** (closed by default) | Legend: show, text, size, font, the twelve anchors, margin, offset, frame fill and border. Colorbar: text, size, font, border, anchor, bar width and margin |
+| **Legend & colorbar** (closed by default) | Legend: show, text, size, font, anchor, margin, offset, frame fill and border. Colorbar: text, size, font, border, anchor, bar width and margin |
 
 ![The four Cosmetic groups, open](images/panels/cosmetic_groups.gif)
 

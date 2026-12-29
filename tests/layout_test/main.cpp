@@ -50,6 +50,7 @@ namespace {
         {"frame_size", test_subplot_spans},
         {"placement", test_extended_frame},
         {"placement", test_legend_anchors},
+        {"legend_layout", test_legend_layout},
         {"placement", test_colorbar_anchors},
         {"placement", test_placement_grid},
         {"placement", test_frame_size_round_trip_anchors},

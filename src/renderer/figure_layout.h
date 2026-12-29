@@ -105,6 +105,10 @@ namespace sextant {
         std::vector<double> bounds, band_t;
     };
 
+    struct LegendSlot {
+        float x = 0.0f, cy = 0.0f;
+    }; // swatch left, row centre
+
     struct CellDecorations {
         // One per request, in find_colorbar_requests() order (outward).
         std::vector<ColorbarSpec> colorbars;
@@ -113,8 +117,10 @@ namespace sextant {
         std::vector<LegendEntry> legend_entries;
         // Each entry's swatch + gap + text width, for row layout.
         std::vector<float> legend_entry_w;
-        // The box as one column (the shape at every anchor except Outside
-        // top/bottom, which wrap; see layout_legend_rows()).
+        // Fixed columns (one by default). Automatic top/bottom rows reflow instead.
+        std::vector<LegendSlot> legend_columns;
+
+        float legend_title_w = 0.0f, legend_title_h = 0.0f;
         float legend_box_w = 0.0f, legend_box_h = 0.0f;
         // Every row's height: legend_row_height(), or more for a name with a
         // fraction or root (0 = no legend).
@@ -125,9 +131,6 @@ namespace sextant {
 
     // A legend laid out in rows no wider than `max_w` (at least one entry per
     // row); swatch positions are relative to the box's top-left.
-    struct LegendSlot {
-        float x = 0.0f, cy = 0.0f;
-    }; // swatch left, row centre
     struct LegendRows {
         float w = 0.0f, h = 0.0f;
         std::vector<LegendSlot> slots;
@@ -189,6 +192,7 @@ namespace sextant {
         CellDecorations dec;
         DecorSide legend = DecorSide::None; // None also for an Inside legend
         DecorSide bars = DecorSide::Right;
+        bool wrap_legend = false;
         float legend_margin = 0.0f;
         float legend_fontsize = 10.0f;
     };
@@ -347,6 +351,7 @@ namespace sextant {
         PlotRect legend{};
         std::vector<LegendEntry> legend_entries;
         std::vector<LegendSlot> legend_slots;
+        float legend_title_x = 0.0f, legend_title_y = 0.0f;
 
         // One per request, outward from the extended frame; empty = none.
         std::vector<ColorbarBox> colorbars;

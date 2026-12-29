@@ -197,6 +197,17 @@ namespace sextant::read_back {
             throw std::invalid_argument(std::string(who) + ": errorbar.box_line must be finite and >= 0");
     }
 
+    inline void check_legend(const LegendOptions& opts) {
+        if (opts.ncols < 0) throw std::invalid_argument("legend: ncols must be non-negative");
+        if (!std::isfinite(opts.fontsize) || (opts.title_fontsize &&
+            (!std::isfinite(*opts.title_fontsize) || *opts.title_fontsize <= 0)))
+            throw std::invalid_argument("legend: fontsize must be finite and title_fontsize finite and positive");
+        if (!std::isfinite(opts.margin) || !std::isfinite(opts.offset_x) || !std::isfinite(opts.offset_y))
+            throw std::invalid_argument("legend: margin and offsets must be finite");
+        if ((opts.anchor_x && !std::isfinite(*opts.anchor_x)) || (opts.anchor_y && !std::isfinite(*opts.anchor_y)))
+            throw std::invalid_argument("legend: anchor coordinates must be finite");
+    }
+
     // LineOptions::markersize: finite and >= 0.
     inline void check_markersize(float size, const char* who) {
         if (!(size >= 0.0f) || !std::isfinite(size))

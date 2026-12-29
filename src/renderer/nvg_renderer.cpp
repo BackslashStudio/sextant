@@ -903,6 +903,14 @@ namespace sextant {
 
         const int legend_font = font_for_path(opts.font_path);
         nvgFontFaceId(vg_, legend_font);
+        if (!opts.title.empty()) {
+            const auto color = opts.title_color.value_or(opts.text_color);
+            const float size = opts.title_fontsize.value_or(fsz);
+            nvgFillColor(vg_, nvgRGBAf(color.r, color.g, color.b, color.a));
+            nvgFontSize(vg_, size);
+            label(cell.legend_title_x, cell.legend_title_y, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE,
+                  opts.title, opts.font_path, size);
+        }
         nvgFontSize(vg_, fsz);
 
         for (std::size_t i = 0; i < entries.size() && i < cell.legend_slots.size(); ++i) {

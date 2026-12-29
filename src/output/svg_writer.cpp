@@ -1567,6 +1567,20 @@ static void emit_legend(std::ostringstream& o, const SvgAxesData& d, std::size_t
           << " stroke-width=\"" << opts.border_linewidth << "\"/>\n";
     }
 
+    const auto legend_text = [&](float x, float cy, const char* anchor, const std::string& text,
+                                 float size, Color color) {
+        std::ostringstream a;
+        a << " font-family=\"" << svg_font_family_for(opts.font_path)
+          << "\" font-size=\"" << size
+          << "\" fill=\"" << rgb(color)
+          << "\" fill-opacity=\"" << color.a << "\"";
+        emit_text(o, "    ", x, cy + middle_baseline_offset(opts.font_path, size, text), anchor,
+                  a.str(), text, opts.font_path, size);
+    };
+    if (!opts.title.empty())
+        legend_text(d.layout.legend_title_x, d.layout.legend_title_y, "middle", opts.title,
+                    opts.title_fontsize.value_or(fsz), opts.title_color.value_or(opts.text_color));
+
     for (std::size_t i = 0; i < entries.size() && i < d.layout.legend_slots.size(); ++i) {
         const auto& e = entries[i];
         const float cy  = d.layout.legend_slots[i].cy;
@@ -1633,13 +1647,7 @@ static void emit_legend(std::ostringstream& o, const SvgAxesData& d, std::size_t
             o << "/>\n";
         }
 
-        std::ostringstream a;
-        a << " font-family=\"" << svg_font_family_for(opts.font_path)
-          << "\" font-size=\"" << fsz
-          << "\" fill=\"" << rgb(opts.text_color)
-          << "\" fill-opacity=\"" << opts.text_color.a << "\"";
-        emit_text(o, "    ", sx1 + kLegendGap, cy + middle_baseline_offset(opts.font_path, fsz, e.name), nullptr,
-                  a.str(), e.name, opts.font_path, fsz);
+        legend_text(sx1 + kLegendGap, cy, nullptr, e.name, fsz, opts.text_color);
     }
 }
 

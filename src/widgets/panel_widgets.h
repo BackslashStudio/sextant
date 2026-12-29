@@ -313,7 +313,9 @@ namespace sextant {
         static const char* kNames[] = {
             "Inside top-left", "Inside top-right", "Inside bottom-left", "Inside bottom-right",
             "Above, left", "Above, right", "Below, left", "Below, right",
-            "Left, top", "Left, bottom", "Right, top", "Right, bottom"
+            "Left, top", "Left, bottom", "Right, top", "Right, bottom",
+            "Inside top-centre", "Inside bottom-centre", "Inside centre-left", "Inside centre-right",
+            "Inside centre", "Above, centre", "Below, centre", "Left, centre", "Right, centre"
         };
         int cur = static_cast<int>(a);
         if (ImGui::Combo(label, &cur, kNames, IM_ARRAYSIZE(kNames))) {

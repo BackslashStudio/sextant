@@ -936,7 +936,7 @@ namespace sextant {
         std::string font_path;
     };
 
-    // Legend placement. Inside* anchors to a corner of the plot frame and reserves
+    // Legend placement. Inside* anchors to the plot frame (C = centre) and reserves
     // nothing. Outside* anchors to the extended frame (see AxesStyle::frame_margin):
     //   OutsideTL/TR/BL/BR  above (T) or below (B), flush left (L) or right (R);
     //                       entries run in wrapping rows.
@@ -946,12 +946,14 @@ namespace sextant {
         InsideTL, InsideTR, InsideBL, InsideBR,
         OutsideTL, OutsideTR, OutsideBL, OutsideBR,
         OutsideLT, OutsideLB, OutsideRT, OutsideRB,
+        InsideTC, InsideBC, InsideCL, InsideCR, InsideC,
+        OutsideTC, OutsideBC, OutsideLC, OutsideRC,
     };
 
     struct LegendOptions {
         LegendAnchor anchor = LegendAnchor::OutsideRT;
 
-        // Distance from the anchor corner; reserved space for an outside legend.
+        // Distance from the aligned edges; reserved space for an outside legend.
         float margin = 10.0f;
 
         // Moves the drawn box only; the reserved space does not change.
@@ -968,6 +970,17 @@ namespace sextant {
 
         // "" = renderer default. Independent of AxesStyle::font_path.
         std::string font_path;
+
+        // 0 = automatic (wrapping above/below, one column elsewhere).
+        // Positive counts fill down columns, capped at the number of entries.
+        int ncols = 0;
+        std::string title; // centred mathtext; empty takes no room
+        std::optional<float> title_fontsize; // defaults to fontsize
+        std::optional<Color> title_color; // defaults to text_color
+
+        // Override the anchor position in frame fractions from the lower left.
+        // The aligned edges still use margin. Point anchors reserve no space.
+        std::optional<float> anchor_x, anchor_y;
     };
 
     // Which side of the extended frame colorbars go on. Top/Bottom bars are

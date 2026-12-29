@@ -1,6 +1,7 @@
 // Legend and colorbar placement: anchors, margins, offsets, the extended frame,
 // and the inverse. Part of sextant_layout_test; see layout_test.h.
 #include "layout_test.h"
+#include "figure_impl.h"
 
 namespace lt {
     namespace {
@@ -83,6 +84,135 @@ namespace lt {
         const CellLayout c3 = compute_figure_layout(three, PW, PH).cells[0];
         check(near_px(c3.extended.x, c3.frame.x - 7.0f) && near_px(c3.extended.w, c3.frame.w + 14.0f),
               "extended: a 3D cell's is its frame plus the margin -- its labels are inside");
+    }
+
+    void test_legend_layout() {
+        std::printf("\n[legend layout: columns, title and anchors]\n");
+        using A = LegendAnchor;
+        auto fs = legend_snapshot(5, A::OutsideTC);
+        auto& opts = fs.axes[0].snap2d()->legend_opts;
+        auto fit = [&](int w = PW) { return compute_figure_layout(fs, w, PH).cells.front(); };
+        const auto wide = fit(), narrow = fit(290);
+        check(wide.legend_slots.front().cy == wide.legend_slots.back().cy
+              && narrow.legend.h > wide.legend.h, "automatic top rows still wrap on resize");
+        opts.anchor_x = 0.5f;
+        opts.anchor_y = 1.0f;
+        const auto overlay = fit();
+        check(overlay.legend.h == wide.legend.h && fit(290).legend.h > overlay.legend.h
+              && overlay.reserved.top < wide.reserved.top, "point placement keeps wrapping without reservation");
+        opts.anchor_x.reset();
+        opts.anchor_y.reset();
+        opts.title_fontsize = 70.0f;
+        check(same_rect(fit().legend, wide.legend), "empty title costs nothing");
+        opts.ncols = 2;
+        const auto two = fit();
+        const auto& s = two.legend_slots;
+        check(s.size() == 5 && s[0].x == s[2].x && s[3].x == s[4].x && s[3].x > s[0].x
+              && s[0].cy == s[3].cy && s[1].cy == s[4].cy && s[2].cy > s[1].cy
+              && near_px(fit(240).legend.h, two.legend.h), "fixed columns: 3 then 2, even on a narrow frame");
+        opts.ncols = 999999;
+        check(same_rect(fit().legend, wide.legend), "oversized count stops at one entry per column");
+        opts.ncols = 2;
+        opts.title_fontsize = 28.0f;
+        opts.title = "A much wider legend heading";
+        const auto plain = fit();
+        check(plain.legend.w > two.legend.w && plain.legend.h > two.legend.h
+              && near_px(plain.legend_title_x, plain.legend.x + plain.legend.w / 2)
+              && plain.legend_title_y < plain.legend_slots[0].cy, "title sets width and sits centred above keys");
+        opts.title = R"($\frac{a}{\frac{b}{c}}$)";
+        check(fit().legend.h > plain.legend.h, "stacked fractions increase measured title height");
+
+        // Exercise all three snapshot paths, including a generation change at the same size.
+        auto exercise = [](Figure& fig, auto& ax) {
+            auto snapshot = [&] { return detail::FigureAccess::impl(fig).build_figure_snapshot(); };
+            LayoutStore store;
+            const auto base = store.fit(snapshot(), 640, 640).cells.front();
+            ax.legend();
+            const auto def = store.fit(snapshot(), 640, 640).cells.front();
+            check(def.legend_slots.size() == 2 && def.legend_slots[0].x == def.legend_slots[1].x
+                  && near_px(def.legend.x, right(def.extended) + 10) && near_px(def.legend.y, def.extended.y + 10),
+                  "default is one column outside right, top aligned");
+            bool rejected = false;
+            try { ax.legend({.ncols = -1}); } catch (const std::invalid_argument&) { rejected = true; }
+            check(rejected && same_rect(def.legend, store.fit(snapshot(), 640, 640).cells.front().legend),
+                  "negative count rejected before replacement");
+            for (A a: {A::InsideTC, A::InsideBC, A::InsideCL, A::InsideCR, A::InsideC,
+                       A::OutsideTC, A::OutsideBC, A::OutsideLC, A::OutsideRC}) {
+                ax.legend({.anchor = a, .margin = 13, .ncols = 2, .title = "Heading"});
+                const bool top = a == A::OutsideTC, bottom_side = a == A::OutsideBC;
+                const bool left = a == A::OutsideLC, right_side = a == A::OutsideRC;
+                const bool outside = top || bottom_side || left || right_side;
+                const auto c = store.fit(snapshot(), left || right_side ? 510 : 760, 640).cells.front();
+                const auto& ref = outside ? c.extended : c.frame;
+                const auto& b = c.legend;
+                const float x = left ? ref.x - 13 - b.w : right_side ? right(ref) + 13
+                              : a == A::InsideCL ? ref.x + 13 : a == A::InsideCR ? right(ref) - 13 - b.w
+                              : ref.x + (ref.w - b.w) / 2;
+                const float y = top ? ref.y - 13 - b.h : bottom_side ? bottom(ref) + 13
+                              : a == A::InsideTC ? ref.y + 13 : a == A::InsideBC ? bottom(ref) - 13 - b.h
+                              : ref.y + (ref.h - b.h) / 2;
+                check(near_px(b.x, x) && near_px(b.y, y) && c.legend_slots[0].cy == c.legend_slots[1].cy,
+                      "edge and centre alignment after replacement");
+                const auto at_base = store.fit(snapshot(), 640, 640).cells.front();
+                check(outside ? (left || right_side ? at_base.reserved.left + at_base.reserved.right
+                                                      > base.reserved.left + base.reserved.right
+                                                    : at_base.reserved.top + at_base.reserved.bottom
+                                                      > base.reserved.top + base.reserved.bottom)
+                              : same_rect(at_base.frame, base.frame), "only outside anchors reserve space");
+            }
+            ax.legend({.anchor = A::InsideCL, .margin = 4, .offset_x = 6, .offset_y = -3,
+                       .anchor_x = 1.1f, .anchor_y = 0.25f});
+            const auto point = snapshot();
+            for (int w: {640, 490}) {
+                const auto c = store.fit(point, w, 640).cells.front();
+                check(near_px(c.legend.x, c.frame.x + 1.1f * c.frame.w + 10)
+                      && near_px(c.legend.y + c.legend.h / 2, c.frame.y + 0.75f * c.frame.h - 3),
+                      "point moves with the frame, margin and offsets stay in pixels");
+            }
+        };
+        const std::vector<double> v{0, 1};
+        auto fig = Figure::create();
+        auto ax = fig->add_subplot(1, 1, 1);
+        auto polar = Figure::create();
+        auto pa = polar->add_subplot_polar(1, 1, 1);
+        auto scene = Figure::create();
+        auto three = scene->add_subplot3d(1, 1, 1);
+        for (const char* name: {"first", "second"}) {
+            ax->line(v, v, {.name = name});
+            pa->plot(v, v, {.name = name});
+            three->line3d(v, v, v, {.name = name});
+        }
+        exercise(*fig, *ax);
+        exercise(*polar, *pa);
+        exercise(*scene, *three);
+
+        LegendOptions lo{.anchor = A::InsideC, .fontsize = 18, .text_color = {1, 0, 1, 1}, .title = "Heading"};
+        ax->legend(lo);
+        const auto inherited = fig->render_svg().svg;
+        lo.title_color = lo.text_color;
+        lo.title_fontsize = lo.fontsize;
+        ax->legend(lo);
+        check(inherited == fig->render_svg().svg && inherited.find(">Heading</text>") != std::string::npos,
+              "SVG title inherits the entry font size and colour");
+        lo.title_color = Color{0, 1, 0, 1};
+        lo.title_fontsize = 32.0f;
+        lo.title = R"($\frac{A}{B}$)";
+        ax->legend(lo);
+        const auto svg = fig->render_svg().svg;
+        check(svg.find("rgb(0,255,0)") != std::string::npos && svg.find("<tspan") != std::string::npos,
+              "SVG title uses its own colour and math runs");
+        const auto image = fig->render_rgba();
+        const auto snap = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+        const auto c = compute_figure_layout(snap, image.width, image.height).cells.front();
+        int green = 0, stray = 0;
+        for (int y = 0; y < image.height; ++y) for (int x = 0; x < image.width; ++x) {
+            const auto* p = &image.pixels[4 * (y * image.width + x)];
+            if (p[1] > 180 && p[0] < 90 && p[2] < 90) {
+                ++green;
+                if (x < c.legend.x || x > right(c.legend) || y < c.legend.y || y >= c.legend_slots[0].cy) ++stray;
+            }
+        }
+        check(green > 20 && !stray, "raster math ink lies inside the measured title band");
     }
 
     void test_legend_anchors() {
@@ -408,8 +538,13 @@ namespace lt {
             ColorbarAnchor bar;
             float frame_margin;
             int entries;
+            int columns = 0;
+            bool point = false;
         };
         const Variant variants[] = {
+            {"centred grid", LegendAnchor::OutsideRC, ColorbarAnchor::Right, 3.0f, 5, 2},
+            {"centred wrap", LegendAnchor::OutsideTC, ColorbarAnchor::Top, 0.0f, 9},
+            {"point overlay", LegendAnchor::OutsideBC, ColorbarAnchor::Bottom, 4.0f, 9, 0, true},
             {"legend TL (wrapped) + bar bottom", LegendAnchor::OutsideTL, ColorbarAnchor::Bottom, 0.0f, 9},
             {"legend LB + bar left + margin", LegendAnchor::OutsideLB, ColorbarAnchor::Left, 8.0f, 3},
             {"legend BR (wrapped) + bar top", LegendAnchor::OutsideBR, ColorbarAnchor::Top, 3.0f, 7},
@@ -440,6 +575,9 @@ namespace lt {
                     }
                     s.legend_enabled = true;
                     s.legend_opts.anchor = v.legend;
+                    s.legend_opts.ncols = v.columns;
+                    if (v.columns) s.legend_opts.title = "Series";
+                    if (v.point) s.legend_opts.anchor_x = 0.5f;
                     add_colorbar(s);
                     s.colorbar_opts.anchor = v.bar;
                 }
