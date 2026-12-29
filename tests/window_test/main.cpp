@@ -4222,6 +4222,85 @@ static void test_volume() {
     part_twins();
 }
 
+// Compare a grid and its frame-relative insets with independent figure-relative cells.
+[[maybe_unused]] static void test_cell_layout() {
+    using sextant::Color;
+    std::vector<double> t, wave, radius, x, y;
+    for (int i = 0; i <= 600; ++i) {
+        const double a = 4.0 * M_PI * i / 600.0;
+        t.push_back(a);
+        wave.push_back(std::sin(3 * a) + 0.2 * std::sin(17 * a));
+        radius.push_back(0.1 + 0.9 * i / 600.0);
+        x.push_back(std::cos(a));
+        y.push_back(std::sin(a));
+    }
+
+    {
+        auto fig = sextant::Figure::create({.width = 1320, .height = 780, .title = "Cells: grid and insets"});
+        auto host = fig->add_subplot(2, 2, {1, 3});
+        fig->set_col_ratios({2, 1});
+        fig->set_row_ratios({3, 2});
+        fig->set_subplot_gaps(12, 12);
+        host->line(t, wave).set_ylim(-1.6, 4.5).set_title("Signal spanning both rows");
+        auto zoom = host->inset_axes({0.36, 0.51, 0.62, 0.48});
+        zoom->line(t, wave).set_xlim(1, 3).set_ylim(-1.4, 2.6).set_title("Live detail");
+        host->indicate_inset_zoom(*zoom, {.color = Color::Red, .linewidth = 2.0f});
+        auto mini = zoom->inset_axes({0.55, 0.71, 0.43, 0.26});
+        mini->set_axis_visible(false).line(t, wave, {.color = Color::Red});
+
+        auto original = fig->add_subplot(2);
+        original->line(t, x, {.color = Color::Red}).set_title("Original: select me, then press x");
+        fig->add_subplot(4)->line(t, y).set_title("Reference: stays in place");
+        fig->connect(sextant::EventKind::KeyDown, [&](const sextant::Event& e) {
+            if (e.key != "x" || !original || !fig->is_open()) return;
+            fig->remove_axes(original);
+            auto replacement = fig->add_subplot(2);
+            replacement->line(t, radius, {.color = Color::Blue}).set_title("Replacement: blue ramp");
+            original->set_title("Detached: must not appear");
+            original.reset();
+            try {
+                fig->refresh();
+            } catch (const std::logic_error&) {
+                if (fig->is_open()) throw; // closed while handling the queued key
+            }
+        });
+        savefig_and_check_memory(fig, "test_cell_layout_grid");
+        printf("[grid] Compare the initial window with PNG/SVG: columns 2:1, right rows 3:2.\n"
+               "  Hover and drag the horizontal gap on the right: no resize cursor or resize until\n"
+               "  Edit > Resize grid is enabled. Then drag it: only the right rows should resize.\n"
+               "  Resize the window: the red miniature stays inside Live detail. With Navigate on,\n"
+               "  select and wheel-zoom Live detail: the red box and connectors should follow its limits.\n"
+               "  Pan Original, press x, then select and pan the blue replacement. No old title or\n"
+               "  limits should carry over; the reference stays put. Close for free cells.\n");
+        fig->show(false);
+        fig->wait_closed();
+    }
+
+    {
+        auto fig = sextant::Figure::create({.width = 1320, .height = 780, .title = "Cells: free placement"});
+        auto polar = fig->add_axes_polar({0.65, 0.50, 0.35, 0.50});
+        polar->plot(t, radius, {.linewidth = 2.0f});
+        polar->set_title("Free polar spiral");
+        auto helix = fig->add_axes3d({0.65, 0.0, 0.35, 0.50});
+        helix->line3d(x, y, t, {.linewidth = 2.0f});
+        helix->set_title("Free 3D helix");
+        auto back = fig->add_axes({0.02, 0.06, 0.51, 0.70});
+        back->line(t, y, {.color = Color::Blue, .linewidth = 3.0f}).set_title("Blue: opaque");
+        auto front = fig->add_axes({0.14, 0.24, 0.50, 0.70});
+        front->set_axes_style({.background = {0, 0, 0, 0}}).set_title("Red: transparent")
+                .line(t, x, {.color = Color::Red, .linewidth = 3.0f});
+        savefig_and_check_memory(fig, "test_cell_layout_free");
+        printf("[free] Compare both curves, spiral and helix with PNG/SVG before editing.\n"
+               "  With Navigate on, click and release inside the overlap to select red, then drag.\n"
+               "  Only red should pan, even over a visible blue line. In Cosmetic > Figure > Layout\n"
+               "  change Left from 0.14 to 0.10,\n"
+               "  then Cell zorder to -1. Blue should cover red and win clicks and drags there.\n"
+               "  Undo and redo both edits: check stacking and position. Resize the window and\n"
+               "  orbit the helix: both free projections should stay in their right-hand boxes.\n");
+        fig->show(true);
+    }
+}
+
 [[maybe_unused]] static void test_decorations() { // text, annotate (2D and 3D), axline, axspan, shapes, pie
     part_text();
     part_reference_lines();
@@ -4541,6 +4620,7 @@ int main(int argc, char** argv) {
         {"axes_gallery", test_axes_gallery},
         {"axes3d_gallery", test_axes3d_gallery},
         {"figure_layout", test_figure_layout},
+        {"cell_layout", test_cell_layout},
         {"aspect_scales", test_aspect_scales},
         {"mathtext_gallery", test_mathtext_gallery},
         {"decorations", test_decorations},
