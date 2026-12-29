@@ -17,6 +17,7 @@ namespace sextant {
         CellId cell_id = 0;
         std::optional<AxesRect> rect;
         int cell_zorder = 0;
+        CellStamps cell_stamps;
         // CowVec-backed plot data, so snapshots share buffers.
         std::vector<Bar3DPlot> bars3d;
         std::vector<SurfacePlot> surfaces;

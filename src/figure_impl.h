@@ -45,10 +45,13 @@ struct Figure::Impl {
                 if (a->d->twin_x) slot.twin_x = a->d->twin_x->d->twin_key;
                 if (a->d->twin_y) slot.twin_y = a->d->twin_y->d->twin_key;
                 slot.rect = a->d->rect;
+                slot.cell_stamps = a->d->cell_stamps;
             } else if (const Axes3D* a3 = as3d()) {
                 slot.rect = a3->d->rect;
+                slot.cell_stamps = a3->d->cell_stamps;
             } else {
                 slot.rect = aspolar()->d->sheet.rect;
+                slot.cell_stamps = aspolar()->d->sheet.cell_stamps;
             }
             slot.parent = parent;
             slot.cell_zorder = std::visit([](const auto& a) { return a->cell_zorder(); }, axes);

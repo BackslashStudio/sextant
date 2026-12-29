@@ -250,6 +250,14 @@ void Figure::Impl::apply_figure_level(const FigureEdits& e) {
 }
 
 void Figure::Impl::apply_edits_and_publish() {
+    const auto apply_layout = [&](const FigureEdits& f) {
+        for (const auto& [id, e] : f.cells) {
+            if (id <= 0) continue;
+            if (auto* a = find_slot_impl(id)) apply_cell_edit(*a, e);
+            else if (auto* a3 = find_slot_impl3d(id)) apply_cell_edit(*a3, e);
+        }
+        apply_figure_level(f);
+    };
     // Journal first: those ops were applied on the render thread before
     // anything still pending, and order matters for structural ops.
     if (auto journal = edit_box.take_journal()) {
@@ -301,7 +309,7 @@ void Figure::Impl::apply_edits_and_publish() {
             d2->sync_shared_y();
         }
         for (auto [d3, s] : scaled3d) drop_unplaceable_limits(*d3, s);
-        apply_figure_level(journal->figure);
+        apply_layout(journal->figure);
         fold_ratios(journal->col_ratios, journal->row_ratios);
     }
 
@@ -313,7 +321,7 @@ void Figure::Impl::apply_edits_and_publish() {
         for (const auto& [idx, e] : edits->per_axes3d)
             if (Axes3D::Impl* d3 = find_slot_impl3d(idx)) apply_axes3d_edit(*d3, e);
         // Figure-level, outside the per-axes loop.
-        apply_figure_level(*edits);
+        apply_layout(*edits);
         fold_ratios(edits->col_ratios, edits->row_ratios);
     }
     snapshot_box.store(std::make_shared<const FigureSnapshot>(build_figure_snapshot()));
@@ -390,6 +398,13 @@ std::shared_ptr<FigureSnapshot> Figure::Impl::patched(const FigureSnapshot& prev
     // apply_edits_and_publish()) so they take effect without refresh().
     apply_figure_edits(edits, next->stamps, next->suptitle, next->suptitle_opts,
                        next->margins, next->background, next->col_gap, next->row_gap, inv);
+    for (auto& a : next->axes) {
+        const auto* edit = edits.find_cell_edit(a.slot.cell_id);
+        if (!edit) continue;
+        CellEdit undo;
+        apply_cell_edit(a.slot, *edit, inv ? &undo : nullptr);
+        if (inv && (undo.rect || undo.zorder)) inv->cells.emplace_back(a.slot.cell_id, undo);
+    }
     if (edits.col_ratios) {
         if (inv) inv->col_ratios = next->col_ratios;
         next->col_ratios = *edits.col_ratios;
@@ -427,9 +442,16 @@ void Figure::Impl::ensure_host_snapshot() {
             const auto s = slots[i].address();
             const auto& old = snap->axes[i].slot;
             if (s.cell_id != old.cell_id || s.twin_x != old.twin_x || s.twin_y != old.twin_y) break;
-            if (s.rect != old.rect || s.cell_zorder != old.cell_zorder) {
+            // Until journal replay, the snapshot (not the live axes) owns
+            // panel changes. Only replace fields explicitly set since then.
+            const bool rect = s.cell_stamps.rect != old.cell_stamps.rect;
+            const bool order = s.cell_stamps.zorder != old.cell_stamps.zorder;
+            if (rect || order) {
                 if (!moved) moved = std::make_shared<FigureSnapshot>(*snap);
-                moved->axes[i].slot = s;
+                auto& slot = moved->axes[i].slot;
+                if (rect) slot.rect = s.rect;
+                if (order) slot.cell_zorder = s.cell_zorder;
+                slot.cell_stamps = s.cell_stamps;
             }
         }
         if (i == slots.size()) {

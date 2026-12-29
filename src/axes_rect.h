@@ -5,9 +5,13 @@
 
 namespace sextant {
 
+inline bool valid_axes_rect(AxesRect r) {
+    return std::isfinite(r.left) && std::isfinite(r.bottom) &&
+           std::isfinite(r.width) && std::isfinite(r.height) && r.width > 0 && r.height > 0;
+}
+
 inline void check_axes_rect(AxesRect r) {
-    if (!std::isfinite(r.left) || !std::isfinite(r.bottom) ||
-        !std::isfinite(r.width) || !std::isfinite(r.height) || r.width <= 0 || r.height <= 0)
+    if (!valid_axes_rect(r))
         throw std::invalid_argument("AxesRect: coordinates must be finite and dimensions positive");
 }
 

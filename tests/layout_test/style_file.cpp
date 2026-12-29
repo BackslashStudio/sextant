@@ -536,7 +536,7 @@ namespace lt {
             check(whole.find("cell: ") != std::string::npos, "window: whole-figure export lists the cells");
 
             // One axes: no grid, no figure section, one entry.
-            const std::string one = snapshot_style_text(sa, false, cells[0].index);
+            const std::string one = snapshot_style_text(sa, false, cells[0].cell_id);
             check(one.find("figure:") == std::string::npos, "window: one-axes export has no figure section");
             std::size_t entries = 0;
             for (std::size_t p = one.find("cell: "); p != std::string::npos; p = one.find("cell: ", p + 1)) ++entries;
@@ -573,7 +573,7 @@ namespace lt {
             {
                 auto& fi = detail::FigureAccess::impl(*c);
                 const FigureSnapshot sc = fi.build_figure_snapshot();
-                StyleRead r = snapshot_style_edits(one, sc, cells[3].index);
+                StyleRead r = snapshot_style_edits(one, sc, cells[3].cell_id);
                 // Cell 4 has one line, the file's axes also a scatter and a bar:
                 // those are messages, the line is styled.
                 const std::string all = joined(r.issues);
@@ -598,7 +598,7 @@ namespace lt {
                 const StyleRead r = snapshot_style_edits(one, sd, 99);
                 check(joined(r.issues).find("no axes at cell 99") != std::string::npos,
                       "window: a target the file does not have is a message");
-                const StyleRead k = snapshot_style_edits(one, sd, cells[1].index);
+                const StyleRead k = snapshot_style_edits(one, sd, cells[1].cell_id);
                 check(joined(k.issues).find("3D") != std::string::npos || joined(k.issues).find("axes3d") != std::string::npos,
                       "window: an entry onto another kind is a message");
                 check(throws_invalid([&] { snapshot_style_edits("a: [unclosed", sd); }),

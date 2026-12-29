@@ -276,8 +276,15 @@ namespace lt {
             return p;
         };
 
-        // Hover: owns, shows the cursor, pushes nothing.
         GridDragOut o = update_grid_drag(st.plot, fs, lay, GW, GH, ptr(col_bx, bot_y), 4.0f);
+        check(!o.owns && !o.cursor_ew && !o.cursor_ns, "drag: boundary hover is off by default");
+        auto disabled = ptr(col_bx, bot_y);
+        disabled.pressed = disabled.active = disabled.double_clicked = true;
+        o = update_grid_drag(st.plot, fs, lay, GW, GH, disabled, 4.0f);
+        check(!o.owns && !o.col_ratios && !o.row_ratios && !st.plot.grid_drag.active,
+              "drag: disabled boundary does not capture or equalize tracks");
+        st.plot.resize_grid = true;
+        o = update_grid_drag(st.plot, fs, lay, GW, GH, ptr(col_bx, bot_y), 4.0f);
         check(o.owns && o.cursor_ew && !o.col_ratios && !st.plot.grid_drag.active,
               "drag: hovering a boundary owns the pointer and shows a resize cursor");
         o = update_grid_drag(st.plot, fs, lay, GW, GH, ptr(mid_x0, bot_y), 4.0f);
@@ -327,6 +334,12 @@ namespace lt {
         o = update_grid_drag(st.plot, fs, lay, GW, GH, rel, 4.0f);
         check(o.owns && !st.plot.grid_drag.active, "drag: the release ends it, and is still the drag's");
 
+        update_grid_drag(st.plot, fs, lay, GW, GH, press, 4.0f);
+        st.plot.resize_grid = false;
+        o = update_grid_drag(st.plot, fs, lay, GW, GH, hold, 4.0f);
+        check(!o.owns && !o.cursor_ew && !o.col_ratios && !st.plot.grid_drag.active,
+              "drag: switching off cancels capture before resizing");
+
         // Double-click: the two tracks get equal weight.
         FigureSnapshot skew = fs;
         skew.row_ratios = {3.0f, 1.0f};
@@ -335,6 +348,7 @@ namespace lt {
         PlotPointer dbl = ptr(mid_x0, (ts.row_y[0] + ts.row_h[0] + ts.row_y[1]) * 0.5f);
         dbl.pressed = dbl.active = dbl.double_clicked = true;
         FigureWindowState st2;
+        st2.plot.resize_grid = true;
         o = update_grid_drag(st2.plot, skew, ls, GW, GH, dbl, 4.0f);
         check(o.owns && o.row_ratios && *o.row_ratios == std::vector<float>{2.0f, 2.0f}
               && !st2.plot.grid_drag.active,

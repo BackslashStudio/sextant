@@ -176,6 +176,8 @@ inline void stamp_figure_edits(FigureEdits& f, const FigureSnapshot& snap) {
             stamp_edit(e, *s);
             stamp_view(e, *s);
         }
+    for (auto& [id, e] : f.cells)
+        if (const auto* cell = snap.find_cell(id)) e.seen = cell->slot.cell_stamps;
     f.fig_seen = snap.stamps;
 }
 

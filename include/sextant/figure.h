@@ -455,7 +455,7 @@ namespace sextant {
         // Relative column widths / row heights of the subplot grid, e.g. {2, 1};
         // a span gets the sum of its weights. Empty = equal (default). Throws
         // std::invalid_argument for a non-finite/non-positive weight or a count not
-        // matching the grid. Dragging a boundary in the window also changes them.
+        // matching the grid. Edit → Resize grid enables dragging boundaries.
         void set_col_ratios(std::vector<float> ratios);
 
         void set_row_ratios(std::vector<float> ratios);
@@ -491,14 +491,16 @@ namespace sextant {
         // background, each axes' style, grid, legend, colorbar, scales, tick
         // formats, aspect, 3D camera and box, polar rings, and the options of
         // every plot object. State adds what is content-like: titles and the
-        // suptitle, limits, tick positions and labels, the figure size. Plot
-        // data is never written.
+        // suptitle, limits, tick positions and labels, figure size, cell zorder
+        // and free-cell rectangles. Plot data is never written.
         //
         // style_yaml() reads the figure as it is now; on a shown figure it first
         // folds the window's pending edits in, as refresh() does.
         //
         // apply_style_yaml() applies a document to this figure. Axes are
-        // matched by cell, then by kind; plot objects by kind and index. What
+        // matched by grid position or free-cell path (surviving sibling order
+        // under each parent), then by kind. No cells are created or removed.
+        // Plot objects match by kind and index. What
         // the file names and this figure lacks, and any bad value, is skipped
         // and described in the returned messages (empty = everything applied);
         // what the file does not mention is left alone. Throws

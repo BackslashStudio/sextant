@@ -161,9 +161,16 @@ in place of x and y: where θ = 0 sits and its offset, the direction, the sector
 and the θ grid. The frame is one outline, so there are no spine boxes or axis
 positions.
 
-**Grid weights.** Drag the boundary between two subplots on the plot to resize
-the columns or rows beside it; a double-click evens the two out. Nothing else in
-the grid moves.
+**Cell layout.** In **Cosmetic → Figure → Layout**, set **Cell zorder** for the
+selected cell (shared by its twins). Higher values draw later; insets stay above
+their parents. For free cells, edit left, bottom, width and height numerically.
+These fractions place the whole decorated cell relative to the figure or, for
+an inset, its parent's data frame. Width and height must be positive.
+
+**Grid weights.** Turn on **Edit → Resize grid** to drag a boundary between
+subplots or double-click to equalize the two adjacent tracks. A covering plot
+frame still gets the pointer. The toggle starts off and does not affect navigation
+or the numeric column and row weights in **Figure → Layout**.
 
 ![Dragging a grid boundary](images/panels/grid_drag.gif)
 
@@ -361,7 +368,7 @@ own settings: suptitle, background, margins and gaps.
 | Export **Content** | Writes |
 |---|---|
 | *Style* | The looks only: options, scales, grid, legend, camera |
-| *State* | The style plus titles (the suptitle too, for the whole figure), limits and tick positions |
+| *State* | The style plus titles (the suptitle too, for the whole figure), limits, tick positions, cell zorder and free-cell rectangles |
 
 On import, *Whole file* applies the file as it is, and *Into one axes* applies the
 file's entry for that axes (or its only one) to the axes chosen. What the file does
@@ -385,7 +392,7 @@ area*, not the whole window, has the size you give.
 is (**Edit → Hints**), open that object's tab in the Data panel, and retype the
 cell. With *Shade cells* on, the outlier is already coloured differently.
 
-**Arrange a subplot grid.** Drag the boundaries between subplots until the
+**Arrange a subplot grid.** Enable **Edit → Resize grid**, drag boundaries until the
 proportions suit, set the margins and gaps in **Figure → Layout**, then save.
 Read the weights back with `col_ratios()` and `row_ratios()` to put them in code.
 

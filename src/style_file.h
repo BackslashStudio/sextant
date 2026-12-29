@@ -16,7 +16,7 @@ namespace sextant {
     // The figure's style (`state` false) or style and state as YAML. `cell`: just
     // that cell's axes (no grid or figure section), else the whole figure.
     std::string snapshot_style_text(const FigureSnapshot& snap, bool state,
-                                    std::optional<int> cell = std::nullopt);
+                                    std::optional<CellId> cell = std::nullopt);
 
     struct StyleRead {
         FigureEdits edits;                // to push through FigureEditBox
@@ -28,7 +28,7 @@ namespace sextant {
     // Throws std::invalid_argument for bad YAML, a file that is no style file,
     // or a newer format; everything else is an issue.
     StyleRead snapshot_style_edits(std::string_view text, const FigureSnapshot& snap,
-                                   std::optional<int> target = std::nullopt);
+                                   std::optional<CellId> target = std::nullopt);
 
     // The cells a dialog can offer, with the kind of axes in each.
     struct StyleCell {

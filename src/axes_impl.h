@@ -79,6 +79,7 @@ struct Axes::Impl {
     CellId cell_id = 0;
     std::optional<AxesRect> rect;
     int cell_zorder = 0;
+    CellStamps cell_stamps;
     // Hosts share their figure's descending counter, even if retained after close.
     std::shared_ptr<int> next_twin_key;
     int twin_key = 0;

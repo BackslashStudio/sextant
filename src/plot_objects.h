@@ -1956,6 +1956,10 @@ inline std::vector<ObjectRef> call_order(const RenderSnapshot3D& s) {
 inline constexpr int kLayerTwinX = 1;
 inline constexpr int kLayerTwinY = 2;
 
+struct CellStamps {
+    unsigned long long rect = 0, zorder = 0;
+};
+
 // Grid geometry (1-based, row-major, index through last) and the identities
 // captured with it. Positive edit keys are CellIds; twins receive fresh negative
 // keys below -1, never derived from the cell or the reusable layer number.
@@ -1967,6 +1971,7 @@ struct AxesSlot {
     std::optional<AxesRect> rect = std::nullopt;
     int cell_zorder = 0;
     CellId parent = 0; // zero for grid and figure-relative cells
+    CellStamps cell_stamps{};
     bool is_free() const { return rect.has_value(); }
     auto paint_key() const { return std::pair{cell_zorder, is_free()}; }
 

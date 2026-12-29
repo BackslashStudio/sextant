@@ -5,6 +5,7 @@
 // knows how a field is stored. Option structs go through yaml_describe.h; the
 // few types describe() does not cover (ticks, limits, scales, aspect, polar
 // view and rings) are written by hand below.
+#include "axes_rect.h"
 #include "axis_scale.h"
 #include "figure_edits.h"
 #include "figure_impl.h"
@@ -22,6 +23,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -869,7 +871,7 @@ struct FigRead {
     std::optional<float> pick;
 };
 
-// One grid cell by pointer, whichever side the axes are on.
+// One host by pointer, whichever side the axes are on.
 template <class A2, class P, class A3>
 struct CellRef {
     AxesSlot slot;
@@ -878,12 +880,30 @@ struct CellRef {
     const A3* a3 = nullptr;
     const A2* twin_x = nullptr;
     const A2* twin_y = nullptr;
+    std::string path;
+
+    const char* kind() const { return polar ? "polar" : a3 ? "axes3d" : "axes"; }
 };
+
+// Both walks are in surviving creation order, parents before children. Count
+// free siblings across projections. Include each ancestor's kind so a wrong
+// parent also rules out its entire subtree. IDs never leave this walk.
+template<class C>
+void address_cells(std::vector<C>& cells) {
+    std::map<CellId, int> counts;
+    std::map<CellId, std::string> parents{{0, "figure"}};
+    for (auto& c : cells) {
+        const auto parent = c.slot.parent;
+        c.path = c.slot.is_free() ? parents.at(parent) + "/" + std::to_string(++counts[parent])
+                                 : "grid/" + std::to_string(c.slot.index);
+        parents[c.slot.cell_id] = c.path + ":" + c.kind();
+    }
+}
 
 // `only`: one cell's entry and nothing else (no grid, no figure section).
 template <class C>
 Node write_doc(const FigLevel& fl, GridShape g, const std::vector<C>& cells, bool state,
-               std::optional<int> only) {
+               std::optional<CellId> only) {
     Node root = Node::make_map();
     put(root, "sextant_style", kFormatVersion);
     put(root, "detail", std::string(state ? "state" : "style"));
@@ -918,23 +938,29 @@ Node write_doc(const FigLevel& fl, GridShape g, const std::vector<C>& cells, boo
 
     Node axes = Node::make_seq();
     for (const C& c : cells) {
-        if (only && c.slot.index != *only) continue;
+        if (only && c.slot.cell_id != *only) continue;
         Node a;
         if (c.polar) {
             a = polar_node(*c.polar, state);
-            a.map.insert(a.map.begin(), {"kind", Node::scalar("polar")});
         } else if (c.a3) {
             a = axes3d_node(*c.a3, state);
-            a.map.insert(a.map.begin(), {"kind", Node::scalar("axes3d")});
         } else if (c.a2) {
             a = axes2d_node(*c.a2, state, 0);
             if (c.twin_x) a.add("twin_x", axes2d_node(*c.twin_x, state, kLayerTwinX));
             if (c.twin_y) a.add("twin_y", axes2d_node(*c.twin_y, state, kLayerTwinY));
-            a.map.insert(a.map.begin(), {"kind", Node::scalar("axes")});
         } else {
             continue;
         }
-        a.map.insert(a.map.begin(), {"cell", dt::encode_leaf(c.slot.index)});
+        a.map.insert(a.map.begin(), {"kind", Node::scalar(c.kind())});
+        if (c.slot.is_free()) a.map.insert(a.map.begin(), {"free_path", dt::encode_leaf(c.path)});
+        else a.map.insert(a.map.begin(), {"cell", dt::encode_leaf(c.slot.index)});
+        if (state) {
+            if (c.slot.rect) {
+                const auto& r = *c.slot.rect;
+                put(a, "rect", std::vector<double>{r.left, r.bottom, r.width, r.height});
+            }
+            put(a, "cell_zorder", c.slot.cell_zorder);
+        }
         axes.push(std::move(a));
     }
     root.add("axes", std::move(axes));
@@ -948,40 +974,57 @@ inline void kind_mismatch(const std::string& at, const std::string& file, const 
 // One axes entry of the file onto the cell it names, or onto `into` when given.
 template <class C>
 void read_slot(const Node& entry, const std::string& at, const std::vector<C>& cells,
-               std::optional<int> into, FigureEdits& fe, Issues& is) {
+               std::optional<CellId> into, FigureEdits& fe, Issues& is) {
     Obj o(entry, is, at);
     if (!o.ok) return;
     int cell = 0;
-    std::string kind;
-    const bool has_cell = o.leaf("cell", cell);
-    if (into) {
-        o.seen.emplace_back("cell");
-        cell = *into;
+    std::string kind, path;
+    const bool free = entry.find("free_path") != nullptr;
+    if (free && entry.find("cell")) {
+        is.add(at + ": specify only one of cell and free_path; skipped");
+        return;
     }
-    if ((!has_cell && !into) || !o.leaf("kind", kind)) {
-        if ((!o.n.find("cell") && !into) || !o.n.find("kind")) is.add(at + ": needs cell and kind");
+    const bool addressed = free ? o.leaf("free_path", path) : o.leaf("cell", cell);
+    if ((!addressed && !into) || !o.leaf("kind", kind)) {
+        if ((!free && !entry.find("cell") && !into) || !entry.find("kind")) is.add(at + ": needs cell and kind");
         return;
     }
     const C* c = nullptr;
-    for (const C& x : cells) if (x.slot.index == cell) c = &x;
+    for (const C& x : cells) {
+        const bool match = x.slot.is_free() ? free && x.path == path : !free && x.slot.index == cell;
+        if (into ? x.slot.cell_id == *into : match) { c = &x; break; }
+    }
     if (!c) {
-        is.add(at + ": this figure has no axes at cell " + std::to_string(cell) + "; skipped");
+        const auto where = free && !into ? path : "cell " + std::to_string(into.value_or(cell));
+        is.add(at + ": this figure has no axes at " + where + "; skipped");
         return;
     }
+    if (kind != c->kind()) return kind_mismatch(at, kind, c->kind(), is);
+    CellEdit layout;
+    o.set("cell_zorder", layout.zorder);
+    std::vector<double> r;
+    if (o.leaf("rect", r)) {
+        if (!c->slot.is_free()) is.add(o.sub("rect") + ": grid cells have no rectangle; skipped");
+        else if (r.size() != 4 || !valid_axes_rect({r[0], r[1], r[2], r[3]}))
+            is.add(o.sub("rect") + ": expected finite [left, bottom, width, height] with positive dimensions");
+        else layout.rect = AxesRect{r[0], r[1], r[2], r[3]};
+    }
+    if (layout.rect || layout.zorder) {
+        auto& dst = fe.cell_edit(c->slot.cell_id);
+        if (layout.rect) dst.rect = layout.rect;
+        if (layout.zorder) dst.zorder = layout.zorder;
+    }
     if (c->polar) {
-        if (kind != "polar") return kind_mismatch(at, kind, "polar", is);
         AxesEdit e;
         polar_read(o, *c->polar, e);
         o.finish();
         fe.per_axes.emplace_back(c->slot.cell_id, std::move(e));
     } else if (c->a3) {
-        if (kind != "axes3d") return kind_mismatch(at, kind, "axes3d", is);
         AxesEdit3D e;
         axes3d_read(o, *c->a3, e);
         o.finish();
         fe.per_axes3d.emplace_back(c->slot.cell_id, std::move(e));
     } else if (c->a2) {
-        if (kind != "axes") return kind_mismatch(at, kind, "axes", is);
         AxesEdit e;
         axes2d_read(o, *c->a2, e);
         const auto twin = [&](const char* name, const auto* t, int layer) {
@@ -1007,7 +1050,7 @@ void read_slot(const Node& entry, const std::string& at, const std::vector<C>& c
 // cell; the figure section is not read.
 template <class C>
 void read_doc(const Node& root, const FigLevel& cur, GridShape have, const std::vector<C>& cells,
-              std::optional<int> target, FigureEdits& fe, Issues& is, FigRead& fr) {
+              std::optional<CellId> target, FigureEdits& fe, Issues& is, FigRead& fr) {
     Obj top(root, is, "");
     top.at("sextant_style");
     top.at("detail");
@@ -1068,21 +1111,33 @@ void read_doc(const Node& root, const FigLevel& cur, GridShape have, const std::
             for (std::size_t i = 0; i < an->seq.size(); ++i)
                 read_slot(an->seq[i], at_index("axes", i), cells, std::nullopt, fe, is);
         } else {
+            const auto dst = std::find_if(cells.begin(), cells.end(), [&](const C& x) {
+                return x.slot.cell_id == *target;
+            });
             const Node* pick = nullptr;
             std::size_t pi = 0;
             std::string have_cells;
             for (std::size_t i = 0; i < an->seq.size(); ++i) {
-                const Node* cn = an->seq[i].is_map() ? an->seq[i].find("cell") : nullptr;
+                const auto& entry = an->seq[i];
+                if (!entry.is_map()) continue;
                 int cell = -1;
-                std::string err;
-                if (cn && dt::decode_leaf(*cn, cell, err)) {
-                    have_cells += (have_cells.empty() ? "" : ", ") + std::to_string(cell);
-                    if (cell == *target && !pick) { pick = &an->seq[i]; pi = i; }
+                std::string err, path;
+                const Node* cn = entry.find("cell");
+                const Node* pn = entry.find("free_path");
+                if (cn && dt::decode_leaf(*cn, cell, err)) path = "grid/" + std::to_string(cell);
+                else if (!pn || !dt::decode_leaf(*pn, path, err)) continue;
+                if (!have_cells.empty()) have_cells += ", ";
+                have_cells += cn ? std::to_string(cell) : path;
+                if (dst != cells.end() && dst->slot.is_free() == (pn != nullptr) && dst->path == path && !pick) {
+                    pick = &entry;
+                    pi = i;
                 }
             }
             if (!pick && an->seq.size() == 1) { pick = &an->seq[0]; pi = 0; }
             if (!pick) {
-                is.add("axes: the file has no axes for cell " + std::to_string(*target)
+                const auto name = dst == cells.end() ? std::to_string(*target) : dst->slot.is_free()
+                                  ? dst->path : std::to_string(dst->slot.index);
+                is.add("axes: the file has no axes for cell " + name
                        + (have_cells.empty() ? std::string() : " (it has cells " + have_cells + ")"));
             } else {
                 read_slot(*pick, at_index("axes", pi), cells, target, fe, is);
@@ -1115,7 +1170,6 @@ using SnapCell = CellRef<RenderSnapshot, RenderSnapshotPolar, RenderSnapshot3D>;
 std::vector<SnapCell> snap_cells(const FigureSnapshot& s) {
     std::vector<SnapCell> out;
     for (const FigureAxesSnapshot& fa : s.axes) {
-        if (fa.slot.is_free()) continue; // this format matches grid positions
         SnapCell c;
         c.slot = fa.slot;
         if (const RenderSnapshotPolar* p = fa.snappolar()) {
@@ -1129,6 +1183,7 @@ std::vector<SnapCell> snap_cells(const FigureSnapshot& s) {
         }
         out.push_back(c);
     }
+    address_cells(out);
     return out;
 }
 
@@ -1154,11 +1209,11 @@ GridShape snap_grid(const FigureSnapshot& s) {
 
 } // namespace
 
-std::string snapshot_style_text(const FigureSnapshot& snap, bool state, std::optional<int> cell) {
+std::string snapshot_style_text(const FigureSnapshot& snap, bool state, std::optional<CellId> cell) {
     return yaml::emit(write_doc(snap_level(snap), snap_grid(snap), snap_cells(snap), state, cell));
 }
 
-StyleRead snapshot_style_edits(std::string_view text, const FigureSnapshot& snap, std::optional<int> target) {
+StyleRead snapshot_style_edits(std::string_view text, const FigureSnapshot& snap, std::optional<CellId> target) {
     const Node root = yaml::parse(text);
     check_header(root, "style file");
     Issues is;
@@ -1187,7 +1242,6 @@ struct Figure::Impl::StyleFile {
     static std::vector<ImplCell> cells(Figure::Impl& d) {
         std::vector<ImplCell> out;
         for (auto& s : d.slots) {
-            if (s.index < 0) continue;
             ImplCell c;
             c.slot = s.address();
             if (PolarImpl* p = polar_impl(s)) {
@@ -1201,6 +1255,7 @@ struct Figure::Impl::StyleFile {
             }
             out.push_back(c);
         }
+        address_cells(out);
         return out;
     }
 
@@ -1239,6 +1294,17 @@ struct Figure::Impl::StyleFile {
         }
         for (const auto& [idx, e] : fe.per_axes3d)
             if (Axes3DImpl* a = d.find_slot_impl3d(idx)) apply_axes3d_edit(*a, e);
+        // A caller import is an explicit change, not journal replay: stamp
+        // the fields so older panel edits cannot overwrite them.
+        for (auto& slot : d.slots) {
+            const auto* edit = fe.find_cell_edit(slot.address().cell_id);
+            if (!edit) continue;
+            const auto& e = *edit;
+            std::visit([&](const auto& a) {
+                if (e.rect) a->set_position(*e.rect);
+                if (e.zorder) a->set_cell_zorder(*e.zorder);
+            }, slot.axes);
+        }
         d.apply_figure_level(fe);
         d.fold_ratios(fe.col_ratios, fe.row_ratios);
     }

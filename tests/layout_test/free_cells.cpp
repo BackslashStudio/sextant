@@ -1,6 +1,7 @@
 #include "layout_test.h"
 #include "figure_impl.h"
 #include "plot_events.h"
+#include "style_file.h"
 #include "renderer/plane2d.h"
 
 namespace lt {
@@ -69,6 +70,123 @@ void test_free_cells() {
     check(twin->position() == tiny && a->position() == tiny, "free cells: cla and detach preserve placement");
     check(moved->axes[0].slot.cell_zorder == -4 && twin->cell_zorder() == -4 && a->cell_zorder() == -4,
           "free cells: twins share stacking through host publication, clear and detach");
+
+    {
+        auto scene = Figure::create();
+        auto host = scene->axes();
+        auto child = host->inset_axes3d(rect);
+        auto& fi = detail::FigureAccess::impl(*scene);
+        fi.host_frame();
+        FigureEdits fields, undo;
+        fields.cell_edit(child->cell_id()).rect = tiny;
+        fields.cell_edit(host->cell_id()).zorder = 7;
+        fi.edit_box.push(fields);
+        auto edited = fi.host_frame(&undo);
+        check(edited->axes[1].slot.rect == tiny && edited->axes[0].slot.cell_zorder == 7 &&
+              fi.host_frame()->axes[1].slot.rect == tiny && undo.cells.size() == 2,
+              "cell fields: numeric edits survive the next host frame before replay");
+        FigureEdits more, undo_more;
+        more.cell_edit(child->cell_id()).rect = AxesRect{-1, 0, 1, 2};
+        more.cell_edit(child->cell_id()).zorder = -5;
+        fi.edit_box.push(more);
+        fi.host_frame(&undo_more);
+        compose_inverse(undo, undo_more);
+        auto redo = fi.apply_edits(undo);
+        auto reverted = fi.host_frame();
+        check(reverted->axes[0].slot.cell_zorder == 0 && reverted->axes[1].slot.rect == rect &&
+              reverted->axes[1].slot.cell_zorder == 0, "cell fields: undo restores each field's oldest value");
+        fi.apply_edits(redo);
+        fi.apply_edits_and_publish();
+        check(host->cell_zorder() == 7 && child->position() == AxesRect{-1, 0, 1, 2} && child->cell_zorder() == -5,
+              "cell fields: redo replays grid and inset fields onto live axes");
+        fi.host_frame();
+        fields.cell_edit(child->cell_id()).zorder = 2;
+        fi.edit_box.push(fields);
+        fi.host_frame();
+        child->set_position(rect);
+        auto current = fi.host_frame();
+        fi.apply_edits_and_publish();
+        check(current->axes[1].slot.rect == rect && current->axes[1].slot.cell_zorder == 2 &&
+              child->position() == rect && child->cell_zorder() == 2,
+              "cell fields: later setter overrides just its own journal field");
+
+        fi.host_frame();
+        fi.edit_box.push(fields);
+        child->set_position(tiny);
+        host->set_cell_zorder(5);
+        fi.apply_edits(undo);
+        auto drained = fi.host_frame();
+        fi.apply_edits_and_publish();
+        check(drained->axes[0].slot.cell_zorder == 0 && drained->axes[1].slot.rect == rect &&
+              host->cell_zorder() == 0 && child->position() == rect,
+              "cell fields: stale pending fields cannot displace a newer undo in replay");
+    }
+    {
+        auto src = Figure::create();
+        auto gone = src->add_axes(rect);
+        auto root = src->add_axes_polar(rect);
+        auto retired = root->inset_axes(rect);
+        auto second = src->add_axes(rect);
+        auto inset = root->inset_axes3d(tiny);
+        auto leaf = inset->inset_axes(rect);
+        auto base = src->axes();
+        base->inset_axes(rect)->set_cell_zorder(13);
+        src->remove_axes(gone);
+        src->remove_axes(retired);
+        root->set_cell_zorder(4);
+        second->set_cell_zorder(-8).set_title("second root");
+        inset->set_cell_zorder(-1);
+        leaf->set_cell_zorder(11);
+        base->set_cell_zorder(6);
+        const auto state = src->style_yaml(Figure::StyleDetail::State);
+        const auto style = src->style_yaml();
+        auto dst = Figure::create();
+        auto dst_base = dst->axes();
+        auto dst_root = dst->add_axes_polar(tiny);
+        auto dst_inset = dst_root->inset_axes3d(rect);
+        auto dst_grid_inset = dst_base->inset_axes(tiny);
+        auto dst_leaf = dst_inset->inset_axes(tiny);
+        auto dst_second = dst->add_axes(tiny);
+        check(style.find("free_path:") != std::string::npos && style.find("cell_zorder:") == std::string::npos &&
+              style.find("rect:") == std::string::npos && dst->apply_style_yaml(style).empty() &&
+              dst_root->position() == tiny && dst_base->cell_zorder() == 0,
+              "cell YAML: Style includes free axes but leaves placement alone");
+        check(second->cell_id() != dst_second->cell_id() && dst->apply_style_yaml(state).empty() &&
+              dst_root->position() == rect && dst_root->cell_zorder() == 4 && dst_inset->position() == tiny &&
+              dst_inset->cell_zorder() == -1 && dst_leaf->cell_zorder() == 11 && dst_leaf->position() == rect &&
+              dst_second->title() == "second root" && dst_second->cell_zorder() == -8 &&
+              dst_base->cell_zorder() == 6 && dst_grid_inset->cell_zorder() == 13,
+              "cell YAML: surviving sibling order and parent paths match across IDs and interleaved creation");
+        auto wrong = Figure::create();
+        auto other = wrong->add_axes(tiny);
+        auto other_child = other->inset_axes3d(rect);
+        auto match = wrong->add_axes(tiny);
+        auto& wi = detail::FigureAccess::impl(*wrong);
+        check(!wrong->apply_style_yaml(state).empty() && wi.slots.size() == 3 && other->position() == tiny &&
+              other_child->position() == rect && match->cell_zorder() == -8,
+              "cell YAML: missing grid, wrong parent kind and its descendants skipped; no cells created or removed");
+        check(dst->apply_style_yaml("sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes\n    title: old\n").empty() &&
+              dst_base->title() == "old" && dst_base->cell_zorder() == 6,
+              "cell YAML: old grid documents leave cell order alone");
+        check(dst->apply_style_yaml("sextant_style: 1\naxes:\n  - free_path: figure/2\n    kind: axes\n"
+                                    "    rect: [0, 0, 0, 1]\n    cell_zorder: 0\n").size() == 1 &&
+              dst_second->position() == rect && dst_second->cell_zorder() == 0,
+              "cell YAML: invalid rectangle leaves other fields applicable");
+        auto& di = detail::FigureAccess::impl(*dst);
+        auto target = di.host_frame();
+        auto source = detail::FigureAccess::impl(*src).build_figure_snapshot();
+        const auto one = snapshot_style_text(source, true, second->cell_id());
+        auto imported = snapshot_style_edits(snapshot_style_text(source, true), *target, dst_second->cell_id());
+        check(imported.issues.empty() && imported.edits.cells.size() == 1 &&
+              imported.edits.find_cell_edit(dst_second->cell_id()) && one.find("figure/2") != std::string::npos &&
+              one.find("figure/1") == std::string::npos, "cell YAML: window scope selects one free path by ID");
+        di.edit_box.push(std::move(imported.edits));
+        FigureEdits back;
+        di.host_frame(&back);
+        di.apply_edits_and_publish();
+        check(dst_second->cell_zorder() == -8 && back.cell_edit(dst_second->cell_id()).zorder == 0,
+              "cell YAML: window import journals layout and captures its inverse");
+    }
 
     auto grid = fig->add_subplot(2, 2, {1, 2});
     grid->sharex(*b);
@@ -252,6 +370,7 @@ void test_free_cells() {
         p.y = y;
         p.hovered = p.active = p.pressed = true;
         FigureWindowState win;
+        win.plot.resize_grid = true;
         win.selection.select(left->cell_id());
         check(find_grid_boundary(fs, tracks, p.x, p.y, 4).found &&
               !update_grid_drag(win.plot, fs, fit, 480, 360, p, 4).owns &&

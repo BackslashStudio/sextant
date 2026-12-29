@@ -116,6 +116,7 @@ namespace sextant {
         // Pan/zoom: left-drag pans and scroll zooms the selected slot only; a drag
         // must start on it and continues if the cursor leaves.
         bool navigate_enabled = false;
+        bool resize_grid = false;
 
         // Click-to-select: the slot under the press (-1 = none), cleared on
         // release. Selection changes on release of a click that stayed in the cell.

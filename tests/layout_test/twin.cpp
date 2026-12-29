@@ -556,8 +556,9 @@ namespace lt {
             }
         }
         check(!fs.find2d(4) && !fi.find_slot_impl(4), "identity: unknown id is not grid position 4");
-        const auto style = snapshot_style_edits(snapshot_style_text(fs, false, 4), fs);
-        check(style.issues.empty() && style.edits.per_axes.size() == 2
+        const auto text = snapshot_style_text(fs, false, a->cell_id());
+        const auto style = snapshot_style_edits(text, fs);
+        check(text.find("cell: 4") != std::string::npos && style.issues.empty() && style.edits.per_axes.size() == 2
               && style.edits.per_axes[0].first == fs.axes[0].slot.twin_x
               && style.edits.per_axes[1].first == a->cell_id(),
               "identity: YAML names grid positions but queues durable targets");

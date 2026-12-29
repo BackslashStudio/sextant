@@ -24,11 +24,13 @@ namespace sextant {
     int Axes3D::cell_zorder() const { return d->cell_zorder; }
     Axes3D& Axes3D::set_cell_zorder(int zorder) {
         d->cell_zorder = zorder;
+        d->cell_stamps.zorder = next_snapshot_generation();
         return *this;
     }
     AxesRect Axes3D::position() const { return free_position(d->rect); }
     Axes3D& Axes3D::set_position(AxesRect rect) {
         set_free_position(d->rect, rect);
+        d->cell_stamps.rect = next_snapshot_generation();
         return *this;
     }
     Axes3D::~Axes3D() = default;
@@ -1046,11 +1048,13 @@ namespace sextant {
         const CellId id = d->cell_id;
         const auto rect = d->rect;
         const int z = d->cell_zorder;
+        const auto cell_stamps = d->cell_stamps;
         *d = Impl{}; // reset to defaults; as Axes::cla(), planes go with their ids
         d->figure = figure;
         d->cell_id = id;
         d->rect = rect;
         d->cell_zorder = z;
+        d->cell_stamps = cell_stamps;
         d->mathtext = mathtext;
         return *this;
     }

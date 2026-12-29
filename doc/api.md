@@ -1375,8 +1375,8 @@ fig->set_row_ratios({1.0f, 2.0f});
 ```
 
 A weight sizes the whole cell, decorations included, and a span gets the sum of
-its weights. In the window, the boundary between two columns or rows can be
-dragged, and a double-click evens it out.
+its weights. Enable **Edit → Resize grid** (off by default) to drag a boundary
+between columns or rows, or double-click it to give the two equal weight.
 
 `FigureMargins` is the border between the figure edge and the grid:
 
@@ -1630,13 +1630,22 @@ for (const std::string& m : other->load_style("house.yaml"))
 `StyleDetail::Style` is how the figure looks: margins, gaps and background, each
 axes' style, grid, legend, colorbars, scales, tick formats and aspect, the 3D camera
 and box, polar rings, and every plot object's options. `State` adds what is
-content-like: titles and the suptitle, limits, tick positions and labels, and the
-figure size. Plot data is never written, nor annotation text or `dpi`. The file
+content-like: titles and the suptitle, limits, tick positions and labels, figure
+size, cell zorder and free-cell rectangles (including insets). Plot data is
+never written, nor annotation text or `dpi`. The file
 starts with `sextant_style: 1`, its format version. `style_yaml()` reads a shown
 figure with the window's pending edits folded in, as `refresh()` does.
 
-`apply_style_yaml()` and `load_style()` match axes by cell, then by kind, and plot
-objects by kind and index. What the file names and this figure lacks (another grid
+`apply_style_yaml()` and `load_style()` never add or remove cells. Grid entries
+still use `cell` (the first position of a span). Free cells use `free_path`:
+`figure/2:polar/1`, for example, means the first inset of the second surviving
+free cell, a polar parent. `grid/3:axes/1` starts at Cartesian grid cell 3.
+Siblings count from one in creation order across all projections, regardless of
+zorder or runtime ID. The target kind must also match. State adds `cell_zorder`
+and, for free cells, `rect: [left, bottom, width, height]` in the cell's usual
+figure or parent-frame fractions. Older files leave these fields alone.
+
+Plot objects match by kind and index. What the file names and this figure lacks (another grid
 shape, a missing axes, fewer plots) and any bad value are skipped and described in
 the returned messages (empty: everything applied); what the file does not mention is
 left alone. On a shown figure the result is published, as `refresh()` does. Text
@@ -1662,6 +1671,7 @@ docked beside the plot. It always runs on its own thread.
 | **File → Export Style… / Import Style…** | Write or apply a [style file](#style-files), for the whole figure or one axes, Style or State |
 | **View → Cosmetic Panel / Data Panel** | Show or hide either panel |
 | **Edit → Navigate** | Pan, zoom, box-zoom and orbit with the mouse |
+| **Edit → Resize grid** | Enable grid boundary dragging and double-click equalization (off by default) |
 | **Edit → Back / Forward / Home** | Step through the views: pans, zooms, boxes and 3D camera moves |
 | **Edit → Hints** | Hover for values (on by default) |
 | **Subplot selector** | Which subplot the panels edit (with more than one) |

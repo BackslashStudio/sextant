@@ -104,6 +104,9 @@ void draw_menu_bar(FigureContext& fig, FigureWindowState& st) {
                 ImGui::SetTooltip("Left-drag pans, scroll zooms at the cursor,\n"
                                   "Shift-drag zooms to a box, double-click goes Home —\n"
                                   "on the selected subplot.");
+            ImGui::MenuItem("Resize grid", nullptr, &st.plot.resize_grid);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Drag a grid boundary to resize adjacent rows or columns.");
             ImGui::MenuItem("Hints", nullptr, &st.plot.hints_enabled);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Show a tooltip for the data point under the cursor.");

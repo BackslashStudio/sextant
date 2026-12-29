@@ -3,6 +3,7 @@
 #include "panel_state.h"
 #include "figure_context.h"
 #include "panel_widgets.h"
+#include "../axes_rect.h"
 #include "../describe.h"
 #include "../figure_edits.h"
 #include "../edit_box.h"
@@ -564,6 +565,37 @@ void draw_layout_fields(CosmeticRefs& st, const FigureSnapshot& fsnap,
     };
     ratio_row("colratios", "Col ratio", grid_cols, true);
     ratio_row("rowratios", "Row ratio", grid_rows, false);
+
+    // A twin edits its host's cell. Like the ratios, read the latest patch
+    // each frame so undo, imports and explicit setters need no local mirror.
+    if (const auto* a = fsnap.find_cell(idx); a && begin_field_table("cell_layout")) {
+        CellEdit edit;
+        int z = a->slot.cell_zorder;
+        field_row("Cell zorder");
+        if (ImGui::InputInt("##cell_zorder", &z, 0, 0)) edit.zorder = z;
+        if (a->slot.rect) {
+            AxesRect r = *a->slot.rect;
+            field_row("Left / bottom");
+            split_begin(2);
+            bool changed = drag_double("##left", &r.left, 0.001f, "%.6g");
+            split_next();
+            changed |= drag_double("##bottom", &r.bottom, 0.001f, "%.6g");
+            split_end();
+            field_row("Width / height");
+            split_begin(2);
+            changed |= drag_double("##width", &r.width, 0.001f, "%.6g");
+            split_next();
+            changed |= drag_double("##height", &r.height, 0.001f, "%.6g");
+            split_end();
+            if (changed && valid_axes_rect(r)) edit.rect = r;
+        }
+        end_field_table();
+        if (edit.rect || edit.zorder) {
+            FigureEdits f;
+            f.cells.emplace_back(idx, edit);
+            edit_box.push(std::move(f));
+        }
+    }
 
     // Read-only: the selected axes' resulting plot frame, laid out from the
     // stored measurements.
@@ -1369,6 +1401,10 @@ GridDragOut update_grid_drag(PlotViewState& pv, const FigureSnapshot& fsnap,
                              const PlotPointer& in, float tol) {
     GridDragOut out;
     PlotViewState::GridDrag& g = pv.grid_drag;
+    if (!pv.resize_grid) {
+        g.active = false;
+        return out;
+    }
     if (g.grid_epoch != fsnap.grid_epoch) {
         g.active = false;
         g.grid_epoch = fsnap.grid_epoch;
@@ -2255,23 +2291,22 @@ std::optional<ResizeRequest> draw_resize_dialog(FigureContext& ctx, ResizeDialog
 namespace {
 
 std::string style_cell_label(const StyleCell& c) {
-    return "Axes " + std::to_string(c.index) + " (" + c.kind + ")";
+    const auto name = c.index < 0 ? "Free " + std::to_string(c.cell_id) : "Axes " + std::to_string(c.index);
+    return name + " (" + c.kind + ")";
 }
 
-// Only translate a dialog's durable selection at the YAML boundary.
-std::optional<int> style_grid_index(const FigureContext& ctx, CellId id) {
+std::optional<CellId> style_target(const FigureContext& ctx, CellId id) {
     if (id < 0) return std::nullopt;
     const auto* fa = ctx.snap.find_cell(id);
     if (!fa) throw std::invalid_argument("The selected axes is no longer in this figure.");
-    return fa->slot.index;
+    return id;
 }
 
 void style_export(const FigureContext& ctx, StyleDialogState& st) {
     st.issues.clear();
     st.failed = true;
     try {
-        const std::optional<int> cell = style_grid_index(ctx, st.cell);
-        const std::string text = snapshot_style_text(ctx.snap, st.with_state, cell);
+        const std::string text = snapshot_style_text(ctx.snap, st.with_state, style_target(ctx, st.cell));
         std::ofstream out{std::string(st.path_buf), std::ios::binary};
         if (!out) {
             st.message = std::string("Cannot open '") + st.path_buf + "' for writing.";
@@ -2300,8 +2335,7 @@ void style_import(FigureContext& ctx, StyleDialogState& st) {
             return;
         }
         const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-        const std::optional<int> cell = style_grid_index(ctx, st.cell);
-        StyleRead r = snapshot_style_edits(text, ctx.snap, cell);
+        StyleRead r = snapshot_style_edits(text, ctx.snap, style_target(ctx, st.cell));
         ctx.edits.push(std::move(r.edits));
         st.issues = std::move(r.issues);
         st.failed = false;
@@ -2366,7 +2400,7 @@ void draw_style_dialog(FigureContext& ctx, StyleDialogState& st) {
         ImGui::RadioButton("State", &s, 1);
         st.with_state = s == 1;
         ImGui::TextDisabled(st.with_state
-            ? "Style plus titles, limits and tick positions."
+            ? "Style plus titles, limits, tick positions and cell layout."
             : "Looks only: options, scales, grid, legend, camera.");
     } else {
         ImGui::TextDisabled("Applies what the file holds; the rest stays as it is.");

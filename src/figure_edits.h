@@ -590,11 +590,41 @@ struct AxesEdit3D {
     std::vector<PlotStyleEdit> plot_styles;
 };
 
-// Pending edits for a whole figure. Per-axes entries are keyed by
-// AxesSlot::index.
+// A host owns placement, independent of its projection and selected twin.
+struct CellEdit {
+    std::optional<AxesRect> rect;
+    std::optional<int> zorder;
+    CellStamps seen{~0ull, ~0ull};
+};
+
+template<class T>
+void apply_cell_edit(T& cell, const CellEdit& e, CellEdit* inv = nullptr) {
+    if (e.rect && cell.rect && cell.cell_stamps.rect <= e.seen.rect) {
+        if (inv) inv->rect = cell.rect;
+        cell.rect = e.rect;
+    }
+    if (e.zorder && cell.cell_stamps.zorder <= e.seen.zorder) {
+        if (inv) inv->zorder = cell.cell_zorder;
+        cell.cell_zorder = *e.zorder;
+    }
+}
+
+// Pending edits for a whole figure. Per-axes entries use AxesSlot::key().
 struct FigureEdits {
     std::vector<std::pair<int, AxesEdit>>   per_axes;
     std::vector<std::pair<int, AxesEdit3D>> per_axes3d;
+
+    std::vector<std::pair<CellId, CellEdit>> cells;
+
+    CellEdit& cell_edit(CellId id) {
+        for (auto& [key, edit] : cells) if (key == id) return edit;
+        return cells.emplace_back(id, CellEdit{}).second;
+    }
+
+    const CellEdit* find_cell_edit(CellId id) const {
+        for (const auto& [key, edit] : cells) if (key == id) return &edit;
+        return nullptr;
+    }
 
     // Figure-level: the suptitle spans the whole grid.
     std::optional<std::string>     suptitle;
@@ -617,7 +647,7 @@ struct FigureEdits {
     // Must list every field above: a missing one is silently dropped when it
     // arrives without a per-axes edit.
     bool empty() const {
-        return per_axes.empty() && per_axes3d.empty() && !suptitle && !suptitle_opts
+        return per_axes.empty() && per_axes3d.empty() && cells.empty() && !suptitle && !suptitle_opts
                && !margins && !col_gap && !row_gap && !background
                && !col_ratios && !row_ratios;
     }
@@ -627,7 +657,7 @@ struct FigureEdits {
 // leaves the stored layout alone. An allow-list: new fields count as changes.
 inline bool is_navigation_only(const FigureEdits& f) {
     if (f.suptitle || f.suptitle_opts || f.margins || f.col_gap || f.row_gap || f.background
-        || f.col_ratios || f.row_ratios)
+        || !f.cells.empty() || f.col_ratios || f.row_ratios)
         return false;
     for (const auto& [idx, e] : f.per_axes) {
         if (e.title || e.xtitle || e.ytitle || e.grid_enabled || e.axes_style || e.grid_opts
@@ -2359,6 +2389,15 @@ bool style_edits_empty(const E& e) {
 // The figure-level fields the same way (grid ratios have their own lane).
 inline void merge_figure_edits(FigureEdits& dst, const FigureEdits& src) {
     using edits_detail::take_latest;
+    for (const auto& [id, e] : src.cells) {
+        auto& d = dst.cell_edit(id);
+        // An older panel frame can drain after a direct host undo. Don't
+        // replace its journal value with a field the snapshot rejected.
+        if (!d.rect || e.seen.rect >= d.seen.rect)
+            take_latest(d.rect, e.rect, d.seen.rect, e.seen.rect);
+        if (!d.zorder || e.seen.zorder >= d.seen.zorder)
+            take_latest(d.zorder, e.zorder, d.seen.zorder, e.seen.zorder);
+    }
     FigureStamps& ds = dst.fig_seen;
     const FigureStamps& ss = src.fig_seen;
     take_latest(dst.suptitle, src.suptitle, ds.suptitle, ss.suptitle);
@@ -2543,6 +2582,11 @@ inline void compose_inverse(FigureEdits& older, const FigureEdits& newer) {
     };
     lane(older.per_axes, newer.per_axes);
     lane(older.per_axes3d, newer.per_axes3d);
+    for (const auto& [id, e] : newer.cells) {
+        auto& d = older.cell_edit(id);
+        keep_older(d.rect, e.rect);
+        keep_older(d.zorder, e.zorder);
+    }
     keep_older(older.suptitle, newer.suptitle);
     keep_older(older.suptitle_opts, newer.suptitle_opts);
     keep_older(older.margins, newer.margins);

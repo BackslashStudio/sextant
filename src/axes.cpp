@@ -30,11 +30,13 @@ CellId Axes::cell_id() const { return d->cell_id; }
 AxesRect Axes::position() const { return free_position(d->cell().rect); }
 Axes& Axes::set_position(AxesRect rect) {
     set_free_position(d->cell().rect, rect);
+    d->cell().cell_stamps.rect = next_snapshot_generation();
     return *this;
 }
 int Axes::cell_zorder() const { return d->cell().cell_zorder; }
 Axes& Axes::set_cell_zorder(int zorder) {
     d->cell().cell_zorder = zorder;
+    d->cell().cell_stamps.zorder = next_snapshot_generation();
     return *this;
 }
 int detail::EventLayers::key(const Axes& ax) { return ax.d->twin_key; }
@@ -1289,6 +1291,7 @@ Axes& Axes::cla() {
     const CellId cell_id = d->cell_id;
     const auto rect = d->rect;
     const int z = d->cell_zorder;
+    const auto cell_stamps = d->cell_stamps;
     auto next_twin_key = d->next_twin_key;
     const int twin_key = d->twin_key;
     auto xs = std::move(d->xshare), ys = std::move(d->yshare);
@@ -1303,6 +1306,7 @@ Axes& Axes::cla() {
     d->cell_id = cell_id;
     d->rect = rect;
     d->cell_zorder = z;
+    d->cell_stamps = cell_stamps;
     d->next_twin_key = std::move(next_twin_key);
     d->twin_key = twin_key;
     d->xshare = std::move(xs);
