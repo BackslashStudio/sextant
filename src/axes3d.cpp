@@ -908,6 +908,7 @@ namespace sextant {
 
     Axes3D& Axes3D::remove_legend() {
         d->legend_enabled = false;
+        d->legend_reverse = false;
         d->legend_opts = {};
         d->style_stamps.legend = next_snapshot_generation();
         return *this;
@@ -919,6 +920,7 @@ namespace sextant {
                 read_back::add_legend_sources(sources, d->plane_at(i).sheet);
         });
         d->legend_enabled = true;
+        d->legend_reverse = false;
         d->legend_opts = std::move(opts);
         d->style_stamps.legend = next_snapshot_generation();
         return *this;

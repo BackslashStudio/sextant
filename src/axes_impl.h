@@ -53,6 +53,7 @@ struct Axes::Impl {
     bool          grid_enabled    = false;
     GridOptions   grid_opts;
     bool          legend_enabled  = false;
+    bool          legend_reverse  = false;
     LegendOptions   legend_opts;
     ColorbarOptions colorbar_opts;
     AxesStyle     axes_style;
@@ -199,6 +200,7 @@ struct Axes::Impl {
         s.title_stamps = title_stamps;
         s.grid_enabled   = grid_enabled;   s.grid_opts   = grid_opts;
         s.legend_enabled = legend_enabled; s.legend_opts = legend_opts;
+        s.legend_reverse = legend_reverse;
         s.colorbar_opts = colorbar_opts;
         s.axes_style = axes_style;
         s.xmin = xmin; s.xmax = xmax; s.ymin = ymin; s.ymax = ymax;

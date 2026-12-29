@@ -11,6 +11,7 @@
 #include "edit_box.h"
 #include "figure_edits.h"
 #include "figure_export.h"
+#include "read_back.h"
 #include "widgets/panel.h"
 #include "widgets/panel_state.h"
 #include "renderer/gl_context.h"
@@ -211,6 +212,7 @@ FigureSnapshot Figure::Impl::build_figure_snapshot() const {
     fs.row_ratios    = row_ratios;
     fs.suptitle      = suptitle_text;
     fs.suptitle_opts = suptitle_opts;
+    fs.legend = legend;
     fs.stamps        = stamps;
     fs.axes.reserve(slots.size());
     for (const auto& s : slots) {
@@ -247,7 +249,7 @@ void Figure::Impl::fold_ratios(const std::optional<std::vector<float>>& cols,
 
 void Figure::Impl::apply_figure_level(const FigureEdits& e) {
     apply_figure_edits(e, stamps, suptitle_text, suptitle_opts, opts.margins,
-                       opts.background, opts.subplot_col_gap, opts.subplot_row_gap, nullptr, &spacing);
+                       opts.background, opts.subplot_col_gap, opts.subplot_row_gap, nullptr, &spacing, &legend);
 }
 
 void Figure::Impl::apply_edits_and_publish() {
@@ -398,7 +400,7 @@ std::shared_ptr<FigureSnapshot> Figure::Impl::patched(const FigureSnapshot& prev
     // Figure-level edits, patched on the snapshot (also applied in
     // apply_edits_and_publish()) so they take effect without refresh().
     apply_figure_edits(edits, next->stamps, next->suptitle, next->suptitle_opts,
-                       next->margins, next->background, next->col_gap, next->row_gap, inv, &next->spacing);
+                       next->margins, next->background, next->col_gap, next->row_gap, inv, &next->spacing, &next->legend);
     for (auto& a : next->axes) {
         const auto* edit = edits.find_cell_edit(a.slot.cell_id);
         if (!edit) continue;
@@ -828,6 +830,7 @@ void Figure::clear() {
     auto [journal, pending] = d->edit_box.reset_grid(++d->grid_epoch);
     d->apply_figure_level(journal);
     d->apply_figure_level(pending);
+    remove_legend();
     d->suptitle_text.clear();
     d->suptitle_opts = {};
     if (d->snapshot_box.load()) d->apply_edits_and_publish();
@@ -1194,6 +1197,128 @@ void Figure::resize_to_frame(int frame_w, int frame_h, int slot_index) {
     const FigureSize s = size_for_frame(frame_w, frame_h, slot_index);
     if (s.width > 0 && s.height > 0) resize(s.width, s.height);
 }
+void detail::CellAccess::reverse_legend(Axes& a) { a.d->cell().legend_reverse = true; }
+void detail::CellAccess::reverse_legend(PolarAxes& a) { a.d->sheet.legend_reverse = true; }
+void detail::CellAccess::reverse_legend(Axes3D& a) { a.d->legend_reverse = true; }
+void detail::CellAccess::reverse_legend(Figure& f) { f.d->legend.reverse = true; }
+
+template<class T>
+auto& detail::CellAccess::legend_cell(T& a) {
+    if constexpr (std::is_same_v<T, Axes>) return a.d->cell();
+    else if constexpr (std::is_same_v<T, PolarAxes>) return a.d->sheet;
+    else return *a.d;
+}
+
+template<class T>
+void detail::CellAccess::replay_clear(T& a) {
+    // Unlike a public cla(), replacing an adapter log preserves live cosmetics.
+    auto& before = legend_cell(a);
+    const auto stamp = before.style_stamps.legend;
+    const FigureLegend saved{before.legend_enabled, before.legend_opts, before.legend_reverse};
+    a.cla();
+    auto& after = legend_cell(a);
+    after.legend_enabled = saved.enabled;
+    after.legend_opts = saved.opts;
+    after.legend_reverse = saved.reverse;
+    after.style_stamps.legend = stamp;
+}
+
+template<class T>
+void detail::CellAccess::rebind_legend(T& a, LegendOptions opts) {
+    auto& cell = legend_cell(a);
+    const auto stamp = cell.style_stamps.legend;
+    const bool enabled = cell.legend_enabled;
+    auto current = cell.legend_opts;
+    current.entries = std::move(opts.entries);
+    a.legend(std::move(current));
+    cell.legend_enabled = enabled;
+    cell.style_stamps.legend = stamp;
+}
+
+static std::vector<std::string> key_names(std::vector<LegendKey> keys) {
+    std::vector<std::string> names;
+    names.reserve(keys.size());
+    for (auto& key : keys) names.push_back(std::move(key.name));
+    return names;
+}
+
+std::pair<bool, bool> detail::CellAccess::legend_flags(Figure& f) {
+    const auto& legend = f.d->legend;
+    return {legend.enabled, legend.opts.frameon};
+}
+
+template<class T>
+std::pair<bool, bool> detail::CellAccess::legend_flags(T& a) {
+    const auto& cell = legend_cell(a);
+    return {cell.legend_enabled, cell.legend_opts.frameon};
+}
+
+template std::pair<bool, bool> detail::CellAccess::legend_flags(Axes&);
+template std::pair<bool, bool> detail::CellAccess::legend_flags(Axes3D&);
+template std::pair<bool, bool> detail::CellAccess::legend_flags(PolarAxes&);
+
+std::vector<std::string> detail::CellAccess::legend_labels(Figure& f) {
+    return key_names(collect_legend_entries(f.d->build_figure_snapshot()));
+}
+
+template<class T>
+std::vector<std::string> detail::CellAccess::legend_labels(T& a) {
+    auto& cell = legend_cell(a);
+    if (!cell.legend_enabled) return {};
+    if constexpr (std::is_same_v<T, Axes>) {
+        FigureAxesSnapshot fa{{}, cell.build_snapshot()};
+        if (cell.twin_x) fa.twins.push_back({kLayerTwinX, cell.twin_x->d->build_snapshot()});
+        if (cell.twin_y) fa.twins.push_back({kLayerTwinY, cell.twin_y->d->build_snapshot()});
+        return key_names(collect_legend_entries(fa));
+    } else return key_names(collect_legend_entries(cell.build_snapshot()));
+}
+
+template void detail::CellAccess::replay_clear(Axes&);
+template void detail::CellAccess::replay_clear(Axes3D&);
+template void detail::CellAccess::replay_clear(PolarAxes&);
+template void detail::CellAccess::rebind_legend(Axes&, LegendOptions);
+template void detail::CellAccess::rebind_legend(Axes3D&, LegendOptions);
+template void detail::CellAccess::rebind_legend(PolarAxes&, LegendOptions);
+template std::vector<std::string> detail::CellAccess::legend_labels(Axes&);
+template std::vector<std::string> detail::CellAccess::legend_labels(Axes3D&);
+template std::vector<std::string> detail::CellAccess::legend_labels(PolarAxes&);
+
+void detail::CellAccess::rebind_legend(Figure& f, LegendOptions opts) {
+    // Replayed IDs do not supersede cosmetic edits (including pending ones).
+    f.d->check_legend(opts);
+    f.d->legend.opts.entries = std::move(opts.entries);
+}
+
+void Figure::Impl::check_legend(const LegendOptions& value) const {
+    read_back::check_legend(value, opts.mathtext, [&](read_back::LegendSources& sources) {
+        for (const auto& slot : slots) {
+            if (const auto* scene = slot.as3d()) {
+                read_back::add_legend_sources(sources, *scene->d);
+                for (std::size_t i = 0; i < scene->d->plane_count(); ++i)
+                    read_back::add_legend_sources(sources, scene->d->plane_at(i).sheet);
+            } else if (const auto* polar = Impl::polar_impl(slot)) {
+                read_back::add_legend_sources(sources, polar->sheet);
+            } else {
+                const auto& host = *slot.as2d()->d;
+                read_back::add_legend_sources(sources, host);
+                if (host.twin_x) read_back::add_legend_sources(sources, *host.twin_x->d);
+                if (host.twin_y) read_back::add_legend_sources(sources, *host.twin_y->d);
+            }
+        }
+    }, "figure");
+}
+
+void Figure::legend(LegendOptions opts) {
+    d->check_legend(opts);
+    d->legend = {true, std::move(opts)};
+    d->stamps.legend = next_snapshot_generation();
+}
+
+void Figure::remove_legend() {
+    d->legend = {};
+    d->stamps.legend = next_snapshot_generation();
+}
+
 void Figure::suptitle(std::string_view text, float fontsize) {
     warn_math(d->opts.mathtext, "Figure::suptitle", text);
     d->suptitle_text = text;

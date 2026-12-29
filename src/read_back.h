@@ -234,7 +234,8 @@ namespace sextant::read_back {
             }, false);
     }
 
-    inline void check_legend(const LegendOptions& opts, bool mathtext, const auto& collect_sources) {
+    inline void check_legend(const LegendOptions& opts, bool mathtext, const auto& collect_sources,
+                             const char* scope = "cell") {
         if (opts.ncols < 0) throw std::invalid_argument("legend: ncols must be non-negative");
         if (!std::isfinite(opts.fontsize) || (opts.title_fontsize &&
             (!std::isfinite(*opts.title_fontsize) || *opts.title_fontsize <= 0)))
@@ -248,7 +249,7 @@ namespace sextant::read_back {
             collect_sources(sources);
             for (const auto& entry : *opts.entries) {
                 const auto it = sources.find(entry.id);
-                if (it == sources.end()) throw std::invalid_argument("legend: object not found in this cell");
+                if (it == sources.end()) throw std::invalid_argument(std::string("legend: object not found in this ") + scope);
                 if (!it->second.supported) throw std::invalid_argument("legend: object has no legend key");
                 if (entry.component && *entry.component >= it->second.components)
                     throw std::invalid_argument("legend: invalid component for object");

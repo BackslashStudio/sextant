@@ -1216,6 +1216,7 @@ Axes& Axes::set_axes_style(AxesStyle opts) {
 Axes& Axes::remove_legend() {
     Impl& c = d->cell();
     c.legend_enabled = false;
+    c.legend_reverse = false;
     c.legend_opts = {};
     c.style_stamps.legend = next_snapshot_generation();
     return *this;
@@ -1228,6 +1229,7 @@ Axes& Axes::legend(LegendOptions opts) {
         if (c.twin_y) read_back::add_legend_sources(sources, *c.twin_y->d);
     });
     c.legend_enabled = true; c.legend_opts = std::move(opts);
+    c.legend_reverse = false;
     c.style_stamps.legend = next_snapshot_generation(); return *this;
 }
 Axes& Axes::set_colorbar_style(ColorbarOptions opts) {

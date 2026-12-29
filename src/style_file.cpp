@@ -168,7 +168,7 @@ struct Obj {
         if constexpr (std::is_same_v<T, LegendOptions>) {
             // A malformed value keeps its field; omitted style fields reset.
             auto seed = [&](std::string_view key, auto& value, const auto& current) {
-                if (key == "title" || c->find(key)) value = current;
+                if (key == "title" || key == "entries" || c->find(key)) value = current;
             };
             describe(seed, fresh, cur);
         }
@@ -901,6 +901,7 @@ struct FigLevel {
     std::vector<float> col_ratios, row_ratios;
     std::string suptitle;
     SuptitleOptions suptitle_opts;
+    FigureLegend legend;
     // Only the live figure knows these (the window's size is the window's).
     std::optional<std::pair<int, int>> size;
     std::optional<float> pick_radius;
@@ -978,6 +979,8 @@ Node write_doc(const FigLevel& fl, GridShape g, const std::vector<C>& cells, boo
         put(f, "col_ratios", fl.col_ratios);
         put(f, "row_ratios", fl.row_ratios);
         put_section(f, "suptitle_style", fl.suptitle_opts);
+        put(f, "legend", fl.legend.enabled);
+        put_legend(f, fl.legend.opts, state);
         root.add("figure", std::move(f));
     }
 
@@ -1157,6 +1160,12 @@ void read_doc(const Node& root, const FigLevel& cur, GridShape have, const std::
             ratios("col_ratios", have.cols, fe.col_ratios);
             ratios("row_ratios", have.rows, fe.row_ratios);
             f.section("suptitle_style", cur.suptitle_opts, fe.suptitle_opts);
+            std::optional<bool> enabled;
+            std::optional<LegendOptions> legend;
+            f.set("legend", enabled);
+            f.section("legend_options", cur.legend.opts, legend);
+            if (enabled || legend)
+                fe.legend = FigureLegend{enabled.value_or(cur.legend.enabled), legend.value_or(cur.legend.opts)};
             f.finish();
         }
     }
@@ -1255,6 +1264,7 @@ FigLevel snap_level(const FigureSnapshot& s) {
     f.row_ratios = s.row_ratios;
     f.suptitle = s.suptitle;
     f.suptitle_opts = s.suptitle_opts;
+    f.legend = s.legend;
     return f;
 }
 
@@ -1328,6 +1338,7 @@ struct Figure::Impl::StyleFile {
         f.row_ratios = d.row_ratios;
         f.suptitle = d.suptitle_text;
         f.suptitle_opts = d.suptitle_opts;
+        f.legend = d.legend;
         f.size = std::pair{d.opts.width, d.opts.height};
         f.pick_radius = d.opts.pick_radius;
         return f;
@@ -1365,6 +1376,7 @@ struct Figure::Impl::StyleFile {
             }, slot.axes);
         }
         d.apply_figure_level(fe);
+        if (fe.legend) d.stamps.legend = next_snapshot_generation();
         d.fold_ratios(fe.col_ratios, fe.row_ratios);
     }
 };

@@ -57,6 +57,7 @@ namespace sextant {
     // A whole cell's: with twins (Axes::twinx()), every layer's series in one
     // call order (layered_call_order()), when the cell's own axes has its legend on.
     std::vector<LegendKey> collect_legend_entries(const FigureAxesSnapshot& fa);
+    std::vector<LegendKey> collect_legend_entries(const FigureSnapshot& fs);
 
     // A whole cell's colorbars: its own axes' requests, then each twin's.
     std::vector<ColorbarRequest> cell_colorbar_requests(const FigureAxesSnapshot& fa);
@@ -200,6 +201,7 @@ namespace sextant {
 
     struct FigureMeasure {
         std::vector<CellMeasure> cells; // index-parallel with FigureSnapshot::axes
+        CellMeasure figure_legend;
         float suptitle_band = 0.0f;
     };
 
@@ -395,6 +397,8 @@ namespace sextant {
 
     struct FigureLayout {
         std::vector<CellLayout> cells; // index-parallel with FigureSnapshot::axes
+        CellLayout figure_legend;
+        GridTracks tracks;
         float suptitle_band = 0.0f;
     };
 

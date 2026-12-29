@@ -113,6 +113,8 @@ struct Figure::Impl {
 
     std::string     suptitle_text;
     SuptitleOptions suptitle_opts;
+    FigureLegend legend;
+    void check_legend(const LegendOptions& value) const;
     // Stamped by the figure-level setters (see FigureStamps).
     FigureStamps    stamps;
     GridSpacing     spacing;

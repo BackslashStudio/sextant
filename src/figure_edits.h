@@ -629,6 +629,7 @@ struct FigureEdits {
     // Figure-level: the suptitle spans the whole grid.
     std::optional<std::string>     suptitle;
     std::optional<SuptitleOptions> suptitle_opts;
+    std::optional<FigureLegend> legend;
 
     // Figure-level layout.
     std::optional<FigureMargins> margins;
@@ -648,7 +649,7 @@ struct FigureEdits {
     // Must list every field above: a missing one is silently dropped when it
     // arrives without a per-axes edit.
     bool empty() const {
-        return per_axes.empty() && per_axes3d.empty() && cells.empty() && !suptitle && !suptitle_opts
+        return per_axes.empty() && per_axes3d.empty() && cells.empty() && !legend && !suptitle && !suptitle_opts
                && !margins && !col_gap && !row_gap && !background
                && !col_ratios && !row_ratios;
     }
@@ -657,7 +658,7 @@ struct FigureEdits {
 // True if a drain holds only navigation (2D limits/ticks, 3D camera), which
 // leaves the stored layout alone. An allow-list: new fields count as changes.
 inline bool is_navigation_only(const FigureEdits& f) {
-    if (f.suptitle || f.suptitle_opts || f.margins || f.col_gap || f.row_gap || f.background
+    if (f.legend || f.suptitle || f.suptitle_opts || f.margins || f.col_gap || f.row_gap || f.background
         || !f.cells.empty() || f.col_ratios || f.row_ratios)
         return false;
     for (const auto& [idx, e] : f.per_axes) {
@@ -1993,7 +1994,12 @@ void apply_style_edits(T& dst, const E& e, E* inv = nullptr, ScaleLimits sl = Sc
     if (have.style <= seen.style) put(dst.axes_style, e.axes_style, undo(&E::axes_style));
     if (have.legend <= seen.legend) {
         put(dst.legend_enabled, e.legend_enabled, undo(&E::legend_enabled));
-        put(dst.legend_opts,    e.legend_opts,    undo(&E::legend_opts));
+        if (e.legend_opts) {
+            // Cosmetic edits (including undo) must not retarget live keys.
+            auto entries = std::move(dst.legend_opts.entries);
+            put(dst.legend_opts, e.legend_opts, undo(&E::legend_opts));
+            dst.legend_opts.entries = std::move(entries);
+        }
     }
     if (have.colorbar <= seen.colorbar)
         put(dst.colorbar_opts, e.colorbar_opts, undo(&E::colorbar_opts));
@@ -2401,6 +2407,8 @@ inline void merge_figure_edits(FigureEdits& dst, const FigureEdits& src) {
     }
     FigureStamps& ds = dst.fig_seen;
     const FigureStamps& ss = src.fig_seen;
+    if (!dst.legend || ss.legend >= ds.legend)
+        take_latest(dst.legend, src.legend, ds.legend, ss.legend);
     take_latest(dst.suptitle, src.suptitle, ds.suptitle, ss.suptitle);
     take_latest(dst.suptitle_opts, src.suptitle_opts, ds.suptitle_style, ss.suptitle_style);
     take_latest(dst.margins, src.margins, ds.margins, ss.margins);
@@ -2423,12 +2431,20 @@ template <class Suptitle, class Opts, class Margins, class Background, class Gap
 void apply_figure_edits(const FigureEdits& e, const FigureStamps& have,
                         Suptitle& suptitle, Opts& suptitle_opts, Margins& margins,
                         Background& background, Gap& col_gap, Gap& row_gap,
-                        FigureEdits* inv = nullptr, GridSpacing* spacing = nullptr) {
+                        FigureEdits* inv = nullptr, GridSpacing* spacing = nullptr,
+                        FigureLegend* legend = nullptr) {
     const FigureStamps& seen = e.fig_seen;
     auto put = [](auto& d, const auto& v, auto* old) {
         if (old) *old = d;
         d = *v;
     };
+    if (legend && e.legend && have.legend <= seen.legend) {
+        const bool reverse = legend->reverse;
+        auto entries = std::move(legend->opts.entries);
+        put(*legend, e.legend, inv ? &inv->legend : nullptr);
+        legend->opts.entries = std::move(entries);
+        legend->reverse = reverse;
+    }
     if (e.suptitle && have.suptitle <= seen.suptitle)
         put(suptitle, e.suptitle, inv ? &inv->suptitle : nullptr);
     if (e.suptitle_opts && have.suptitle_style <= seen.suptitle_style)
@@ -2601,6 +2617,7 @@ inline void compose_inverse(FigureEdits& older, const FigureEdits& newer) {
         keep_older(d.rect, e.rect);
         keep_older(d.zorder, e.zorder);
     }
+    keep_older(older.legend, newer.legend);
     keep_older(older.suptitle, newer.suptitle);
     keep_older(older.suptitle_opts, newer.suptitle_opts);
     keep_older(older.margins, newer.margins);

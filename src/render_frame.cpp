@@ -238,6 +238,7 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
             painted.push_back(dev.pending_bounds(layout.cells[i].frame, vp_w, vp_h, ratio));
     }
     nvg.draw_suptitle(iw, layout.suptitle_band, fsnap.suptitle, fsnap.suptitle_opts);
+    if (layout.figure_legend.has_legend()) nvg.draw_legend(layout.figure_legend, fsnap.legend.opts);
     dev.end_nvg_frame();
     data.end_frame(live_events != nullptr);
 }

@@ -229,6 +229,19 @@ namespace sextant {
         // Graph access for inset creation and adapter registry cleanup.
         struct CellAccess {
             static bool attached(const Axes&);
+            // Adapter-only selection state, independent of saved cosmetics.
+            static void reverse_legend(Axes&);
+            static void reverse_legend(PolarAxes&);
+            static void reverse_legend(Axes3D&);
+            static void reverse_legend(Figure&);
+            static void rebind_legend(Figure&, LegendOptions);
+            static std::vector<std::string> legend_labels(Figure&);
+            static std::pair<bool, bool> legend_flags(Figure&);
+            template<class T> static std::pair<bool, bool> legend_flags(T&);
+            template<class T> static auto& legend_cell(T&);
+            template<class T> static void replay_clear(T&);
+            template<class T> static void rebind_legend(T&, LegendOptions);
+            template<class T> static std::vector<std::string> legend_labels(T&);
             static void set_spacing(Figure&, std::optional<float> width, std::optional<float> height);
             static std::shared_ptr<Axes> check_subplot(Figure&, int rows, int cols, int first, int last,
                                                        std::string_view kind);
@@ -319,7 +332,7 @@ namespace sextant {
         void remove_axes(const std::shared_ptr<Axes3D>& axes);
         void remove_axes(const std::shared_ptr<PolarAxes>& axes);
 
-        // Detach all axes and forget the grid, its weights and the suptitle.
+        // Detach all axes and forget the grid, its weights, suptitle and legend.
         // Keep the window, size, appearance and event connections.
         void clear();
 
@@ -492,6 +505,12 @@ namespace sextant {
         void suptitle(std::string_view text, float fontsize = 21.0f);
 
         void set_suptitle_style(SuptitleOptions opts = {});
+
+        // Independent of cell legends. Collect all attached cells in creation
+        // order, or select live objects anywhere in this figure with entries.
+        // Outside anchors reserve grid space; free axes keep their rectangles.
+        void legend(LegendOptions opts = {});
+        void remove_legend();
 
         // --- Style files (YAML) ---------------------------------------------
         //

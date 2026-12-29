@@ -253,6 +253,8 @@ namespace sextant {
         GridOptions grid_opts_local;
         bool legend_enabled_local = false;
         LegendOptions legend_local;
+        FigureLegend figure_legend;
+        unsigned long long figure_legend_stamp = 0;
         ColorbarOptions colorbar_local;
 
         // 3D-only scratch (third axis, box); the shared fields above are reused.

@@ -1094,7 +1094,13 @@ columns from top to bottom instead.
 ax->legend({.anchor = sextant::LegendAnchor::OutsideTC, .ncols = 2, .title = "Signals $x_i$"});
 ```
 
-`legend()` replaces the cell's legend; `remove_legend()` removes it. Select live keys by
+`Figure::legend(LegendOptions)` replaces a separate figure legend. It collects across attached cells in
+creation order, keeping duplicates and ignoring cell legend switches and selections. Explicit entries can
+refer to any supported object in this figure. Outside anchors reserve grid space; inside anchors overlay
+the figure. Neither moves free rectangles. `Figure::remove_legend()` removes only this legend. Style files
+save appearance and columns; State also saves the title. Neither transfers object selections.
+
+On an axes, `legend()` replaces the cell's legend; `remove_legend()` removes it. Select live keys by
 `last_object()` ID from this cell, including its twins or planes:
 
 ```cpp

@@ -187,6 +187,57 @@ namespace lt {
         exercise(*scene, *three);
 
         using Entries = std::vector<LegendEntry>;
+        {
+            auto f = Figure::create();
+            auto grid = f->add_subplot(1, 1, 1);
+            auto free = f->add_axes({0.1, 0.1, 0.4, 0.4});
+            grid->line(v, v, {.name = "one"});
+            free->line(v, v, {.name = "two"});
+            free->line(v, v, {.name = "one"});
+            const auto source = grid->last_object();
+            grid->legend({.entries = Entries{{source, {}, "cell"}}});
+            auto snapshot = [&] { return detail::FigureAccess::impl(*f).build_figure_snapshot(); };
+            auto layout = [&] { return compute_figure_layout(snapshot(), PW, PH); };
+            const auto base = layout();
+            f->legend({.anchor = A::OutsideTC});
+            const auto top = layout();
+            const auto& entries = top.figure_legend.legend_entries;
+            check(entries.size() == 3 && entries[0].name == "one" && entries[1].name == "two"
+                  && entries[2].name == "one", "figure ignores cell selection and switches; keeps duplicates");
+            check(top.cells[0].frame.y > base.cells[0].frame.y && same_rect(top.cells[1].frame, base.cells[1].frame),
+                  "outside figure legend reserves only grid space");
+            f->legend({.anchor = A::InsideC, .entries = Entries{{source, {}, "figure"}, {free->last_object()}}});
+            const auto inside = layout();
+            check(same_rect(inside.cells[0].frame, base.cells[0].frame)
+                  && inside.figure_legend.legend_entries.at(0).name == "figure"
+                  && inside.cells[0].legend_entries.at(0).name == "cell" && grid->line_options(0).name == "one",
+                  "independent overlays do not rename the source");
+            auto& impl = detail::FigureAccess::impl(*f);
+            FigureEdits edit;
+            edit.legend = FigureLegend{true, {.ncols = 2, .title = "panel"}};
+            const auto undo = impl.apply_edits(edit);
+            auto current = [&] { return impl.snapshot_box.load(); };
+            check(current()->legend.opts.ncols == 2 && current()->legend.opts.title == "panel"
+                  && collect_legend_entries(*current()).size() == 2, "panel keeps figure legend selection");
+            const auto redo = impl.apply_edits(undo);
+            check(current()->legend.opts.title.empty(), "undo figure legend cosmetics");
+            impl.apply_edits(redo);
+            impl.apply_edits_and_publish();
+            check(snapshot().legend.opts.title == "panel" && layout().figure_legend.legend_entries.size() == 2,
+                  "redo figure legend survives refresh");
+            edit.fig_seen = snapshot().stamps;
+            f->legend({.entries = Entries{{source, {}, "new"}, {free->last_object()}}});
+            impl.apply_figure_level(edit);
+            check(snapshot().legend.opts.title.empty(), "stale panel cannot replace a new legend");
+            edit.fig_seen = snapshot().stamps;
+            check(f->apply_style_yaml(f->style_yaml()).empty(), "import figure cosmetics");
+            impl.apply_figure_level(edit);
+            check(snapshot().legend.opts.title.empty(), "stale panel cannot replace imported cosmetics");
+            f->remove_axes(free);
+            check(layout().figure_legend.legend_entries.size() == 1, "detached cells lose their keys");
+            f->remove_legend();
+            check(!layout().figure_legend.has_legend() && layout().cells[0].has_legend(), "remove only figure legend");
+        }
         auto keys = [](Figure& f) {
             return collect_legend_entries(detail::FigureAccess::impl(f).build_figure_snapshot().axes.front());
         };

@@ -577,6 +577,23 @@ namespace sextant {
             }
         }
 
+        void measure_legend(CellMeasure& m, const LegendOptions& opts) {
+            m.legend_margin = std::max(0.0f, opts.margin);
+            m.legend_fontsize = opts.fontsize;
+            const auto side = legend_side(opts.anchor);
+            m.wrap_legend = opts.ncols == 0 && (side == DecorSide::Top || side == DecorSide::Bottom);
+            if (!m.dec.legend_entries.empty() && !opts.anchor_x && !opts.anchor_y) m.legend = side;
+        }
+
+        CellMeasure figure_legend_measure(const FigureSnapshot& fs) {
+            CellMeasure m;
+            if (fs.legend.enabled) {
+                fill_legend(m.dec, collect_legend_entries(fs), fs.legend.opts);
+                measure_legend(m, fs.legend.opts);
+            }
+            return m;
+        }
+
         CellMeasure measure(const FigureAxesSnapshot& fa, const CellPrep& prep) {
             CellMeasure m;
             m.slot = fa.slot;
@@ -585,12 +602,7 @@ namespace sextant {
                 m.title = title_band(s.title, s.axes_style);
                 m.frame_margin = std::max(0.0f, s.axes_style.frame_margin);
                 m.dec = compute_cell_decorations(fa);
-                m.legend_margin = std::max(0.0f, s.legend_opts.margin);
-                m.legend_fontsize = s.legend_opts.fontsize;
-                const auto side = legend_side(s.legend_opts.anchor);
-                m.wrap_legend = s.legend_opts.ncols == 0 && (side == DecorSide::Top || side == DecorSide::Bottom);
-                if (!m.dec.legend_entries.empty() && !s.legend_opts.anchor_x && !s.legend_opts.anchor_y)
-                    m.legend = side;
+                measure_legend(m, s.legend_opts);
                 m.bars = colorbar_side(s.colorbar_opts.anchor);
             });
             if (const RenderSnapshot* s2 = fa.snap2d()) {
@@ -606,6 +618,7 @@ namespace sextant {
                                    const FigureMeasure* frozen) {
             FigureMeasure out;
             out.suptitle_band = suptitle_band_height(fsnap.suptitle, fsnap.suptitle_opts);
+            out.figure_legend = figure_legend_measure(fsnap);
             out.cells.reserve(fsnap.axes.size());
             for (std::size_t i = 0; i < fsnap.axes.size(); ++i) {
                 CellMeasure m = measure(fsnap.axes[i], prep[i]);
@@ -1170,6 +1183,7 @@ namespace sextant {
             return sources.select(*snap.legend_opts.entries);
         } else {
             for (const ObjectRef& r: call_order(snap)) add_legend_entry(entries, snap, r);
+            if (snap.legend_reverse) std::ranges::reverse(entries);
         }
         return entries;
     }
@@ -1197,7 +1211,36 @@ namespace sextant {
         } else {
             for (const LayerRef& r: layered_call_order<RenderSnapshot>(layers))
                 add_legend_entry(entries, *layers[r.layer], r.ref);
+            if (s.legend_reverse) std::ranges::reverse(entries);
         }
+        return entries;
+    }
+
+    std::vector<LegendKey> collect_legend_entries(const FigureSnapshot& fs) {
+        if (!fs.legend.enabled) return {};
+        if (fs.legend.opts.entries) {
+            LegendSources sources;
+            for (const auto& fa : fs.axes) {
+                if (const auto* scene = fa.snap3d()) sources.add(*scene);
+                else for (const auto* layer : cell_layers(fa)) sources.add(*layer);
+            }
+            return sources.select(*fs.legend.opts.entries);
+        }
+        // Snapshot order is creation order, independent of cell paint order.
+        // Neither the switch nor a cell's selection applies.
+        std::vector<LegendKey> entries;
+        for (const auto& fa : fs.axes) {
+            if (const auto* scene = fa.snap3d()) {
+                for (const auto& r : call_order(*scene)) add_legend_entry(entries, *scene, r);
+                for (const auto& plane : scene->planes)
+                    for (const auto& r : call_order(plane.sheet)) add_legend_entry(entries, plane.sheet, r);
+            } else {
+                const auto layers = cell_layers(fa);
+                for (const auto& r : layered_call_order<RenderSnapshot>(layers))
+                    add_legend_entry(entries, *layers[r.layer], r.ref);
+            }
+        }
+        if (fs.legend.reverse) std::ranges::reverse(entries);
         return entries;
     }
 
@@ -1317,6 +1360,7 @@ namespace sextant {
             auto one = collect_legend_entries(pl.sheet);
             entries.insert(entries.end(), one.begin(), one.end());
         }
+        if (snap.legend_reverse) std::ranges::reverse(entries);
         return entries;
     }
 
@@ -1358,6 +1402,7 @@ namespace sextant {
 
     bool measure_fits(const FigureMeasure& m, const FigureSnapshot& fsnap) {
         if (m.cells.size() != fsnap.axes.size()) return false;
+        if (collect_legend_entries(fsnap).size() != m.figure_legend.dec.legend_entries.size()) return false;
         for (std::size_t i = 0; i < m.cells.size(); ++i) {
             const CellMeasure& c = m.cells[i];
             const FigureAxesSnapshot& fa = fsnap.axes[i];
@@ -1376,7 +1421,8 @@ namespace sextant {
     }
 
     // grid_tracks() at a fractional figure size (the inverse solves between pixels).
-    static GridTracks tracks_at(const FigureSnapshot& fsnap, float suptitle_band, float fig_w, float fig_h) {
+    static GridTracks tracks_at(const FigureSnapshot& fsnap, float suptitle_band, float fig_w, float fig_h,
+                                const CellMeasure& legend, LegendRows* placed = nullptr) {
         int rows = std::max(1, fsnap.grid_rows), cols = std::max(1, fsnap.grid_cols);
         if (!fsnap.grid_rows || !fsnap.grid_cols) {
             // Synthetic snapshots need not carry an explicit grid shape.
@@ -1387,7 +1433,16 @@ namespace sextant {
                 break;
             }
         }
-        const auto& m = fsnap.margins;
+        auto m = fsnap.margins;
+        const auto keys = legend_rows_for(legend, fig_w - m.left - m.right);
+        if (placed) *placed = keys;
+        switch (legend.legend) {
+            case DecorSide::Left: m.left += legend.dec.legend_block; break;
+            case DecorSide::Right: m.right += legend.dec.legend_block; break;
+            case DecorSide::Top: m.top += legend.legend_margin + keys.h; break;
+            case DecorSide::Bottom: m.bottom += legend.legend_margin + keys.h; break;
+            default: break;
+        }
         GridTracks t;
         // available = n * mean + (n - 1) * fraction * mean. Resolve here so
         // window resize, exports, drag boundaries and the inverse all agree.
@@ -1446,7 +1501,7 @@ namespace sextant {
         // on it (a wrapped legend) and not the other way round.
         const float band = measure.suptitle_band;
         const auto fit_at = [&](float w, float h) {
-            const GridTracks t = tracks_at(fsnap, band, w, h);
+            const GridTracks t = tracks_at(fsnap, band, w, h, measure.figure_legend);
             std::vector<PlotRect> cells;
             cells.reserve(fsnap.axes.size());
             for (const auto& a : fsnap.axes) cells.push_back(cell_rect(a.slot, t, {0, 0, w, h}));
@@ -1470,7 +1525,9 @@ namespace sextant {
     }
 
     GridTracks grid_tracks(const FigureSnapshot& fsnap, float suptitle_band, int fig_w, int fig_h) {
-        return tracks_at(fsnap, suptitle_band, static_cast<float>(fig_w), static_cast<float>(fig_h));
+        const MathTextScope math(fsnap.mathtext, fsnap.math_font);
+        return tracks_at(fsnap, suptitle_band, static_cast<float>(fig_w), static_cast<float>(fig_h),
+                         figure_legend_measure(fsnap));
     }
 
     float middle_baseline_offset(const std::string& font_path, float fontsize) {
@@ -1917,7 +1974,19 @@ namespace sextant {
             const float fw = static_cast<float>(fig_w), fh = static_cast<float>(fig_h);
 
             const std::vector<CellMeasure>& ms = measure.cells;
-            const GridTracks t = grid_tracks(fsnap, out.suptitle_band, fig_w, fig_h);
+            LegendRows keys;
+            const auto& legend = measure.figure_legend;
+            out.tracks = tracks_at(fsnap, out.suptitle_band, fw, fh, legend, &keys);
+            const auto& t = out.tracks;
+            if (!keys.slots.empty()) {
+                auto& c = out.figure_legend;
+                c.frame = {0, 0, fw, fh};
+                c.extended = {t.col_x.front(), t.row_y.front(),
+                              t.col_x.back() + t.col_w.back() - t.col_x.front(),
+                              t.row_y.back() + t.row_h.back() - t.row_y.front()};
+                c.legend_entries = legend.dec.legend_entries;
+                place_legend(c, fsnap.legend.opts, keys, legend.dec.legend_title_h);
+            }
 
             // A cell is the whole subplot, so gaps are between subplots. A span
             // runs from its first cell to its last, including inner gaps. Track

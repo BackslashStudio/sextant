@@ -1251,12 +1251,18 @@ struct StyleStamps {
 struct FigureStamps {
     unsigned long long suptitle = 0, suptitle_style = 0, margins = 0, background = 0;
 
-    unsigned long long col_gap = 0, row_gap = 0;
+    unsigned long long col_gap = 0, row_gap = 0, legend = 0;
 
     static constexpr FigureStamps any() {
         constexpr auto m = ~0ull;
-        return { m, m, m, m, m, m };
+        return { m, m, m, m, m, m, m };
     }
+};
+
+struct FigureLegend {
+    bool enabled = false;
+    LegendOptions opts;
+    bool reverse = false;
 };
 
 // Adapter spacing overrides pixels with fractions of the mean track size.
@@ -1317,6 +1323,7 @@ struct RenderSnapshot {
     bool          grid_enabled   = false;
     GridOptions   grid_opts;
     bool          legend_enabled = false;
+    bool          legend_reverse = false;
     LegendOptions   legend_opts;
     ColorbarOptions colorbar_opts;
     AxesStyle     axes_style;
@@ -1470,6 +1477,7 @@ struct RenderSnapshot3D {
     // the scene). The legend is enabled per axes; colorbars are requested by
     // individual plot objects, including those on planes. Styling is the axes'.
     bool            legend_enabled = false;
+    bool            legend_reverse = false;
     LegendOptions   legend_opts;
     ColorbarOptions colorbar_opts;
 
@@ -2162,6 +2170,7 @@ struct FigureSnapshot {
     // Figure-level title.
     std::string suptitle;
     SuptitleOptions suptitle_opts;
+    FigureLegend legend;
     FigureStamps stamps;
 };
 

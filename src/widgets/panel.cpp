@@ -388,6 +388,10 @@ void track_resolved_limits(SlotViewState& v, const PlotViewInfo* view, int slot,
 
 // Figure-level: seeded once, not on slot change (would discard an edit).
 void sync_figure_from_snapshot(CosmeticState& c, const FigureSnapshot& fsnap) {
+    if (!c.suptitle_synced || c.figure_legend_stamp != fsnap.stamps.legend) {
+        c.figure_legend = fsnap.legend;
+        c.figure_legend_stamp = fsnap.stamps.legend;
+    }
     if (c.suptitle_synced) return;
     std::snprintf(c.suptitle_buf, sizeof(c.suptitle_buf), "%s", fsnap.suptitle.c_str());
     c.suptitle_local  = fsnap.suptitle_opts;
@@ -627,65 +631,115 @@ void draw_layout_fields(CosmeticRefs& st, const FigureSnapshot& fsnap,
     }
 }
 
+template <class Push>
+void draw_legend_fields(LegendOptions& opts, bool& enabled, Push push_legend);
+
 // The Figure group, shared by both panels; closed by default.
 void draw_figure_group(CosmeticRefs& st, const FigureSnapshot& fsnap,
                        FigureEditBox& edit_box, int idx) {
     if (!section("Figure")) return;
     ImGui::SeparatorText("Suptitle");
     draw_suptitle_fields(st, edit_box);
+    ImGui::SeparatorText("Figure legend");
+    ImGui::PushID("figureLegend");
+    auto& legend = st.cosmetic.figure_legend;
+    draw_legend_fields(legend.opts, legend.enabled, [&] {
+        edit_box.update_figure([&](FigureEdits& f) { f.legend = legend; });
+    });
+    ImGui::PopID();
     ImGui::SeparatorText("Layout");
     draw_layout_fields(st, fsnap, edit_box, idx);
 }
 
-// The Legend & colorbar group, shared by both panels, templated on the edit
-// struct (AxesEdit or AxesEdit3D).
-template <typename Edit, typename Push>
-void draw_legend_colorbar_group(CosmeticRefs& st, bool has_colorbar, Push&& push) {
-    auto push_legend   = [&]{ push([&](Edit& e){ e.legend_opts   = st.cosmetic.legend_local; }); };
-    auto push_colorbar = [&]{ push([&](Edit& e){ e.colorbar_opts = st.cosmetic.colorbar_local; }); };
-
-    if (!section("Legend & colorbar")) return;
-
-    ImGui::SeparatorText("Legend");
-    if (ImGui::Checkbox("Show##legend", &st.cosmetic.legend_enabled_local))
-        push([&](Edit& e){ e.legend_enabled = st.cosmetic.legend_enabled_local; });
-    ImGui::BeginDisabled(!st.cosmetic.legend_enabled_local);
+template <class Push>
+void draw_legend_fields(LegendOptions& opts, bool& enabled, Push push_legend) {
+    if (ImGui::Checkbox("Show##legend", &enabled)) push_legend();
+    ImGui::BeginDisabled(!enabled);
+    if (begin_field_table("legtitle")) {
+        field_row("Columns");
+        if (ImGui::InputInt("##legcols", &opts.ncols)) {
+            opts.ncols = std::max(0, opts.ncols);
+            push_legend();
+        }
+        field_row("Title");
+        char title[256];
+        std::snprintf(title, sizeof(title), "%s", opts.title.c_str());
+        if (ImGui::InputText("##legtitle", title, sizeof(title))) {
+            opts.title = title;
+            push_legend();
+        }
+        field_row("Title size");
+        float size = opts.title_fontsize.value_or(opts.fontsize);
+        if (drag_float("##legtsz", &size, 1.0f, 96.0f, 0.2f, "%.1f px")) {
+            opts.title_fontsize = size;
+            push_legend();
+        }
+        field_row("Title color");
+        auto color = opts.title_color.value_or(opts.text_color);
+        if (color_swatch("##legtcol", color)) {
+            opts.title_color = color;
+            push_legend();
+        }
+        if (ImGui::SmallButton("Inherit text style")) {
+            opts.title_fontsize.reset();
+            opts.title_color.reset();
+            push_legend();
+        }
+        end_field_table();
+    }
     if (begin_field_table("legtext", 2)) {
         field_row("Text");
-        if (color_swatch("##legtextcol", st.cosmetic.legend_local.text_color)) push_legend();
+        if (color_swatch("##legtextcol", opts.text_color)) push_legend();
         field_next("Size");
-        if (drag_float("##legsz", &st.cosmetic.legend_local.fontsize, 1.0f, 96.0f, 0.2f, "%.1f px")) push_legend();
+        if (drag_float("##legsz", &opts.fontsize, 1.0f, 96.0f, 0.2f, "%.1f px")) push_legend();
         end_field_table();
     }
     if (begin_field_table("legpos")) {
         field_row("Font");
-        if (font_combo("##legfont", st.cosmetic.legend_local.font_path)) push_legend();
+        if (font_combo("##legfont", opts.font_path)) push_legend();
         field_row("Anchor");
-        if (legend_anchor_combo("##leganchor", st.cosmetic.legend_local.anchor)) push_legend();
+        if (legend_anchor_combo("##leganchor", opts.anchor)) {
+            opts.anchor_x.reset();
+            opts.anchor_y.reset();
+            push_legend();
+        }
         field_row("Margin");
-        if (drag_float("##legmargin", &st.cosmetic.legend_local.margin, 0.0f, 400.0f, 0.5f, "%.0f px")) push_legend();
+        if (drag_float("##legmargin", &opts.margin, 0.0f, 400.0f, 0.5f, "%.0f px")) push_legend();
         field_row("Offset");
         split_begin(2);
-        if (drag_float("##legox", &st.cosmetic.legend_local.offset_x, -400.0f, 400.0f, 0.5f, "x %.0f px")) push_legend();
+        if (drag_float("##legox", &opts.offset_x, -400.0f, 400.0f, 0.5f, "x %.0f px")) push_legend();
         split_next();
-        if (drag_float("##legoy", &st.cosmetic.legend_local.offset_y, -400.0f, 400.0f, 0.5f, "y %.0f px")) push_legend();
+        if (drag_float("##legoy", &opts.offset_y, -400.0f, 400.0f, 0.5f, "y %.0f px")) push_legend();
         split_end();
         end_field_table();
     }
-    if (ImGui::Checkbox("Frame##legendframe", &st.cosmetic.legend_local.frameon)) push_legend();
-    ImGui::BeginDisabled(!st.cosmetic.legend_local.frameon);
+    if (ImGui::Checkbox("Frame##legendframe", &opts.frameon)) push_legend();
+    ImGui::BeginDisabled(!opts.frameon);
     if (begin_field_table("legendframe", 3)) {
         field_row("Fill");
-        if (color_swatch("##legfill", st.cosmetic.legend_local.frame_color)) push_legend();
+        if (color_swatch("##legfill", opts.frame_color)) push_legend();
         field_next("Border");
-        if (color_swatch("##legborder", st.cosmetic.legend_local.border_color)) push_legend();
+        if (color_swatch("##legborder", opts.border_color)) push_legend();
         field_next("Width");
-        if (drag_float("##legbw", &st.cosmetic.legend_local.border_linewidth, 0.0f, 6.0f, 0.02f, "%.2f px")) push_legend();
+        if (drag_float("##legbw", &opts.border_linewidth, 0.0f, 6.0f, 0.02f, "%.2f px")) push_legend();
         end_field_table();
     }
     ImGui::EndDisabled();
     ImGui::EndDisabled();
 
+}
+
+template <typename Edit, typename Push>
+void draw_legend_colorbar_group(CosmeticRefs& st, bool has_colorbar, Push&& push) {
+    if (!section("Legend & colorbar")) return;
+    ImGui::SeparatorText("Legend");
+    draw_legend_fields(st.cosmetic.legend_local, st.cosmetic.legend_enabled_local, [&] {
+        push([&](Edit& e) {
+            e.legend_enabled = st.cosmetic.legend_enabled_local;
+            e.legend_opts = st.cosmetic.legend_local;
+        });
+    });
+    auto push_colorbar = [&]{ push([&](Edit& e){ e.colorbar_opts = st.cosmetic.colorbar_local; }); };
     ImGui::SeparatorText("Colorbar");
     // Colorbars are requested per plot object; these cosmetics style every bar.
     if (!has_colorbar)
@@ -1405,7 +1459,7 @@ GridBoundary find_grid_boundary(const FigureSnapshot& fsnap, const GridTracks& t
 }
 
 GridDragOut update_grid_drag(PlotViewState& pv, const FigureSnapshot& fsnap,
-                             const FigureLayout& layout, int fig_w, int fig_h,
+                             const FigureLayout& layout, int, int,
                              const PlotPointer& in, float tol) {
     GridDragOut out;
     PlotViewState::GridDrag& g = pv.grid_drag;
@@ -1417,7 +1471,7 @@ GridDragOut update_grid_drag(PlotViewState& pv, const FigureSnapshot& fsnap,
         g.active = false;
         g.grid_epoch = fsnap.grid_epoch;
     }
-    const GridTracks t = grid_tracks(fsnap, layout.suptitle_band, fig_w, fig_h);
+    const auto& t = layout.tracks;
 
     auto emit = [&](bool cols, const std::vector<float>& w) {
         if (cols) out.col_ratios = w; else out.row_ratios = w;

@@ -1549,17 +1549,16 @@ static void emit_texts(std::ostringstream& o, const std::vector<TextDraw>& texts
 }
 
 // Entries and box come from the layout (collect_legend_entries()).
-static void emit_legend(std::ostringstream& o, const SvgAxesData& d, std::size_t idx) {
-    if (!d.layout.has_legend()) return;
+static void emit_legend(std::ostringstream& o, const CellLayout& layout, const LegendOptions& opts, std::size_t idx) {
+    if (!layout.has_legend()) return;
 
-    const auto& entries = d.layout.legend_entries;
-    const auto& opts  = d.legend_opts;
+    const auto& entries = layout.legend_entries;
     const float fsz   = opts.fontsize;
-    const float bx = d.layout.legend.x, by = d.layout.legend.y;
+    const float bx = layout.legend.x, by = layout.legend.y;
 
     if (opts.frameon) {
         o << "  <rect x=\"" << bx << "\" y=\"" << by
-          << "\" width=\"" << d.layout.legend.w << "\" height=\"" << d.layout.legend.h
+          << "\" width=\"" << layout.legend.w << "\" height=\"" << layout.legend.h
           << "\" rx=\"3\" fill=\"" << rgb(opts.frame_color)
           << "\" fill-opacity=\"" << opts.frame_color.a << "\""
           << " stroke=\"" << rgb(opts.border_color)
@@ -1578,13 +1577,13 @@ static void emit_legend(std::ostringstream& o, const SvgAxesData& d, std::size_t
                   a.str(), text, opts.font_path, size);
     };
     if (!opts.title.empty())
-        legend_text(d.layout.legend_title_x, d.layout.legend_title_y, "middle", opts.title,
+        legend_text(layout.legend_title_x, layout.legend_title_y, "middle", opts.title,
                     opts.title_fontsize.value_or(fsz), opts.title_color.value_or(opts.text_color));
 
-    for (std::size_t i = 0; i < entries.size() && i < d.layout.legend_slots.size(); ++i) {
+    for (std::size_t i = 0; i < entries.size() && i < layout.legend_slots.size(); ++i) {
         const auto& e = entries[i];
-        const float cy  = d.layout.legend_slots[i].cy;
-        const float sx0 = d.layout.legend_slots[i].x, sx1 = sx0 + kLegendSwatchW;
+        const float cy  = layout.legend_slots[i].cy;
+        const float sx0 = layout.legend_slots[i].x, sx1 = sx0 + kLegendSwatchW;
         const std::string fill = rgb(e.color);
 
         if (e.kind == LegendKind::Line && e.swept) {
@@ -1649,6 +1648,10 @@ static void emit_legend(std::ostringstream& o, const SvgAxesData& d, std::size_t
 
         legend_text(sx1 + kLegendGap, cy, nullptr, e.name, fsz, opts.text_color);
     }
+}
+
+static void emit_legend(std::ostringstream& o, const SvgAxesData& d, std::size_t idx) {
+    emit_legend(o, d.layout, d.legend_opts, idx);
 }
 
 // Gradient bar, border and vmin/vmax labels per colorbar, matching
@@ -2461,6 +2464,7 @@ std::string svg_document(const SvgFigureData& fd) {
                   so.font_path, fsz);
     }
 
+    emit_legend(o, fd.figure_legend, fd.legend_opts, fd.axes.size());
     o << "</svg>\n";
     return std::move(o).str();
 }
