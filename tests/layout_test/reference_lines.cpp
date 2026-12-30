@@ -619,6 +619,18 @@ namespace lt {
         std::printf("\n[axline: a slope, or two points]\n");
         using V = std::vector<double>;
         const CoordTransform tr = sloped_tr();
+        {
+            const CoordTransform wide{-1e308, 1e308, -1e308, 1e308, 0, 0, 400, 200};
+            const auto runs = axline_paths(through_of(Pos(-1e308), Pos(-1e308), Pos(1e308), Pos(1e308)), wide);
+            check(runs.size() == 1 && runs[0].size() == 2 && runs[0][0].x < 0 && runs[0][1].x > 400
+                  && off_line(runs[0][0], runs[0][1], {200, 100}) < 0.01,
+                  "geometry: a line through opposite extremes crosses the whole frame");
+            const CoordTransform steep{0, 1, -1e308, 1e308, 0, 0, 400, 200};
+            const auto diagonal = axline_paths(through_of(Pos(0), Pos(-1e308), Pos(1), Pos(1e308)), steep);
+            check(diagonal.size() == 1 && diagonal[0].size() == 2
+                  && off_line(diagonal[0][0], diagonal[0][1], {200, 100}) < 0.01,
+                  "geometry: an overflowing data slope still gives a screen diagonal");
+        }
 
         // The calls.
         {

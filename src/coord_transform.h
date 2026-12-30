@@ -1,5 +1,6 @@
 #pragma once
 #include "axis_scale.h"
+#include "axis_fraction.h"
 #include "fill_geometry.h"
 #include "quiver_geometry.h"
 #include "shape_limits.h"
@@ -39,34 +40,34 @@ namespace sextant {
         // Linear first, as before scales: the same arithmetic, and no scale calls
         // per point in an unoptimised build (layout_test's debug budget).
         float to_px(double x) const {
-            if (xs.linear()) return px + static_cast<float>((x - xmin) / (xmax - xmin)) * pw;
-            return px + static_cast<float>((sx(x) - sxmin()) / sxspan()) * pw;
+            if (xs.linear()) return px + static_cast<float>(axis_fraction(x, xmin, xmax)) * pw;
+            return scale_to_px(sx(x));
         }
 
         // Pixel y=0 is at the top; data y increases upward
         float to_py(double y) const {
-            if (ys.linear()) return py + ph - static_cast<float>((y - ymin) / (ymax - ymin)) * ph;
-            return py + ph - static_cast<float>((sy(y) - symin()) / syspan()) * ph;
+            if (ys.linear()) return py + ph - static_cast<float>(axis_fraction(y, ymin, ymax)) * ph;
+            return scale_to_py(sy(y));
         }
 
         // A value already in scale space (sx()/sy()) to pixels: to_px()/to_py()
         // without the scale, the same arithmetic.
         float scale_to_px(double s) const {
-            return px + static_cast<float>((s - sxmin()) / sxspan()) * pw;
+            return px + static_cast<float>(axis_fraction(s, sxmin(), sxmax())) * pw;
         }
         float scale_to_py(double s) const {
-            return py + ph - static_cast<float>((s - symin()) / syspan()) * ph;
+            return py + ph - static_cast<float>(axis_fraction(s, symin(), symax())) * ph;
         }
 
         // Inverse of to_px/to_py — screen pixel back to data space (pan/zoom).
         double to_data_x(float screen_x) const {
-            if (xs.linear()) return xmin + static_cast<double>((screen_x - px) / pw) * (xmax - xmin);
-            return xs.inv(sxmin() + static_cast<double>((screen_x - px) / pw) * sxspan());
+            const double f = (screen_x - px) / pw;
+            return xs.linear() ? axis_value(xmin, xmax, f) : xs.inv(axis_value(sxmin(), sxmax(), f));
         }
 
         double to_data_y(float screen_y) const {
-            if (ys.linear()) return ymin + static_cast<double>((py + ph - screen_y) / ph) * (ymax - ymin);
-            return ys.inv(symin() + static_cast<double>((py + ph - screen_y) / ph) * syspan());
+            const double f = (py + ph - screen_y) / ph;
+            return ys.linear() ? axis_value(ymin, ymax, f) : ys.inv(axis_value(symin(), symax(), f));
         }
     };
 
@@ -101,9 +102,12 @@ namespace sextant {
     // follows the cursor, like dragging a map. In scale space, so on a log axis
     // a drag moves the same number of decades anywhere.
     inline AxisLimits pan_limits(const CoordTransform& tr, float ddx_px, float ddy_px) {
-        const double dx = -static_cast<double>(ddx_px / tr.pw) * tr.sxspan();
+        const auto shift = [](double a, double b, double f) {
+            return std::isfinite(b - a) ? f * (b - a) : f * b - f * a;
+        };
+        const double dx = shift(tr.sxmin(), tr.sxmax(), -ddx_px / tr.pw);
         // Screen y grows downward, data y upward, hence +.
-        const double dy = static_cast<double>(ddy_px / tr.ph) * tr.syspan();
+        const double dy = shift(tr.symin(), tr.symax(), ddy_px / tr.ph);
         return {tr.xs.inv(tr.sxmin() + dx), tr.xs.inv(tr.sxmax() + dx),
                 tr.ys.inv(tr.symin() + dy), tr.ys.inv(tr.symax() + dy)};
     }
@@ -114,11 +118,11 @@ namespace sextant {
     inline AxisLimits zoom_limits(const CoordTransform& tr, float cursor_x_px, float cursor_y_px, float factor) {
         const double x0 = tr.sxmin(), x1 = tr.sxmax(), y0 = tr.symin(), y1 = tr.symax();
         // to_data_x()/to_data_y() short of their inverse map.
-        const double cx = x0 + static_cast<double>((cursor_x_px - tr.px) / tr.pw) * (x1 - x0);
-        const double cy = y0 + static_cast<double>((tr.py + tr.ph - cursor_y_px) / tr.ph) * (y1 - y0);
+        const double cx = axis_value(x0, x1, (cursor_x_px - tr.px) / tr.pw);
+        const double cy = axis_value(y0, y1, (tr.py + tr.ph - cursor_y_px) / tr.ph);
         return {
-            tr.xs.inv(cx - (cx - x0) * factor), tr.xs.inv(cx + (x1 - cx) * factor),
-            tr.ys.inv(cy - (cy - y0) * factor), tr.ys.inv(cy + (y1 - cy) * factor)
+            tr.xs.inv(axis_value(cx, x0, factor)), tr.xs.inv(axis_value(cx, x1, factor)),
+            tr.ys.inv(axis_value(cy, y0, factor)), tr.ys.inv(axis_value(cy, y1, factor))
         };
     }
 
@@ -161,20 +165,19 @@ namespace sextant {
     // axis zooms in decades and reversed limits stay reversed. An axis the box
     // does not zoom keeps its limits.
     inline AxisLimits box_limits(const CoordTransform& tr, const BoxPixels& b) {
-        const auto at = [](double s0, double s1, double f) { return s0 + f * (s1 - s0); };
         AxisLimits out{tr.xmin, tr.xmax, tr.ymin, tr.ymax};
         if (b.zoom_x) {
             const double f0 = (static_cast<double>(b.x0) - tr.px) / tr.pw;
             const double f1 = (static_cast<double>(b.x1) - tr.px) / tr.pw;
-            out.xmin = tr.xs.inv(at(tr.sxmin(), tr.sxmax(), f0));
-            out.xmax = tr.xs.inv(at(tr.sxmin(), tr.sxmax(), f1));
+            out.xmin = tr.xs.inv(axis_value(tr.sxmin(), tr.sxmax(), f0));
+            out.xmax = tr.xs.inv(axis_value(tr.sxmin(), tr.sxmax(), f1));
         }
         if (b.zoom_y) {
             // Screen y grows downward: the box's bottom is the low fraction.
             const double f0 = (static_cast<double>(tr.py) + tr.ph - b.y1) / tr.ph;
             const double f1 = (static_cast<double>(tr.py) + tr.ph - b.y0) / tr.ph;
-            out.ymin = tr.ys.inv(at(tr.symin(), tr.symax(), f0));
-            out.ymax = tr.ys.inv(at(tr.symin(), tr.symax(), f1));
+            out.ymin = tr.ys.inv(axis_value(tr.symin(), tr.symax(), f0));
+            out.ymax = tr.ys.inv(axis_value(tr.symin(), tr.symax(), f1));
         }
         return out;
     }

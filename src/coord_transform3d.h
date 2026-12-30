@@ -1,5 +1,6 @@
 #pragma once
 #include "sextant/axes3d.h"
+#include "axis_fraction.h"
 #include "coord_transform.h"
 #include "plot_objects.h"
 #include "renderer/plot_rect.h"
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <vector>
 
@@ -101,24 +103,25 @@ namespace sextant {
         AxisScale xs, ys, zs;
 
         static double axis_to_box(double v, double lo, double hi, double side) {
-            const double span = hi - lo;
-            return span != 0.0 ? ((v - lo) / span - 0.5) * side : 0.0;
+            return lo != hi ? (axis_fraction(v, lo, hi) - 0.5) * side : 0.0;
         }
 
         static double box_to_axis(double b, double lo, double hi, double side) {
-            return side != 0.0 ? lo + (b / side + 0.5) * (hi - lo) : lo;
+            return side != 0.0 ? std::lerp(lo, hi, b / side + 0.5) : lo;
         }
 
-        static double axis_box_scale(double span, double side) {
+        static double axis_box_scale(double lo, double hi, double side) {
+            const double span = hi - lo;
+            if (!std::isfinite(span)) return (side * 0.5) / (hi * 0.5 - lo * 0.5);
             return span != 0.0 ? side / span : 0.0;
         }
 
         // Signed scale-space -> box-space factors. The translation cancels
         // in edge vectors, so only these factors enter a box-space normal.
         std::array<double, 3> box_scales() const {
-            return {axis_box_scale(sx(xmax) - sx(xmin), aspect.x),
-                    axis_box_scale(sy(ymax) - sy(ymin), aspect.y),
-                    axis_box_scale(sz(zmax) - sz(zmin), aspect.z)};
+            return {axis_box_scale(sx(xmin), sx(xmax), aspect.x),
+                    axis_box_scale(sy(ymin), sy(ymax), aspect.y),
+                    axis_box_scale(sz(zmin), sz(zmax), aspect.z)};
         }
 
         // Data -> scale space, per axis (what the GPU buffers hold).
@@ -666,15 +669,14 @@ namespace sextant {
         // data's span.
         // Computed in double, then narrowed.
         void box_affine(Vec3 anchor, float scale[3], float offset[3]) const {
-            double A[3], b[3];
-            axis_affine(tf_.sx(tf_.xmin), tf_.sx(tf_.xmax), tf_.aspect.x, A[0], b[0]);
-            axis_affine(tf_.sy(tf_.ymin), tf_.sy(tf_.ymax), tf_.aspect.y, A[1], b[1]);
-            axis_affine(tf_.sz(tf_.zmin), tf_.sz(tf_.zmax), tf_.aspect.z, A[2], b[2]);
-            const double a[3] = {anchor.x, anchor.y, anchor.z};
-            for (int i = 0; i < 3; ++i) {
-                scale[i] = static_cast<float>(A[i]);
-                offset[i] = static_cast<float>(A[i] * a[i] + b[i]);
-            }
+            // The offset is the anchor's box position, not a difference of large translations.
+            const auto axis = [&](int i, double v, double lo, double hi, double side) {
+                scale[i] = static_cast<float>(Transform3D::axis_box_scale(lo, hi, side));
+                offset[i] = static_cast<float>(Transform3D::axis_to_box(v, lo, hi, side));
+            };
+            axis(0, anchor.x, tf_.sx(tf_.xmin), tf_.sx(tf_.xmax), tf_.aspect.x);
+            axis(1, anchor.y, tf_.sy(tf_.ymin), tf_.sy(tf_.ymax), tf_.aspect.y);
+            axis(2, anchor.z, tf_.sz(tf_.zmin), tf_.sz(tf_.zmax), tf_.aspect.z);
         }
 
         // Box units per logical pixel at `p` (depth-dependent under perspective).
@@ -709,18 +711,6 @@ namespace sextant {
         }
 
         static Vec3 lerp(Vec3 a, Vec3 b, double t) { return a + (b - a) * t; }
-
-        // One axis of the data -> box map, as scale and offset.
-        static void axis_affine(double lo, double hi, double side, double& a, double& b) {
-            const double span = hi - lo;
-            if (span == 0.0) {
-                a = 0.0;
-                b = 0.0;
-                return;
-            } // matches Transform3D
-            a = Transform3D::axis_box_scale(span, side);
-            b = -(lo * side / span + 0.5 * side);
-        }
 
         static void set_row(double* r, Vec3 v, double w) {
             r[0] = v.x;
@@ -775,7 +765,7 @@ namespace sextant {
     inline Vec3 scale_anchor(const Transform3D& tf, const double lo[3], const double hi[3]) {
         double c[3];
         for (int a = 0; a < 3; ++a)
-            c[a] = (tf.scale(a).fwd(tf.placed(a, lo[a])) + tf.scale(a).fwd(tf.placed(a, hi[a]))) * 0.5;
+            c[a] = std::midpoint(tf.scale(a).fwd(tf.placed(a, lo[a])), tf.scale(a).fwd(tf.placed(a, hi[a])));
         return {c[0], c[1], c[2]};
     }
 

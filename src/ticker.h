@@ -151,16 +151,27 @@ namespace sextant {
             const double big = std::max(std::fabs(lo), std::fabs(hi));
             if (!(big > 0.0) || !std::isfinite(big)) return linear_majors(lo, hi, target, fmt, closed_endpoints);
             const int kmax = static_cast<int>(std::floor(std::log(big) / std::log(s.base) + 1e-9));
+            // A data-space tolerance can admit zero and whole decades below the view.
+            const double a = s.fwd(lo), b = s.fwd(hi);
+            const auto visible = [&](double v) {
+                if (!std::isfinite(v) || v == 0.0) return false;
+                if (v >= lo && v <= hi) return true;
+                // Allow rounding only at a same-sign endpoint. A very small
+                // linscale can compress the entire centre into the tolerance.
+                const double edge = v < lo ? lo : hi;
+                return std::abs(v - edge) <= std::abs(edge) * 1e-9
+                    && std::isfinite(b - a) && in_view(s.fwd(v), a, b);
+            };
             struct Cand { int k; double v; };
             std::vector<Cand> cands;
             for (int k = kmax; k >= kt; --k) {
                 const double v = -std::pow(s.base, k);
-                if (in_view(v, lo, hi)) cands.push_back({k, v});
+                if (visible(v)) cands.push_back({k, v});
             }
-            const bool zero = in_view(0.0, lo, hi);
+            const bool zero = lo <= 0.0 && hi >= 0.0;
             for (int k = kt; k <= kmax; ++k) {
                 const double v = std::pow(s.base, k);
-                if (in_view(v, lo, hi)) cands.push_back({k, v});
+                if (visible(v)) cands.push_back({k, v});
             }
             const int n = static_cast<int>(cands.size()) + (zero ? 1 : 0);
             if (n < 2) return linear_majors(lo, hi, target, fmt, closed_endpoints);

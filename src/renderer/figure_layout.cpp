@@ -24,12 +24,6 @@ namespace sextant {
             return w;
         }
 
-        float half_label_width(const std::vector<Tick>& ticks, std::size_t i,
-                               const std::string& font_path, float fontsize) {
-            if (i >= ticks.size()) return 0.0f;
-            return label_width(font_path, fontsize, ticks[i].label) * 0.5f;
-        }
-
         // The tallest label in a tick list: the font's line height unless a label
         // has math reaching past it.
         float tallest_label(const std::vector<Tick>& ticks, const std::string& font_path, float fontsize) {
@@ -74,25 +68,42 @@ namespace sextant {
             float width = 0.0f, height = 0.0f;
         };
 
-        // `lo`/`hi`: the axis limits. A tick outside them is not drawn and takes no room;
-        // the slack is what a float pixel position rounds onto the edge.
-        TickBlocks tick_blocks(const std::vector<Tick>& ticks, double lo, double hi, const AxisScale& s,
-                               const std::string& font, const TickLook& k) {
+        // Filter the layout's copy before choosing anchors. Snap accepted roundoff
+        // to the edge so marks, grid lines and labels all use the same position.
+        void clip_ticks(std::vector<Tick>& ticks, double lo, double hi, const AxisScale& s) {
+            if (lo > hi) std::swap(lo, hi);
+            const double a = s.fwd(lo), b = s.fwd(hi);
+            const double slack = std::isfinite(b - a) ? (b - a) * 1e-7 : 0.0;
+            std::erase_if(ticks, [&](const Tick& t) {
+                if (t.value >= lo && t.value <= hi) return false;
+                if (s.kind == Scale::Symlog) {
+                    // A compressed centre can put even opposite signs within
+                    // the pixel slack. Only snap near the actual data edge.
+                    const double edge = t.value < lo ? lo : hi;
+                    if (std::abs(t.value - edge) > std::abs(edge) * 1e-7) return true;
+                }
+                const double v = s.fwd_strict(t.value);
+                return !(std::isfinite(v) && v >= a - slack && v <= b + slack);
+            });
+            for (auto& t : ticks) t.value = std::clamp(t.value, lo, hi);
+        }
+
+        TickBlocks tick_blocks(const std::vector<Tick>& ticks, const std::string& font, const TickLook& k, TickAxis axis) {
+            TickBlocks out;
             if (k.rotation == 0.0f && std::none_of(ticks.begin(), ticks.end(), [](const Tick& t) {
                     return t.label.find('\n') != std::string::npos;
-                })) return {};
-            TickBlocks out;
+                })) {
+                if (!ticks.empty()) out.height = tallest_label(ticks, font, k.label_fontsize);
+                if (axis == TickAxis::Y) out.width = widest_label(ticks, font, k.label_fontsize);
+                return out;
+            }
             out.blocks.reserve(ticks.size());
-            const double a = s.fwd(lo), b = s.fwd(hi), slack = std::abs(b - a) * 1e-7;
-            const double first = std::min(a, b) - slack, last = std::max(a, b) + slack;
             for (const auto& t : ticks) {
                 TextDraw d = plan_tick_label(t.label, font, k.label_fontsize, k.label_color, k.rotation);
                 const float cs = std::abs(std::cos(d.angle)), sn = std::abs(std::sin(d.angle));
                 const float w = cs * d.box.w + sn * d.box.h, h = sn * d.box.w + cs * d.box.h;
-                if (const double v = s.fwd(t.value); v >= first && v <= last) {
-                    out.width = std::max(out.width, w);
-                    out.height = std::max(out.height, h);
-                }
+                out.width = std::max(out.width, w);
+                out.height = std::max(out.height, h);
                 out.blocks.push_back({std::move(d), w, h});
             }
             return out;
@@ -104,7 +115,6 @@ namespace sextant {
             // 2D only: minor tick positions.
             std::vector<double> xminor, yminor;
             TickBlocks xblocks, yblocks;
-            float max_ylabel_w = 0.0f, max_xlabel_h = 0.0f;
 
             // Axis line placement; add_furniture() needs it to know where labels reach.
             AxisPlacement xaxis, yaxis;
@@ -157,12 +167,10 @@ namespace sextant {
             const auto& st = snap.axes_style;
             const auto& limits = p.limits;
             const TickLook xk = tick_look(st, TickAxis::X), yk = tick_look(st, TickAxis::Y);
-            p.xblocks = tick_blocks(p.xticks, limits.xmin, limits.xmax, snap.xscale, st.font_path, xk);
-            p.yblocks = tick_blocks(p.yticks, limits.ymin, limits.ymax, snap.yscale, st.font_path, yk);
-            p.max_xlabel_h = p.xblocks.blocks.empty() ? tallest_label(p.xticks, st.font_path, xk.label_fontsize)
-                                                      : p.xblocks.height;
-            p.max_ylabel_w = p.yblocks.blocks.empty() ? widest_label(p.yticks, st.font_path, yk.label_fontsize)
-                                                      : p.yblocks.width;
+            clip_ticks(p.xticks, limits.xmin, limits.xmax, snap.xscale);
+            clip_ticks(p.yticks, limits.ymin, limits.ymax, snap.yscale);
+            p.xblocks = tick_blocks(p.xticks, st.font_path, xk, TickAxis::X);
+            p.yblocks = tick_blocks(p.yticks, st.font_path, yk, TickAxis::Y);
         }
 
         // Generate and format in secondary units. Only the positions go back
@@ -252,7 +260,7 @@ namespace sextant {
             if (u && v)
                 for (double m : minors_for(a.style.minor_ticks, a.ticks, *u, *v, spacing, target))
                     if (const auto pos = map(m, true)) minors.push_back(*pos);
-            // The first and last labels determine the left/right overhang.
+            // Keep secondary ticks in visual order.
             if (a.ticks)
                 std::stable_sort(ticks.begin(), ticks.end(), [first, last](const Tick& lhs, const Tick& rhs) {
                     return first < last ? lhs.value < rhs.value : lhs.value > rhs.value;
@@ -389,7 +397,7 @@ namespace sextant {
         // the low edge (bottom for an x axis, left for a y one).
         float line_fraction(double pos, double lo, double hi, const AxisScale& s) {
             const double a = s.fwd(lo), b = s.fwd(hi);
-            const double f = (s.fwd(pos) - a) / (b - a);
+            const double f = axis_fraction(s.fwd(pos), a, b);
             return std::isfinite(f) ? static_cast<float>(std::clamp(f, 0.0, 1.0)) : 0.0f;
         }
 
@@ -434,10 +442,10 @@ namespace sextant {
             const float y_clear = prep.decoration ? m.secondary_right : 0.0f;
             const float x_mark = prep.mark_reach(xk, true), y_mark = prep.mark_reach(yk, false);
             const float x_band = !sx ? 0.0f
-                                 : xl ? x_clear + x_mark + kTickLabelGap + prep.max_xlabel_h
+                                 : xl ? x_clear + x_mark + kTickLabelGap + prep.xblocks.height
                                       : x_clear + x_mark;
             const float y_band = !sy ? 0.0f
-                                 : yl ? y_clear + y_mark + kTickLabelGap + prep.max_ylabel_w
+                                 : yl ? y_clear + y_mark + kTickLabelGap + prep.yblocks.width
                                       : y_clear + y_mark;
 
             // On a frame edge the band lies outside it; an interior axis (always
@@ -461,19 +469,26 @@ namespace sextant {
                 grow(m.reach_l.fixed, prep.xblocks.width * 0.5f);
                 grow(m.reach_r.fixed, prep.xblocks.width * 0.5f);
             } else if (xl && !prep.xticks.empty()) {
-                // With unordered overrides any visible label could approach
-                // the right edge. Allow for it in secondary clearance only.
-                if (m.secondary_stamps.second && (snap.xticks_override || prep.decoration))
-                    for (const auto& t : prep.xticks)
-                        if (t.value >= std::min(l.xmin, l.xmax) && t.value <= std::max(l.xmin, l.xmax))
-                            grow(m.secondary_right, label_width(st.font_path, xk.label_fontsize, t.label) * 0.5f);
-                grow(m.reach_l.fixed, half_label_width(prep.xticks, 0, st.font_path, xk.label_fontsize));
-                grow(m.reach_r.fixed, half_label_width(prep.xticks, prep.xticks.size() - 1,
-                                                       st.font_path, xk.label_fontsize));
+                const auto half = [&](const Tick& t) { return label_width(st.font_path, xk.label_fontsize, t.label) * 0.5f; };
+                if (snap.xticks_override || prep.decoration) {
+                    // A wide label just inside an edge can overhang a shorter
+                    // end label. Subtract its distance as the frame is fitted.
+                    for (const auto& t : prep.xticks) {
+                        const float w = half(t);
+                        const float f = line_fraction(t.value, l.xmin, l.xmax, snap.xscale);
+                        if (m.secondary_stamps.second) grow(m.secondary_right, w);
+                        if (f == 0) grow(m.reach_l.fixed, w);
+                        else if (w > m.reach_l.fixed) m.reach_l.pokes.push_back({w, f});
+                        if (f == 1) grow(m.reach_r.fixed, w);
+                        else if (w > m.reach_r.fixed) m.reach_r.pokes.push_back({w, 1 - f});
+                    }
+                } else {
+                    grow(m.reach_l.fixed, half(prep.xticks.front()));
+                    grow(m.reach_r.fixed, half(prep.xticks.back()));
+                }
             }
             if (yl) {
-                const float ylabel_lh = prep.yblocks.blocks.empty()
-                    ? tallest_label(prep.yticks, st.font_path, yk.label_fontsize) : prep.yblocks.height;
+                const float ylabel_lh = prep.yblocks.height;
                 grow(m.reach_t.fixed, ylabel_lh * 0.5f);
                 grow(m.reach_b.fixed, ylabel_lh * 0.5f);
             }
@@ -887,14 +902,25 @@ namespace sextant {
         }
 
         // The longest frame that fits `avail` with the reaches `a` and `b` beside
-        // it. Each reach shrinks no faster than the frame grows, so the frame
-        // plus both is monotonic in the frame: bisect it when a label pokes.
+        // it. Each reach is a maximum of affine functions, so the total space
+        // needed is convex, but opposing labels can make it decrease at first.
         float fit_len(float avail, const AxisReach& a, const AxisReach& b) {
             if (a.pokes.empty() && b.pokes.empty()) return std::max(kMinFrameSize, avail - a.fixed - b.fixed);
-            const auto fits = [&](float len) { return len + a.at(len) + b.at(len) <= avail; };
+            const auto need = [&](float len) { return len + a.at(len) + b.at(len); };
+            const auto fits = [&](float len) { return need(len) <= avail; };
             float lo = kMinFrameSize, hi = std::max(kMinFrameSize, avail);
-            if (!fits(lo)) return kMinFrameSize;
             if (fits(hi)) return hi;
+            if (!fits(lo)) {
+                if (a.pokes.empty() || b.pokes.empty()) return kMinFrameSize;
+                // Find a feasible lower bound before bisecting the upper end.
+                float end = hi;
+                for (int k = 0; k < 48 && !fits(lo); ++k) {
+                    const float d = (end - lo) / 3;
+                    if (need(lo + d) <= need(end - d)) end -= d;
+                    else lo += d;
+                }
+                if (!fits(lo)) return kMinFrameSize;
+            }
             for (int k = 0; k < 48 && hi - lo > 1e-4f; ++k) {
                 const float mid = 0.5f * (lo + hi);
                 (fits(mid) ? lo : hi) = mid;
@@ -980,10 +1006,34 @@ namespace sextant {
                 ch[i] = cells[i].h;
             }
 
-            // Widths first: they don't depend on the heights.
-            for (std::size_t i = 0; i < n; ++i)
-                fw[i] = fit_len(cw[i] - outer_left(ms[i]) - outer_right(ms[i]), ms[i].reach_l, ms[i].reach_r);
-            align_1d(groups(true, true), groups(true, false), cw,
+            // Widths first. Cells sharing both edges have the same width.
+            // Fit their combined reaches directly: iterating a label close to
+            // the opposite edge can otherwise converge arbitrarily slowly.
+            const auto left = groups(true, true), right = groups(true, false);
+            const auto include = [](AxisReach& dst, const AxisReach& src, float margin) {
+                dst.fixed = std::max(dst.fixed, margin + src.fixed);
+                for (const auto& p : src.pokes) dst.pokes.push_back({margin + p.e, p.f});
+            };
+            for (std::size_t i = 0; i < n; ++i) {
+                if (fw[i] > 0) continue; // already fitted with a previous cell
+                const auto same = [&](std::size_t j) { return left[i] == left[j] && right[i] == right[j]; };
+                std::size_t next = i + 1;
+                while (next < n && !same(next)) ++next;
+                if (next == n) {
+                    fw[i] = fit_len(cw[i] - outer_left(ms[i]) - outer_right(ms[i]), ms[i].reach_l, ms[i].reach_r);
+                    continue;
+                }
+                AxisReach a, b;
+                for (std::size_t j = i; j < n; ++j) {
+                    if (!same(j)) continue;
+                    include(a, ms[j].reach_l, outer_left(ms[j]));
+                    include(b, ms[j].reach_r, outer_right(ms[j]));
+                }
+                fw[i] = fit_len(cw[i], a, b);
+                for (std::size_t j = next; j < n; ++j)
+                    if (same(j)) fw[j] = fw[i];
+            }
+            align_1d(left, right, cw,
                      [&](std::size_t i, float len) { return outer_left(ms[i]) + ms[i].reach_l.at(len); },
                      [&](std::size_t i, float len) { return outer_right(ms[i]) + ms[i].reach_r.at(len); },
                      fw, rl, rr);
@@ -1950,19 +2000,20 @@ namespace sextant {
             }
         }
 
-        // An axis' span in scale units, or 0 when it has none to measure by.
-        double scale_span(const AxisScale& s, double lo, double hi) {
-            const double d = std::fabs(s.fwd(hi) - s.fwd(lo));
-            return std::isfinite(d) ? d : 0.0;
+        // Aspect only needs ratios and distances from the centre. Half spans
+        // remain representable even when opposite ends overflow a subtraction.
+        double half_span(const AxisScale& s, double lo, double hi) {
+            const double a = s.fwd(lo), b = s.fwd(hi);
+            return std::fabs(b * 0.5 - a * 0.5);
         }
 
         // Axes::set_aspect() with Adjustable::Box: the frame shrunk, centred, to
         // the height-to-width ratio that draws a y unit `ratio` x units long.
         PlotRect aspect_frame(const PlotRect& f, const RenderSnapshot& s, const ResolvedLimits& l) {
-            const double sx = scale_span(s.xscale, l.xmin, l.xmax);
-            const double sy = scale_span(s.yscale, l.ymin, l.ymax);
+            const double sx = half_span(s.xscale, l.xmin, l.xmax);
+            const double sy = half_span(s.yscale, l.ymin, l.ymax);
             if (!(sx > 0.0) || !(sy > 0.0)) return f;
-            const double want = s.aspect.ratio * sy / sx;   // frame h / w
+            const double want = s.aspect.ratio * (sy / sx);   // frame h / w
             PlotRect r = f;
             if (static_cast<double>(f.h) > static_cast<double>(f.w) * want) {
                 r.h = std::max(1.0f, static_cast<float>(static_cast<double>(f.w) * want));
@@ -1982,24 +2033,26 @@ namespace sextant {
                                                     const PlotRect& f) {
             const bool xs = s.xshare != 0, ys = s.yshare != 0;
             if (xs && ys) return std::nullopt;
-            const double sx = scale_span(s.xscale, l.xmin, l.xmax);
-            const double sy = scale_span(s.yscale, l.ymin, l.ymax);
+            const double sx = half_span(s.xscale, l.xmin, l.xmax);
+            const double sy = half_span(s.yscale, l.ymin, l.ymax);
             if (!(sx > 0.0) || !(sy > 0.0) || !(f.w > 0.0f) || !(f.h > 0.0f)) return std::nullopt;
             const double r = s.aspect.ratio;
-            const double need_y = static_cast<double>(f.h) * sx / (r * static_cast<double>(f.w));
-            const double need_x = r * static_cast<double>(f.w) * sy / static_cast<double>(f.h);
+            const double need_y = sx * (static_cast<double>(f.h) / f.w / r);
+            const double need_x = sy * (static_cast<double>(f.w) / f.h * r);
             const bool widen_y = xs || (!ys && need_y > sy);
             // About the centre, keeping the limits' direction.
-            const auto about = [](const AxisScale& sc, double& lo, double& hi, double span) {
+            const auto about = [](const AxisScale& sc, double& lo, double& hi, double radius) {
                 const double a = sc.fwd(lo), b = sc.fwd(hi);
-                const double c = (a + b) * 0.5;
-                const double half = (b < a ? -span : span) * 0.5;
+                const double c = a * 0.5 + b * 0.5;
+                const double half = b < a ? -radius : radius;
                 lo = sc.inv(c - half);
                 hi = sc.inv(c + half);
             };
             ResolvedLimits out = l;
             if (widen_y) about(s.yscale, out.ymin, out.ymax, need_y);
             else about(s.xscale, out.xmin, out.xmax, need_x);
+            if (!std::isfinite(out.xmin) || !std::isfinite(out.xmax) || !std::isfinite(out.ymin)
+                || !std::isfinite(out.ymax)) return std::nullopt;
             return out;
         }
 
@@ -2046,7 +2099,7 @@ namespace sextant {
             const float yoff = p.mark_reach(yk, false) + kTickLabelGap + (p.decoration ? measure.secondary_right : 0.0f);
             c.xlabel_top = c.xtick_dir > 0.0f
                                ? c.xaxis_y + xoff
-                               : c.xaxis_y - xoff - p.max_xlabel_h;
+                               : c.xaxis_y - xoff - p.xblocks.height;
             c.ylabel_x = c.yaxis_x + c.ytick_dir * yoff;
             c.ylabel_align = c.ytick_dir > 0.0f ? HAlign::Left : HAlign::Right;
 
@@ -2254,8 +2307,16 @@ namespace sextant {
                 // placed around it, so all of it follows; Datalim widens the
                 // limits below instead.
                 const RenderSnapshot* own2d = fa.snap2d();
-                if (own2d && own2d->aspect.ratio > 0.0 && own2d->aspect.adjustable == Adjustable::Box)
+                if (own2d && own2d->aspect.ratio > 0.0 && own2d->aspect.adjustable == Adjustable::Box) {
                     c.frame = aspect_frame(c.frame, *own2d, prep[i].limits);
+                    // A shorter frame can expose more of a label. Stay centred
+                    // where possible, but keep both reaches inside the cell.
+                    if (c.frame.w < fit.frame_w && (!me.reach_l.pokes.empty() || !me.reach_r.pokes.empty())) {
+                        const float xmin = c.cell.x + outer_left(me) + me.reach_l.at(c.frame.w);
+                        const float xmax = c.cell.x + c.cell.w - outer_right(me) - me.reach_r.at(c.frame.w) - c.frame.w;
+                        if (xmin <= xmax) c.frame.x = std::clamp(c.frame.x, xmin, xmax);
+                    }
+                }
                 // A polar frame is as round as its box.
                 if (prep[i].polar) c.frame = polar_frame(c.frame, prep[i].pmap);
 

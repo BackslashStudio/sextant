@@ -187,10 +187,17 @@ inline std::vector<RefPath> axline_paths(const AxLinePlot& p, const CoordTransfo
 
     const double x0 = p.x.v, y0 = p.y.v;
     const bool vertical = two && p.x2.v == x0;
-    const double m = two ? (vertical ? 0.0 : (p.y2.v - y0) / (p.x2.v - x0)) : p.slope;
     if (vertical) {
         if (!tr.xs.valid(x0)) return out;
         push_seg(clip_line({tr.to_px(x0), tr.py}, 0.0, 1.0, tr));
+        return out;
+    }
+    const double m = two ? (p.y2.v - y0) / (p.x2.v - x0) : p.slope;
+    if (two && tr.xs.linear() && tr.ys.linear() && (!std::isfinite(m) || !std::isfinite(p.x2.v - x0))) {
+        // A finite screen direction need not have a representable data slope.
+        const double dx = (axis_fraction(p.x2.v, tr.xmin, tr.xmax) - axis_fraction(x0, tr.xmin, tr.xmax)) * tr.pw;
+        const double dy = (axis_fraction(y0, tr.ymin, tr.ymax) - axis_fraction(p.y2.v, tr.ymin, tr.ymax)) * tr.ph;
+        if (std::isfinite(dx) && std::isfinite(dy)) push_seg(clip_line({tr.to_px(x0), tr.to_py(y0)}, dx, dy, tr));
         return out;
     }
     if (!std::isfinite(m)) return out;
@@ -198,8 +205,14 @@ inline std::vector<RefPath> axline_paths(const AxLinePlot& p, const CoordTransfo
         // Affine: the anchor and the pixel direction, in double (a point one unit along
         // would overflow a float pixel for a huge slope).
         const RefPt a{tr.to_px(x0), tr.to_py(y0)};
-        const double dx = tr.pw / (tr.xmax - tr.xmin), dy = -m * tr.ph / (tr.ymax - tr.ymin);
-        if (std::isfinite(dx) && std::isfinite(dy)) push_seg(clip_line(a, dx, dy, tr));
+        // Use half spans on both axes if necessary, then normalise the direction:
+        // a unit of data may be so short that the clip parameter overflows.
+        const bool wide = !std::isfinite(tr.sxspan()) || !std::isfinite(tr.syspan());
+        const double sx = wide ? tr.xmax * 0.5 - tr.xmin * 0.5 : tr.sxspan();
+        const double sy = wide ? tr.ymax * 0.5 - tr.ymin * 0.5 : tr.syspan();
+        const double dx = tr.pw / sx, dy = -m * (tr.ph / sy);
+        const double norm = std::max(std::fabs(dx), std::fabs(dy));
+        if (norm > 0.0 && std::isfinite(norm)) push_seg(clip_line(a, dx / norm, dy / norm, tr));
         return out;
     }
 

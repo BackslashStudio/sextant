@@ -172,6 +172,30 @@ namespace lt {
         const double sy = t2.sy(10.0) - a.y, sz = t2.sz(100.0) - a.z;
         check(near(sc[1] * sy + off[1], t2.box_y(10.0), 1e-6) && near(sc[2] * sz + off[2], t2.box_z(100.0), 1e-6),
               "3D scale: the upload's affine map lands where to_box does");
+
+        // Same camera, but the y and reversed z spans exceed double's range.
+        const Transform3D wide{1e308, 1.5e308, -1e308, 1e308, 1e308, -1e308, BoxAspect{}};
+        const Projector3D wp(wide, cam, p.frame(), 0.0f);
+        const Px3 pt = wp.project(1.25e308, 5e307, 5e307);
+        check(near_px(pt.x, 150.0f) && near_px(pt.y, 150.0f) && wide.box_y(1e308) == 0.5 && wide.box_z(-1e308) == 0.5,
+              "3D scale: overflowing spans project interior points and far ends in both directions");
+        check(wide.data_y(0.0) == 0.0 && wide.data_z(0.5) == -1e308 &&
+              std::fabs(wide.data_y(0.25) / 1e308 - 0.5) < 1e-12,
+              "3D scale: the hover inverse interpolates across overflowing spans");
+        const auto factors = wide.box_scales();
+        check(std::fabs(factors[1] * 1e308 - 0.5) < 1e-12 && std::fabs(factors[2] * 1e308 + 0.5) < 1e-12,
+              "3D scale: box-space normal factors retain the sign of an overflowing span");
+        const double low[3] = {1e308, 0.0, 0.0}, high[3] = {1.5e308, 1e308, 1e308};
+        wp.box_affine(scale_anchor(wide, low, high), sc, off);
+        check(near(off[0], 0.0) && near(off[1], 0.25) && near(off[2], -0.25),
+              "3D scale: large same-sign anchors and overflowing spans give finite box offsets");
+
+        RenderSnapshot3D snap;
+        snap.axes_style.yaxis_z = AxisPosition::Mid;
+        const auto plan = plan_box3d(wp, snap, {}, {{5e307, "tick"}}, {});
+        check(plan.tick_marks.size() == 1 && near_px(plan.tick_marks[0].xy[0], 150.0f) &&
+              near_px(plan.tick_marks[0].xy[1], 100.0f),
+              "3D scale: a tick on a Mid axis lies on the box centre line despite overflowing spans");
     }
 
     void test_scale3d_limits() {

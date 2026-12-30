@@ -77,6 +77,27 @@ namespace lt {
             return false;
         }
 
+        void test_wide_span() {
+            const CoordTransform tr{-1e308, 1e308, 1e308, -1e308, 10, 20, 400, 200};
+            check(tr.to_px(-1e308) == 10 && tr.to_px(0) == 210 && tr.to_px(1e308) == 410
+                  && tr.to_py(1e308) == 220 && tr.to_py(0) == 120 && tr.to_py(-1e308) == 20,
+                  "wide: opposite extremes and centre, including reversed y");
+            check(tr.scale_to_px(-5e307) == 110 && tr.scale_to_py(5e307) == 170
+                  && near(tr.to_data_x(110), -5e307) && near(tr.to_data_y(170), 5e307),
+                  "wide: scale coordinates and inverse agree at a quarter span");
+            check(place_axis(AxisPosition::Mid, {}, tr.xmin, tr.xmax).pos == 0,
+                  "wide: Mid stays at the middle");
+            const AxisLimits pan = pan_limits(tr, 100, 0);
+            check(near(pan.xmin, -1.5e308) && near(pan.xmax, 5e307) && pan.ymin == tr.ymin && pan.ymax == tr.ymax,
+                  "wide: dragging x preserves reversed y");
+            const AxisLimits zoom = zoom_limits(tr, 10, 20, 0.5f);
+            check(zoom.xmin == tr.xmin && zoom.xmax == 0 && zoom.ymin == 0 && zoom.ymax == tr.ymax,
+                  "wide: zoom around a corner");
+            const AxisLimits box = box_limits(tr, {110, 70, 310, 170, true, true});
+            check(near(box.xmin, -5e307) && near(box.xmax, 5e307) && near(box.ymin, 5e307) && near(box.ymax, -5e307),
+                  "wide: a selection zooms both axes");
+        }
+
         void test_map() {
             const AxisScale lin{}, lg = log10s();
             check(lin.fwd(-3.5) == -3.5 && lin.inv(7.25) == 7.25, "map: linear is the identity");
@@ -407,8 +428,14 @@ namespace lt {
                 lp.opts.linewidth = 3.0f;
                 ln.lines.push_back(std::move(lp));
             }
+            RenderSnapshot wide;
+            LinePlot diagonal;
+            diagonal.x = CowVec<double>(std::vector<double>{-1e308, 0.0, 1e308});
+            diagonal.y = diagonal.x;
+            diagonal.opts = ln.lines.front().opts;
+            wide.lines.push_back(std::move(diagonal));
             const std::vector<std::pair<const char*, RenderSnapshot*>> figs{
-                {"scale_scatter", &sc}, {"scale_bars", &br}, {"scale_line", &ln}};
+                {"scale_scatter", &sc}, {"scale_bars", &br}, {"scale_line", &ln}, {"scale_wide", &wide}};
             {
                 GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
                 RenderDevice dev;
@@ -454,6 +481,18 @@ namespace lt {
                 check(green(at(x2, tr.to_py(1000.0) + 3.0f)) && !green(at(x2, tr.to_py(1000.0) - 3.0f)),
                       "render: and the taller one's too");
                 check(green(at(x1, tr.to_py(1.0) - 2.0f)), "render: a bar from 0 stands on the frame's bottom");
+            });
+            probe("scale_wide", wide, [&](const CoordTransform& tr, auto at) {
+                const std::string svg = render_figure_svg(one_axes(wide), W, H);
+                check(svg.find("nan") == std::string::npos && svg.find("inf") == std::string::npos,
+                      "render: overflowing automatic spans give finite SVG coordinates");
+                for (float f : {0.25f, 0.5f, 0.75f})
+                    check(blue(at(tr.px + f * tr.pw, tr.py + (1.0f - f) * tr.ph)),
+                          "render: the GL diagonal crosses the frame despite overflowing spans");
+                char buf[128];
+                std::snprintf(buf, sizeof(buf), "%g,%g %g,%g %g,%g", tr.px, tr.py + tr.ph,
+                              tr.px + tr.pw * 0.5f, tr.py + tr.ph - tr.ph * 0.5f, tr.px + tr.pw, tr.py + tr.ph - tr.ph);
+                check(svg.find(buf) != std::string::npos, "render: SVG diagonal reaches both corners via centre");
             });
             probe("scale_line", ln, [&](const CoordTransform& tr, auto at) {
                 bool on = true;
@@ -519,6 +558,7 @@ namespace lt {
     void test_scale() {
         std::printf("\n[axis scales: log, symlog, minor ticks, tick format]\n");
         test_map();
+        test_wide_span();
         test_locators();
         test_limits_and_api();
         test_layout();

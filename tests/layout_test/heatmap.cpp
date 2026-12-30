@@ -27,6 +27,12 @@ namespace lt {
         check(std::fabs(ext.x_at(2.5) - 250.0) < 1e-9,
               "a cell centre lands mid-cell");
 
+        const auto wide = make_heatmap(2, 2, ramp, o, sextant::Range{-1e308, 1e308}, sextant::Range{1e308, -1e308});
+        check(wide.cell_w() == 1e308 && wide.cell_h() == -1e308 && wide.x_edge(1) == 0 && wide.y_edge(1) == 0,
+              "wide grid: opposite extremes give finite cell sizes and edges");
+        check(wide.col_at(wide.x_at(1.5)) == 1.5 && wide.row_at(wide.y_at(0.5)) == 0.5,
+              "wide grid: hover inverts the cell centres, including a reversed extent");
+
         // col_at() inverts x_at() (used by hover).
         bool round_trip = true;
         for (double c = 0.0; c <= 5.0; c += 0.25) {

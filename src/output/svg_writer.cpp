@@ -528,9 +528,13 @@ static void emit_error_bars_for(std::ostringstream& o, const SvgAxesData& d,
         };
     };
     auto box = [&](float bx0, float by0, float bx1, float by1) {
+        // A large negative origin nearly cancels the extent at the visible edge.
+        const auto precision = o.precision();
+        if (bx0 < -1e4f || by0 < -1e4f) o.precision(std::numeric_limits<double>::max_digits10);
         o << "    <rect x=\"" << bx0 << "\" y=\"" << by0
-          << "\" width=\"" << (bx1 - bx0) << "\" height=\"" << (by1 - by0)
-          << "\" fill=\"" << stroke << "\" fill-opacity=\"" << (c.a * style.box_alpha)
+          << "\" width=\"" << (double(bx1) - bx0) << "\" height=\"" << (double(by1) - by0);
+        o.precision(precision);
+        o << "\" fill=\"" << stroke << "\" fill-opacity=\"" << (c.a * style.box_alpha)
           << "\" stroke=\"" << stroke << "\" stroke-opacity=\"" << c.a
           << "\" stroke-width=\"" << style.linewidth << "\"/>\n";
     };

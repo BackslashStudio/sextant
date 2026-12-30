@@ -163,6 +163,24 @@ namespace lt {
         }
 
         void one_tick() {
+            for (double sign : {1.0, -1.0}) {
+                const auto ticks = scale_ticks(sign * 1e16, sign * 1e26, AxisScale{Scale::Symlog}, {}, false, 1);
+                check(ticks.size() == 3 && std::abs(ticks[0].value / 1e16 - sign) < 1e-12
+                          && std::abs(ticks[1].value / 1e20 - sign) < 1e-12 && std::abs(ticks[2].value / 1e24 - sign) < 1e-12,
+                      "symlog thins only the decades in view, on either side of zero");
+            }
+            const AxisScale narrow{Scale::Symlog, 10, 1, 1e-12};
+            for (double sign : {1.0, -1.0}) {
+                const auto t = scale_ticks(sign, sign * 100, narrow, {}, false, 1);
+                check(t.size() == 3 && t[0].value == sign && t[1].value == sign * 10 && t[2].value == sign * 100,
+                      "a narrow symlog centre cannot bring zero or the other sign into view");
+            }
+            const auto cross = scale_ticks(-0.5, 10, narrow, {}, false, 1);
+            check(cross.size() == 3 && cross[0].value == 0 && cross[1].value == 1 && cross[2].value == 10,
+                  "a compressed symlog centre does not pull the next negative power into view");
+            const auto far = scale_ticks(1e6, 1e9, AxisScale{Scale::Symlog, 10, 1e-300}, {}, false);
+            check(far.size() == 4 && far.front().value == 1e6 && far.back().value == 1e9,
+                  "symlog keeps only visible powers when the ratio to linthresh overflows");
             const auto up = generate_ticks(1, 9, 1), down = generate_ticks(9, 1, 1);
             check(up.size() == 1 && up[0].value == 5 && down.size() == 1 && down[0].value == 5,
                   "a target of one still finds a tick when the rounded step has none in view");
@@ -182,7 +200,7 @@ namespace lt {
         void ticks_out_of_view() {
             auto fig = Figure::create({.width = 640, .height = 520});
             auto ax = fig->add_subplot(1, 1, 1);
-            ax->set_xlim(0, 1).grid(true).set_axes_style({.xtick_rotation = 90});
+            ax->set_xlim(0, 1).grid(true);
             const auto frame = [&] {
                 return compute_figure_layout(detail::FigureAccess::impl(*fig).build_figure_snapshot(), 640, 520).cells[0].frame;
             };
@@ -192,7 +210,36 @@ namespace lt {
                 for (auto at = svg.find("<line "); at != std::string::npos; at = svg.find("<line ", at + 1)) ++n;
                 return n;
             };
-            ax->set_xticks(V{0, 1}, {"A", "B"});
+            ax->set_ylim(0, 1).set_yticks(V{0, 1}, {"C", "D"}).set_xticks(V{0, 1}, {"A", "B"});
+            const auto plain = frame();
+            const std::string wide(16, 'M');
+            ax->set_xticks(V{-1, 0, 1, 2}, {wide, "A", "B", wide});
+            check(frame().w == plain.w, "plain x labels outside either end take no room");
+            ax->set_xticks(V{0, 1}, {"A", "B"}).set_yticks(V{0, 2, 1}, {"C", wide, "D"});
+            check(frame().w == plain.w, "a plain y label outside the limits does not widen the band");
+            ax->set_xlim(1, 0).set_xticks(V{1, 0}, {wide, "B"});
+            const auto inverted = frame();
+            ax->set_xticks(V{0, 1, 0.5}, {"B", wide, "C"});
+            check(inverted.x > plain.x && frame().x == inverted.x, "unordered plain labels use the visual left end");
+            ax->set_xlim(0, 1).set_xticks(V{0, 0.5, 1}, {"A", wide, "B"});
+            const auto centred = frame();
+            ax->set_xticks(V{0, 0.5, 1, 2}, {"A", wide, "B", "hidden\nlabel"});
+            check(frame().w == centred.w && frame().h == centred.h && fig->render_svg().svg.find("hidden") == std::string::npos,
+                  "a hidden multiline label cannot switch the visible labels to block layout");
+            ax->set_xticks(V{0, 1, 1}, {"A", "B", wide});
+            const auto tied = frame();
+            ax->set_xticks(V{0, 1, 0.99}, {"A", "B", wide});
+            const auto inset = frame();
+            check(tied.w < plain.w && inset.w > tied.w && inset.w < plain.w && centred.w > inset.w,
+                  "wide labels at duplicate and near-edge positions get their actual overhang");
+            for (bool reverse : {false, true}) {
+                ax->set_xlim(reverse ? 1 : 0, reverse ? 0 : 1).set_xticks(V{0, 1}, {wide, "B"});
+                const auto edge = frame();
+                ax->set_xticks(V{-5e-8, 1}, {wide, "B"});
+                check(frame().x == edge.x && frame().w == edge.w && fig->render_svg().svg.find(wide) != std::string::npos,
+                      "a plain tick within the edge tolerance is both measured and drawn");
+            }
+            ax->set_xlim(0, 1).set_xticks(V{0, 1}, {"A", "B"}).set_axes_style({.xtick_rotation = 90});
             const auto f = frame();
             const int n = lines();
             ax->set_xticks(V{0, 2, 1}, {"A", std::string(100, 'M'), "B"});
@@ -213,6 +260,48 @@ namespace lt {
             ax->set_axes_style({.xlabel_color = Color{1, 0, 0, 0.25f}});
             check(fig->render_svg().svg.find("fill=\"rgb(255,0,0)\" fill-opacity=\"0.25\"") != std::string::npos,
                   "SVG keeps a tick label's opacity");
+        }
+
+        void tick_reaches() {
+            auto fig = Figure::create();
+            auto ax = fig->add_subplot(1, 1, 1);
+            ax->set_xlim(1, 100).set_xscale(Scale::Symlog, {.linscale = 8e-8}).set_xticks(V{-1, 0, 1});
+            const auto snapshot = [&] { return detail::FigureAccess::impl(*fig).build_figure_snapshot(); };
+            const auto clipped = compute_figure_layout(snapshot(), 640, 520).cells[0];
+            check(clipped.xticks.size() == 1 && clipped.xticks[0].value == 1, "symlog never snaps the other sign or zero onto an edge");
+
+            // Supply measured bands directly to keep these fits independent of installed fonts.
+            ax->set_xscale(Scale::Linear).set_xlim(0, 1).set_ylim(0, 1);
+            auto snap = snapshot();
+            auto m = measure_figure(snap);
+            const float w = clipped.cell.w - 2 * m.cells[0].frame_margin;
+            m.cells[0].reach_l = {0, {{0.625f * w, 0.9f}, {0.42f * w, 0.1f}}};
+            m.cells[0].reach_r = {0, {{0.42f * w, 0.9f}}};
+            const auto opposed = compute_figure_layout(snap, m, 640, 520).cells[0];
+            check(opposed.frame.w > 0.6f * w && opposed.extended.w <= opposed.cell.w + 0.01f,
+                  "opposing label reaches fit even when the minimum frame would overflow");
+
+            ax->set_aspect(5.0);
+            snap = snapshot();
+            m = measure_figure(snap);
+            m.cells[0].reach_l = {0, {{0.48f * w, 0.1f}}};
+            m.cells[0].reach_r = {0, {{0.48f * w, 0.9f}}};
+            const auto box = compute_figure_layout(snap, m, 640, 520).cells[0];
+            check(box.frame.w < 0.3f * w && box.extended.x + box.extended.w <= box.cell.x + box.cell.w + 0.01f,
+                  "Box adjustment keeps a wide off-centre label in the cell");
+
+            fig = Figure::create();
+            const auto top = fig->add_subplot(2, 1, 1);
+            fig->add_subplot(2, 1, 2)->sharex(*top);
+            snap = snapshot();
+            m = measure_figure(snap);
+            m.cells[0].reach_l = {0.51f * w, {}};
+            m.cells[0].reach_r = {};
+            m.cells[1].reach_l = {0, {{0.48f * w, 0.1f}}};
+            m.cells[1].reach_r = {0, {{0.48f * w, 0.9f}}};
+            const auto shared = compute_figure_layout(snap, m, 640, 520);
+            check(std::abs(shared.cells[1].frame.w - 0.1f * w) < 0.01f && shared.cells[0].frame.w == shared.cells[1].frame.w,
+                  "shared frames fit the combined left band and right label reach");
         }
 
         void stored_math() {
@@ -394,6 +483,7 @@ namespace lt {
         tick_counts();
         one_tick();
         ticks_out_of_view();
+        tick_reaches();
         stored_math();
         rotation_style();
         rotation_sides();

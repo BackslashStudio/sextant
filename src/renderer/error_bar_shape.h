@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -66,8 +67,22 @@ void whisker_segments(double cx, double cy, double lo_end, double hi_end,
 template <class T, class ProjectX, class ProjectY, class Seg, class Box, class Cross>
 void error_bar_shapes(const CowVec<double>& xs, const CowVec<double>& ys,
                       const ErrorBarStore& err, const ErrorBarOptions& style,
-                      ProjectX px, ProjectY py, T ux, T uy, Seg seg, Box box, Cross cross)
+                      ProjectX project_x, ProjectY project_y, T ux, T uy, Seg seg, Box box, Cross cross)
 {
+    // Float frames are pixels. Keep distant ends (even signed infinities)
+    // beyond the viewport, not on its edge where a cap or outline would show.
+    // Bound both signs before taking rectangle differences or stroke lengths.
+    // Plane sheets use doubles in scale space, not pixels.
+    auto bounded = [](T v) {
+        if constexpr (std::is_same_v<T, float>) {
+            constexpr float guard = 0x1p22f; // still subpixel precision
+            return std::clamp(v, -guard, guard);
+        } else {
+            return v;
+        }
+    };
+    auto px = [&](double x) { return bounded(project_x(x)); };
+    auto py = [&](double y) { return bounded(project_y(y)); };
     const bool has_box = err.has_x_box() || err.has_y_box();
     const bool split = has_box && style.whisker_from_box;
     const bool vertical = err.has_y_cap() || (!err.has_x_cap() && err.has_y_box());
@@ -76,6 +91,7 @@ void error_bar_shapes(const CowVec<double>& xs, const CowVec<double>& ys,
     std::vector<std::array<T, 4>> lines;
     for (std::size_t i = 0; i < n; ++i) {
         const double x = xs[i], y = ys[i];
+        if (!std::isfinite(x) || !std::isfinite(y)) continue;
         const T cx = px(x), cy = py(y);
         if (!std::isfinite(cx) || !std::isfinite(cy)) continue;
 

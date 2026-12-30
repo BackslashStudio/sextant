@@ -1,6 +1,7 @@
 #pragma once
 #include "sextant/style.h"
 #include "axis_scale.h"
+#include "axis_fraction.h"
 #include <algorithm>
 #include <optional>
 
@@ -36,7 +37,7 @@ namespace sextant {
         } else {
             switch (p) {
                 case AxisPosition::Mid:
-                    a.pos = s.linear() ? lo + (hi - lo) * 0.5 : s.inv((s.fwd(lo) + s.fwd(hi)) * 0.5);
+                    a.pos = s.linear() ? axis_value(lo, hi, 0.5) : s.inv((s.fwd(lo) + s.fwd(hi)) * 0.5);
                     break;
                 case AxisPosition::High: a.pos = hi;
                     break;

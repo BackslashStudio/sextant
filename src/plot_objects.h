@@ -4,6 +4,7 @@
 #include "sextant/axes.h"
 #include "sextant/object_id.h"
 #include "axis_scale.h"
+#include "axis_fraction.h"
 #include "color_norm.h"
 #include "cow_vec.h"
 #include "tick_style.h"
@@ -255,38 +256,36 @@ struct HeatmapPlot {
     }
 
     // An even grid's cell size; a mesh's average.
-    double cell_w() const { return cols > 0 ? (xrange.hi - xrange.lo) / cols : 0.0; }
-    double cell_h() const { return rows > 0 ? (yrange.hi - yrange.lo) / rows : 0.0; }
+    double cell_w() const { return cell_size(xrange, cols); }
+    double cell_h() const { return cell_size(yrange, rows); }
 
     // Cell index (fractional; a centre is j + 0.5) -> data space. A mesh is
     // linear within each cell.
     double x_at(double col) const {
-        return x_edges.empty() ? xrange.lo + col * cell_w() : edge_at(x_edges, col);
+        return x_edges.empty() ? grid_at(xrange, cols, col) : edge_at(x_edges, col);
     }
     double y_at(double row) const {
-        return y_edges.empty() ? yrange.lo + row * cell_h() : edge_at(y_edges, row);
+        return y_edges.empty() ? grid_at(yrange, rows, row) : edge_at(y_edges, row);
     }
 
     // Edge k exactly (0..cols, 0..rows): the mesh's own, or the range's ends.
     double x_edge(int k) const {
         if (!x_edges.empty()) return x_edges[static_cast<std::size_t>(k)];
-        return k == cols ? xrange.hi : xrange.lo + k * cell_w();
+        return k == cols ? xrange.hi : x_at(k);
     }
     double y_edge(int k) const {
         if (!y_edges.empty()) return y_edges[static_cast<std::size_t>(k)];
-        return k == rows ? yrange.hi : yrange.lo + k * cell_h();
+        return k == rows ? yrange.hi : y_at(k);
     }
 
     // Data space -> fractional cell index. A degenerate range returns 0.
     double col_at(double x) const {
         if (!x_edges.empty()) return index_at(x_edges, x);
-        const double w = xrange.hi - xrange.lo;
-        return w != 0.0 ? (x - xrange.lo) / w * cols : 0.0;
+        return xrange.hi != xrange.lo ? axis_fraction(x, xrange.lo, xrange.hi) * cols : 0.0;
     }
     double row_at(double y) const {
         if (!y_edges.empty()) return index_at(y_edges, y);
-        const double h = yrange.hi - yrange.lo;
-        return h != 0.0 ? (y - yrange.lo) / h * rows : 0.0;
+        return yrange.hi != yrange.lo ? axis_fraction(y, yrange.lo, yrange.hi) * rows : 0.0;
     }
 
     unsigned long long visible_stamp = 0;
@@ -305,12 +304,22 @@ struct HeatmapPlot {
     bool mesh() const { return !x_edges.empty(); }
 
 private:
+    static double cell_size(Range r, int count) {
+        if (count <= 0) return 0.0;
+        const double span = r.hi - r.lo;
+        return std::isfinite(span) ? span / count : r.hi / count - r.lo / count;
+    }
+    static double grid_at(Range r, int count, double f) {
+        if (count <= 0) return r.lo;
+        const double span = r.hi - r.lo;
+        return std::isfinite(span) ? r.lo + f * (span / count) : std::lerp(r.lo, r.hi, f / count);
+    }
     // Cell f's edge position, extrapolating past either end.
     static double edge_at(const CowVec<double>& e, double f) {
         const std::size_t n = e.size() - 1;
         const double i = std::clamp(std::floor(f), 0.0, static_cast<double>(n - 1));
         const std::size_t k = static_cast<std::size_t>(i);
-        return e[k] + (f - i) * (e[k + 1] - e[k]);
+        return axis_value(e[k], e[k + 1], f - i);
     }
     // edge_at()'s inverse, for either direction of the edges.
     static double index_at(const CowVec<double>& e, double v) {
@@ -319,7 +328,7 @@ private:
                                     : std::upper_bound(e.begin(), e.end(), v, std::greater<double>());
         const std::size_t k = std::min<std::size_t>(
             static_cast<std::size_t>(std::max<std::ptrdiff_t>(it - e.begin() - 1, 0)), n - 1);
-        return static_cast<double>(k) + (v - e[k]) / (e[k + 1] - e[k]);
+        return static_cast<double>(k) + axis_fraction(v, e[k], e[k + 1]);
     }
 };
 

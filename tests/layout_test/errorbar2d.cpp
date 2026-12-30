@@ -336,11 +336,21 @@ namespace lt {
         cases.push_back({"eb_flat", err_point({2.0}, {}, CapStyle::Flat)});
         cases.push_back({"eb_arrow", err_point({2.0}, {}, CapStyle::Arrow)});
         cases.push_back({"eb_onesided", err_point({0.0}, {2.0}, CapStyle::Arrow)});
-        cases.push_back({"eb_masked", err_point({2.0}, {nan}, CapStyle::Flat)}); {
+        cases.push_back({"eb_masked", err_point({2.0}, {nan}, CapStyle::Flat)});
+        // One box side and one whisker end overflow float pixels.
+        auto far = err_point({2.0}, {1e300}, CapStyle::Arrow);
+        far.err.x_box_lo = std::vector<double>{1e300};
+        far.err.x_box_hi = std::vector<double>{3.25};
+        far.err.y_box_lo = std::vector<double>{1.0};
+        far.opts.errorbar.whisker_from_box = true;
+        far.opts.errorbar.box_alpha = 0.0f;
+        far.opts.errorbar.box_line = 3.0f;
+        cases.push_back({"eb_far", std::move(far)});
+        {
             GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
             RenderDevice dev;
             DataRenderer data;
-            // One DataRenderer for all four, so each needs its own generation.
+            // One DataRenderer for all cases, so each needs its own generation.
             unsigned long long gen = 0;
             for (const Case& c: cases) {
                 FigureSnapshot fs = one_axes(c.lp);
@@ -392,6 +402,30 @@ namespace lt {
             check(green(cx, (cy + bottom) * 0.5f) && !green(cx, (cy + top) * 0.5f),
                   "rendered: a NaN hi masks that side only");
         });
+
+        load("eb_far", [&](auto green) {
+            check(green(cx, tr.to_py(9)) && green(cx, tr.to_py(3.5)) &&
+                  green(tr.to_px(8), tr.to_py(6)) && green(tr.to_px(2), cy),
+                  "rendered: overflowing ends retain both split stems, box edge and median");
+        });
+        {
+            const auto svg = read_file("eb_far.svg");
+            const auto rect = svg.find("<rect x=\"-");
+            double x = 0, y = 0, width = 0;
+            check(rect != std::string::npos && std::sscanf(svg.c_str() + rect,
+                      "<rect x=\"%lf\" y=\"%lf\" width=\"%lf\"", &x, &y, &width) == 3
+                  && near(x + width, tr.to_px(8.25), 0.01),
+                  "rendered: the SVG box's visible edge survives cancellation with its distant origin");
+            const auto lines = svg_lines(svg, "rgb(0,153,0)");
+            check(svg.find("inf") == std::string::npos && svg.find("nan") == std::string::npos &&
+                  svg.find("fill=\"rgb(0,153,0)\"") != std::string::npos &&
+                  has_seg(lines, cx, tr.to_py(4), cx, bottom, 0.01),
+                  "rendered: overflowing ends keep the SVG rectangle and near stem finite");
+            check(std::any_of(lines.begin(), lines.end(), [&](const Seg2& s) {
+                return near(s.x0, cx, 0.01) && near(s.x1, cx, 0.01) &&
+                       near(s.y0, tr.to_py(6), 0.01) && s.y1 < 0;
+            }), "rendered: the far stem extends past the frame rather than ending on it");
+        }
 
         // The SVG draws the same segments, at the same pixels.
         {

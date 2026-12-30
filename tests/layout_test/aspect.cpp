@@ -109,6 +109,15 @@ namespace lt {
                       && near_px(zoomed.frame.y, before.frame.y) && near_px(zoomed.frame.w, before.frame.w),
                   "aspect box: pan and zoom leave the frame where it was");
 
+            ax->set_xlim(-1e308, 1e308).set_ylim(-5e307, 5e307);
+            const CellLayout wide = cell0(*fig);
+            check(near_px(wide.frame.w, 2 * wide.frame.h), "aspect box: half spans preserve a 2:1 view");
+            ax->set_ylim(-1, 1).set_aspect(1.0, Adjustable::Datalim);
+            const CellLayout expanded = cell0(*fig);
+            check(std::fabs(expanded.tr.ymax / 1e308 - expanded.frame.h / expanded.frame.w) < 1e-6
+                  && expanded.tr.ymin == -expanded.tr.ymax,
+                  "aspect datalim: a wide x view expands y without overflowing");
+
             // Log-log: decades.
             auto lf = Figure::create();
             auto la = lf->add_subplot(1, 1, 1);
