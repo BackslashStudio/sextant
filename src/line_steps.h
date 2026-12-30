@@ -92,9 +92,9 @@ struct StrokePath {
     }
 };
 
-// Raster vertex order. The shader reads adjacent vertices for joins, so
-// duplicate both endpoints around each kGap for square ends. Drop leading
-// and trailing gaps. Open a loop after a gap to keep its closing segment.
+// Stroke order after step expansion. The shader reads a repeated neighbour
+// as a cap: drop repeats within runs, but duplicate both endpoints around
+// each kGap for square ends. Open a loop after a gap to keep its closing segment.
 class StrokeVertices {
 public:
     static constexpr std::size_t kGap = static_cast<std::size_t>(-1);
@@ -102,17 +102,23 @@ public:
     void build(const StrokePath& p) {
         order_.clear();
         const auto good = [&](std::size_t i) { return std::isfinite(p.x[i]) && std::isfinite(p.y[i]); };
+        const auto same = [&](std::size_t a, std::size_t b) { return p.x[a] == p.x[b] && p.y[a] == p.y[b]; };
         std::size_t i = 0;
-        while (i < p.n && good(i)) ++i;
-        gaps_ = i < p.n;
-        size_ = p.n;
-        closed_ = p.loop && !gaps_;
-        if (!gaps_) return;
-        const std::size_t start = p.loop ? i + 1 : 0;
+        bool repeats = false;
+        for (; i < p.n && good(i); ++i)
+            if (i && same(i - 1, i)) repeats = true;
+        closed_ = p.loop && i == p.n;
+        if (i == p.n && !repeats) {
+            size_ = p.n;
+            if (closed_ && size_ > 1 && same(0, size_ - 1)) --size_;
+            return;
+        }
+        const std::size_t start = p.loop && !closed_ ? i + 1 : 0;
         bool in_run = false;
         for (std::size_t k = 0; k < p.n; ++k) {
             i = (start + k) % p.n;
             const bool ok = good(i);
+            if (ok && in_run && same(order_.back(), i)) continue;
             if (ok && !in_run && !order_.empty()) {
                 order_.push_back(order_.back());
                 order_.push_back(kGap);
@@ -121,22 +127,23 @@ public:
             if (ok) order_.push_back(i);
             in_run = ok;
         }
+        if (closed_ && order_.size() > 1 && same(order_.front(), order_.back())) order_.pop_back();
         size_ = order_.size();
     }
 
     std::size_t size() const { return size_; }
     bool closed() const { return closed_; }
     // The path's vertex at place k, or kGap.
-    std::size_t operator[](std::size_t k) const { return gaps_ ? order_[k] : k; }
+    std::size_t operator[](std::size_t k) const { return order_.empty() ? k : order_[k]; }
     std::size_t segment_count() const {
         if (size_ < 2) return 0;
         return closed_ ? size_ : size_ - 1;
     }
 
 private:
-    std::vector<std::size_t> order_;   // empty without gaps
+    std::vector<std::size_t> order_;   // empty for identity order
     std::size_t size_ = 0;
-    bool gaps_ = false, closed_ = false;
+    bool closed_ = false;
 };
 
 // The stroke shader's miter limit, which is SVG's default stroke-miterlimit.

@@ -176,12 +176,23 @@ namespace sextant {
         double zmin = 0.0, zmax = 1.0;
     };
 
-    // True when a plane has shown plot objects (object_shown()). An empty plane,
-    // or one whose objects are all hidden, contributes nothing to limits, not
-    // even its offset.
+    // A plane with no shown objects, or only gaps in its bars, contributes
+    // nothing to limits, not even its offset.
     inline bool plane_has_data(const PlaneSnapshot& p) {
         const AllPlotData all = p.sheet.all();
-        return any_shown(all.lines) || any_shown(all.scatters) || any_shown(all.bars)
+        const auto has_bar = [](const BarPlot& b) {
+            for (std::size_t i = 0; i < b.centers.size(); ++i)
+                if (!b.gap_at(i)) return true;
+            return false;
+        };
+        for (const auto& b: all.bars)
+            if (object_shown(b) && has_bar(b)) return true;
+        if (all.bar_stacks)
+            for (const auto& stack: *all.bar_stacks)
+                if (object_shown(stack))
+                    for (const auto& layer: bar_stack_layers(stack))
+                        if (has_bar(layer)) return true;
+        return any_shown(all.lines) || any_shown(all.scatters)
                || any_shown(all.heatmaps) || any_shown(all.scatter_z)
                || (all.fills && any_shown(*all.fills)) || (all.quivers && any_shown(*all.quivers))
                || (all.axspans && any_shown(*all.axspans))
@@ -189,8 +200,7 @@ namespace sextant {
                || (all.wedges && any_shown(*all.wedges))
                || (all.heatmap_tris && any_shown(*all.heatmap_tris))
                || (all.contours && any_shown(*all.contours))
-               || (all.stacks && any_shown(*all.stacks))
-               || (all.bar_stacks && any_shown(*all.bar_stacks));
+               || (all.stacks && any_shown(*all.stacks));
     }
 
     // True when a plane is drawn this frame. Drawing paths check this; layout does

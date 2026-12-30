@@ -182,6 +182,17 @@ namespace lt {
                   "steps: a one-point line has no step and no segment");
         }
 
+        // An all-equal loop has no stroke, even after stepping.
+        {
+            const double v[] = {2, 2, 2};
+            StrokePath path;
+            path.build(v, v, 3, DrawStyle::StepsMid, true);
+            StrokeVertices verts;
+            verts.build(path);
+            check(verts.size() == 1 && verts.segment_count() == 0,
+                  "repeats: a single distinct point has no closing segment");
+        }
+
         // Limits: every corner lies in the points' box, so the steps cannot move one.
         {
             const std::vector<ScatterPlot> no_s;
@@ -358,6 +369,35 @@ namespace lt {
                     check(gaps > 0 && bridged == 0, std::string("line gaps: no ink across a gap (") + c.name + ")");
                 }
 
+            // The outside quadrant of a right-angle miter is empty if either
+            // neighbour looks like an end cap. Steps can introduce repeats too.
+            for (DrawStyle ds: modes) {
+                LinePlot box = stairs(ds);
+                box.opts.loop = true;
+                box.opts.linewidth = 20.0f;
+                box.x = std::vector<double>{2, 8, 8, 8, 2, 2};
+                box.y = std::vector<double>{2, 2, 2, 8, 8, 2};
+                export_figure_png(dev, data, one_axes(box, ++gen), "line_repeat.png", W, H, 1);
+                const Png png("line_repeat.png");
+                check(png.red(static_cast<int>(tr.to_px(2)) - 5, static_cast<int>(tr.to_py(2)) + 5) &&
+                      png.red(static_cast<int>(tr.to_px(8)) + 5, static_cast<int>(tr.to_py(2)) + 5),
+                      "repeats: miter at the seam and interior corner, " + std::string(enum_name(ds)));
+            }
+
+            // Only the stroke drops repeats, not the original marker samples.
+            {
+                LinePlot line = stairs(DrawStyle::StepsPost);
+                line.x = std::vector<double>{2, 8, 8, 8};
+                line.y = std::vector<double>{2, 2, 2, 8};
+                line.opts.marker = MarkerStyle::Circle;
+                export_figure_svg(one_axes(line), "line_repeat.svg", W, H);
+                const std::string svg = read_file("line_repeat.svg");
+                int circles = 0;
+                for (auto p = svg.find("<circle"); p != std::string::npos; p = svg.find("<circle", p + 1)) ++circles;
+                check(polyline_points(svg).size() == 3 && circles == 4,
+                      "repeats: SVG joins three distinct vertices but marks all four samples");
+            }
+
             // Dashes restart after a gap but continue across a loop's seam.
             const auto draw = [&](const char* file, const std::vector<double>& x, const std::vector<double>& y, bool loop) {
                 LinePlot lp = stairs(DrawStyle::Default, LineStyle::Dashed);
@@ -367,13 +407,21 @@ namespace lt {
                 export_figure_png(dev, data, one_axes(lp, ++gen), file, W, H, 1);
             };
             draw("line_gap_alone.png", {1, 9}, {3, 3}, false);
-            draw("line_gap_after.png", {1, 1, nan, 1, 9}, {20, 30, nan, 3, 3}, false);
+            draw("line_gap_after.png", {1, 1, 1, nan, 1, 1, 9}, {20, 30, 30, nan, 3, 3, 3}, false);
             check(same_picture("line_gap_alone.png", "line_gap_after.png"),
                   "line gaps: the dashes start anew after a gap");
+            draw("line_box.png", {2, 8, 8, 2}, {2, 2, 8, 8}, true);
+            draw("line_box_repeat.png", {2, 8, 8, 2, 2}, {2, 2, 8, 8, 2}, true);
+            check(same_picture("line_box.png", "line_box_repeat.png"),
+                  "repeats: explicitly repeating a loop's first point leaves its dashed stroke unchanged");
             draw("line_gap_open.png", {9, 6, 1, 2}, {8, 2, 1, 8}, false);
             draw("line_gap_looped.png", {1, 2, nan, 9, 6}, {1, 8, nan, 8, 2}, true);
             check(same_picture("line_gap_open.png", "line_gap_looped.png"),
                   "line gaps: a loop's dashes carry over the seam");
+
+            draw("line_gap_repeat.png", {1, 2, nan, 9, 6, 6, 1}, {1, 8, nan, 8, 2, 2, 1}, true);
+            check(same_picture("line_gap_open.png", "line_gap_repeat.png"),
+                  "repeats: a gapped loop keeps its joins and dash phase across a repeated seam");
 
             // The SVG of the gapped loop has one run, the closing segment inside it.
             LinePlot lp = stairs(DrawStyle::Default);

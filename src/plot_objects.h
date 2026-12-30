@@ -216,6 +216,10 @@ struct BarPlot {
     bool horizontal() const { return opts.orientation == Orientation::Horizontal; }
     double base_at(std::size_t i) const { return i < bottom.size() ? bottom[i] : 0.0; }
     double tip_at(std::size_t i) const { return base_at(i) + heights[i]; }
+    bool gap_at(std::size_t i) const {
+        // A finite tip requires a finite base and height, and a representable sum.
+        return !std::isfinite(centers[i]) || !std::isfinite(width_at(i)) || !std::isfinite(tip_at(i));
+    }
 
     unsigned long long visible_stamp = 0;
     unsigned long long zorder_stamp = 0;
@@ -241,8 +245,8 @@ inline XYColumns bar_anchors(const BarPlot& p) {
     CowVec<double> centers = p.centers, tips = bar_tips(p);
     // Error limits grow independently on each axis. Mask both coordinates
     // of a gap, sharing the original columns until there is one.
-    for (std::size_t i = 0; i < p.widths.size(); ++i)
-        if (std::isnan(p.widths[i])) centers.mut()[i] = tips.mut()[i] = p.widths[i];
+    for (std::size_t i = 0; i < p.centers.size(); ++i)
+        if (p.gap_at(i)) centers.mut()[i] = tips.mut()[i] = std::numeric_limits<double>::quiet_NaN();
     if (p.horizontal()) return {std::move(tips), std::move(centers)};
     return {std::move(centers), std::move(tips)};
 }

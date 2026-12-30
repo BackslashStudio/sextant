@@ -92,7 +92,7 @@ namespace sextant {
         for (const BarPlot& b: s.bars) {
             if (!object_shown(b)) continue;
             for (std::size_t i = 0; i < b.centers.size(); ++i) {
-                if (std::isnan(b.width_at(i))) continue;
+                if (b.gap_at(i)) continue;
                 add(b.centers[i], b.base_at(i));
                 add(b.centers[i], b.tip_at(i));
             }
@@ -588,8 +588,8 @@ namespace sextant {
     // segment added for `loop`, each segment cut into chords at most
     // kPolarChord apart in θ, a non-finite point breaking it (as
     // polar_polyline() without the frame). Exact repeats are dropped. A loop
-    // never broken is one closed stroke; a broken one's last stroke runs on
-    // into its first.
+    // never broken is one closed stroke; a broken loop joins its end runs
+    // only if both survive repeat removal.
     inline void polar_line_strokes(const double* th, const double* r, std::size_t n, DrawStyle ds, bool loop,
                                    std::vector<PolarStroke>& out) {
         out.clear();
@@ -597,25 +597,26 @@ namespace sextant {
         sp.build(th, r, n, ds, loop);
         const std::size_t segs = sp.segment_count();
         PolarStroke cur;
-        bool broken = false, first_ok = false, last_ok = false;
+        bool broken = false, first_kept = false;
         const auto put = [&](double t, double rr) {
             if (!cur.t.empty() && cur.t.back() == t && cur.r.back() == rr) return;
             cur.t.push_back(t);
             cur.r.push_back(rr);
         };
         const auto flush = [&] {
-            if (cur.t.size() >= 2) out.push_back(std::move(cur));
+            const bool kept = cur.t.size() >= 2;
+            if (kept) out.push_back(std::move(cur));
             cur = PolarStroke{};
+            return kept;
         };
         for (std::size_t s = 0; s < segs; ++s) {
             const std::size_t i = s, j = (s + 1 == sp.n) ? 0 : s + 1;
             const double t0 = sp.x[i], r0 = sp.y[i], t1 = sp.x[j], r1 = sp.y[j];
             const bool ok = std::isfinite(t0) && std::isfinite(r0) && std::isfinite(t1) && std::isfinite(r1);
-            if (s == 0) first_ok = ok;
-            if (s + 1 == segs) last_ok = ok;
             if (!ok) {
+                const bool kept = flush();
+                if (!broken) first_kept = kept;
                 broken = true;
-                flush();
                 continue;
             }
             const int k = polar_chords(t1 - t0);
@@ -623,7 +624,7 @@ namespace sextant {
                 put(t0 + (t1 - t0) * q / k, r0 + (r1 - r0) * q / k);
             // A segment ending where it starts (k == 1, a repeat) adds nothing.
         }
-        flush();
+        const bool last_kept = flush();
         if (!loop || out.empty()) return;
         if (!broken) {
             PolarStroke& c = out.front();
@@ -632,7 +633,7 @@ namespace sextant {
                 c.r.pop_back();
                 c.closed = true;
             }
-        } else if (first_ok && last_ok && out.size() >= 2) {
+        } else if (first_kept && last_kept) {
             // The last stroke ends at point 0, where the first begins.
             PolarStroke& a = out.back();
             const PolarStroke& b = out.front();

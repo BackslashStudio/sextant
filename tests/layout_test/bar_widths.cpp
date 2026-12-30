@@ -126,7 +126,62 @@ namespace lt {
         }
 
         void gap_checks() {
+            {
+                auto f = Figure::create();
+                auto a = f->add_subplot_polar(1, 1, 1);
+                a->bar(V{1, 2}, V{2, NAN}, {.bottom = {0, 100}});
+                check(a->rlim().hi < 3, "polar: a missing bar does not contribute its bottom");
+            }
+            {
+                auto f = Figure::create();
+                auto a = f->add_subplot(1, 1, 1);
+                a->bar(V{1, NAN}, V{NAN, 2});
+                a->bar_stack(V{1, 2}, std::vector<V>{{NAN, NAN}, {NAN, NAN}});
+                PlaneSnapshot p;
+                p.orient = PlaneOrientation::XY;
+                p.offset = 99;
+                p.sheet = *snapshot(*f).axes[0].snap2d();
+                const auto bounds = [&] { return auto_scale3d({}, {p}, {}, {}, {}, {}, 0.0); };
+                check(!plane_has_data(p) && bounds().zmax == 1, "plane: missing bars and stacks add no offset");
+                a->bar_stack(V{1, 2}, std::vector<V>{{NAN, 3}});
+                p.sheet = *snapshot(*f).axes[0].snap2d();
+                check(plane_has_data(p) && bounds().zmax > 99, "plane: one valid stacked bar restores the offset");
+                p.sheet.bar_stacks.clear();
+                auto& b = p.sheet.bars.front();
+                b.centers = V{1};
+                b.bottom = V{1e308};
+                b.heights = V{2e307};
+                b.opts.linewidth = 1;
+                const auto g = plane_geometry(p);
+                check(g.tris.size() == 2 && g.segs.size() == 4,
+                      "plane: finite bar corners survive an overflowing sum");
+            }
             for (const bool horizontal : {false, true}) {
+                {
+                    auto f = Figure::create();
+                    auto a = f->add_subplot(1, 1, 1);
+                    const V errors{0.1, 0.1, 1000, 1000, 1000, 1000};
+                    a->bar(V{1, 2, 100, 200, NAN, 300}, V{2, 3, NAN, 2, 400, 1e308},
+                           ErrorBar{.x_cap_hi = errors, .y_cap_hi = errors},
+                           {.orientation = horizontal ? Orientation::Horizontal : Orientation::Vertical,
+                            .bottom = {1, 1, 1000, NAN, 500, 1e308}});
+                    auto ref = Figure::create();
+                    auto valid = ref->add_subplot(1, 1, 1);
+                    const V caps{0.1, 0.1};
+                    valid->bar(V{1, 2}, V{2, 3}, ErrorBar{.x_cap_hi = caps, .y_cap_hi = caps},
+                               {.orientation = horizontal ? Orientation::Horizontal : Orientation::Vertical,
+                                .bottom = {1, 1}});
+                    const auto fits = [&] {
+                        const auto same = [](Range x, Range y) { return x.lo == y.lo && x.hi == y.hi; };
+                        return same(a->xlim(), valid->xlim()) && same(a->ylim(), valid->ylim());
+                    };
+                    check(fits(), "bar: missing height, base, centre or overflowing tip excludes both axes and errors");
+                    a->set_xscale(Scale::Log);
+                    a->set_yscale(Scale::Log);
+                    valid->set_xscale(Scale::Log);
+                    valid->set_yscale(Scale::Log);
+                    check(fits(), "bar: incomplete bars and errors excluded on log axes");
+                }
                 auto f = Figure::create();
                 auto a = f->add_subplot(1, 1, 1);
                 const V errors{0.1, 10};
@@ -354,6 +409,9 @@ namespace lt {
                 a->set_bar_data(0, BarData{{100, 1, 3}, {100, 2, 3}, {}, {NAN, 0.5, 2}, {blue, red, blue}});
                 check(limits(a->xlim()) && a->ylim().hi < 4, "bar: a NaN width is a gap on both axes");
                 compare(*f, *ref, "bar after leading NaN width");
+                a->set_bar_data(0, BarData{{100, 1, 3}, {NAN, 2, 3}, {1000, 0, 0}, {1, 0.5, 2}, {blue, red, blue}});
+                check(limits(a->xlim()) && a->ylim().hi < 4, "bar: a NaN height is a gap on both axes");
+                compare(*f, *ref, "bar after leading NaN height");
             }
             {
                 auto f = Figure::create();

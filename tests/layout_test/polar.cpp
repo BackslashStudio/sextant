@@ -117,6 +117,24 @@ namespace lt {
             check(lo_ok && near(tt, pi / 2, 1e-9), "clip: θ cut to the sector");
         }
 
+        void loop_gaps() {
+            // Radial segments stay one chord, so the radii identify each stroke.
+            std::vector<PolarStroke> strokes;
+            const auto loop = [&](const V& r) {
+                const V th(r.size(), 0.0);
+                polar_line_strokes(th.data(), r.data(), r.size(), DrawStyle::Default, true, strokes);
+            };
+            loop({1, 1, NAN, 2, 3, NAN, 4, 5});
+            check(strokes.size() == 2 && strokes[0].r == V{2, 3} && strokes[1].r == V{4, 5, 1},
+                  "loop: a repeated-only first run does not bridge a gap");
+            loop({1, 2, NAN, 3, 4, NAN, 1, 1});
+            check(strokes.size() == 2 && strokes[0].r == V{1, 2} && strokes[1].r == V{3, 4},
+                  "loop: a repeated-only last run does not bridge a gap");
+            loop({1, 1, 2, NAN, 3, 4, 1});
+            check(strokes.size() == 1 && strokes[0].r == V{3, 4, 1, 2} && !strokes[0].closed,
+                  "loop: surviving end runs join across the seam despite repeats");
+        }
+
         void auto_limits_and_labels() {
             auto fig = Figure::create();
             auto pa = fig->add_subplot_polar(1, 1, 1);
@@ -518,6 +536,7 @@ namespace lt {
     void test_polar() {
         map_round_trip();
         densify_and_clip();
+        loop_gaps();
         auto_limits_and_labels();
         render_files();
         checks_and_read_back();

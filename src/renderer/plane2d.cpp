@@ -372,7 +372,7 @@ namespace sextant {
             b.open(Kind::Tri);
             for (std::size_t i = 0; i < n; ++i) {
                 const auto [u0, v0, u1, v1] = corners(i);
-                if (std::isfinite(u0 + v0 + u1 + v1))
+                if (std::isfinite(u0) && std::isfinite(v0) && std::isfinite(u1) && std::isfinite(v1))
                     b.rect(u0, v0, u1, v1, with_alpha(bp.color_at(i), bp.opts.alpha));
             }
             b.close();
@@ -380,7 +380,7 @@ namespace sextant {
                 b.open(Kind::Seg);
                 for (std::size_t i = 0; i < n; ++i) {
                     const auto [u0, v0, u1, v1] = corners(i);
-                    if (std::isfinite(u0 + v0 + u1 + v1))
+                    if (std::isfinite(u0) && std::isfinite(v0) && std::isfinite(u1) && std::isfinite(v1))
                         b.rect_outline(u0, v0, u1, v1, bar_edge(bp), bp.opts.linewidth);
                 }
                 b.close();

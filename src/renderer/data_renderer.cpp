@@ -2731,8 +2731,8 @@ void main() {
                 double vlo = bp.bottom.empty() ? sv(0.0) : clo, vhi = bp.bottom.empty() ? vlo : chi;
                 for (std::size_t i = 0; i < n; ++i) {
                     // A negative scalar width swaps the two category edges.
+                    if (bp.gap_at(i)) continue;
                     const double half = std::abs(bp.width_at(i)) * 0.5;
-                    if (!std::isfinite(half)) continue;
                     clo = std::min(clo, sc(bp.centers[i] - half));
                     chi = std::max(chi, sc(bp.centers[i] + half));
                     if (!bp.bottom.empty()) {
@@ -2754,8 +2754,8 @@ void main() {
                 scratch.clear();
                 scratch.reserve(n * (colored ? 36 : 12));
                 for (std::size_t i = 0; i < n; ++i) {
+                    if (bp.gap_at(i)) continue;
                     const double half = bp.width_at(i) * 0.5;
-                    if (!std::isfinite(half)) continue;
                     Rect r;
                     if (e.data_space) {
                         const double ac = lying ? e.anchor_y : e.anchor_x;
@@ -2824,8 +2824,8 @@ void main() {
                     scratch.clear();
                     scratch.reserve(n * 48);
                     for (std::size_t i = 0; i < n; ++i) {
+                        if (bp.gap_at(i)) continue;
                         const double half = bp.width_at(i) * 0.5;
-                        if (!std::isfinite(half)) continue;
                         const auto [xl, xr, yb, yt] = rect(pc(bp.centers[i] - half),
                                                            pc(bp.centers[i] + half),
                                                            pv(bp.base_at(i)), pv(bp.tip_at(i)));

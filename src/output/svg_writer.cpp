@@ -437,10 +437,15 @@ static void emit_line_run(std::ostringstream& o, const SvgAxesData& d, const Lin
                           const double* xs, const double* ys, std::size_t count, bool loop, float a) {
     {
         PixelPath path;
-        path.loop = loop && count >= 2;
         StrokePath sp;
         sp.build(xs, ys, count, lp.opts.drawstyle, loop);
-        for (std::size_t i = 0; i < sp.n; ++i) {
+        // This run is finite: use the shader's distinct neighbours for bevels.
+        StrokeVertices verts;
+        verts.build(sp);
+        if (!verts.segment_count()) return;
+        path.loop = verts.closed();
+        for (std::size_t k = 0; k < verts.size(); ++k) {
+            const std::size_t i = verts[k];
             path.x.push_back(d.layout.tr.to_px(sp.x[i]));
             path.y.push_back(d.layout.tr.to_py(sp.y[i]));
         }
@@ -858,8 +863,8 @@ static void emit_bars(std::ostringstream& o, const SvgAxesData& d, std::span<con
         const Color ec = bar_edge(bp);
         const std::string edge  = rgb(ec);
         for (std::size_t i = 0; i < bp.centers.size(); ++i) {
+            if (bp.gap_at(i)) continue;
             const double half = bp.width_at(i) * 0.5;
-            if (!std::isfinite(half)) continue;
             const Color& face = bp.color_at(i);
             if (!bp.colors.empty()) fill = rgb(face);
             // Standing: x from the category edges, y from base to tip. Lying: x

@@ -310,8 +310,8 @@ namespace sextant {
             auto add_bars = [&](const BarPlot& bp, auto fc, double& clo, double& chi,
                                 auto fv, double& vlo, double& vhi) {
                 for (std::size_t i = 0; i < bp.centers.size(); ++i) {
+                    if (bp.gap_at(i)) continue;
                     const double half = bp.width_at(i) * 0.5;
-                    if (!bp.widths.empty() && std::isnan(half)) continue;
                     add(fc(bp.centers[i] - half), clo, chi);
                     add(fc(bp.centers[i] + half), clo, chi);
                     // Base to tip (a negative height runs below the base); on a log
@@ -493,8 +493,8 @@ namespace sextant {
             double& vlo = lying ? xlo : ylo;
             double& vhi = lying ? xhi : yhi;
             for (std::size_t i = 0; i < bp.centers.size(); ++i) {
+                if (bp.gap_at(i)) continue;
                 const double half = std::abs(bp.width_at(i)) * 0.5;
-                if (!bp.widths.empty() && std::isnan(half)) continue;
                 clo = std::min(clo, bp.centers[i] - half);
                 chi = std::max(chi, bp.centers[i] + half);
                 const double base = bp.base_at(i), tip = base + bp.heights[i];
