@@ -387,6 +387,26 @@ namespace lt {
                   "edit: changing row 3 moves the triangles at (1, 1), not (1, 0)");
         }
 
+        {
+            RenderSnapshot s = lines;
+            s.contours[0].bands_stamp = 5;
+            auto opts = s.contours[0].opts;
+            opts.levels = {1, 2};
+            opts.filled = true;
+            AxesEdit fresh, stale;
+            fresh.plot_styles.push_back({0, -1, opts});
+            fresh.plot_styles.back().bands_seen = 5;
+            opts = s.contours[0].opts;
+            opts.linewidth = 4;
+            stale.plot_styles.push_back({0, -1, opts});
+            stale.plot_styles.back().bands_seen = 4;
+            merge_style_edits(fresh, stale);
+            apply_plot_style_edits(s, fresh.plot_styles);
+            const auto& applied = s.contours[0].opts;
+            check(applied.filled && applied.levels == std::vector<double>{1, 2} && applied.linewidth == 4,
+                  "journal: stale bands keep fresh levels and filling but still change the line width");
+        }
+
         // ---- The panel draws a tab of each.
         {
             FigureSnapshot fs;

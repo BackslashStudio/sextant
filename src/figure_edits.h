@@ -2302,13 +2302,23 @@ void upsert(Vec& dst, const typename Vec::value_type& v, Key key, Replaces repla
     for (auto it = dst.rbegin(); it != dst.rend(); ++it) {
         auto& d = *it;
         if (key(d) != key(v)) continue;
-        if (!replaces(d, v)) break;
-        // Keep an earlier refresh across a drag, but not across an
-        // options setter that could have rejected the earlier edit.
-        const bool keep = d.revision.refresh_only && d.opts_seen == v.opts_seen && !v.revision.stamp;
-        const auto revision = d.revision;
+        // A panel frame drawn before a host undo can drain after it. Replay
+        // may reject the whole edit or keep just visibility or draw order.
+        if (v.opts_seen < d.opts_seen || v.visible_seen < d.visible_seen ||
+            v.zorder_seen < d.zorder_seen || !replaces(d, v)) break;
+        // AppearanceRevision::apply takes the highest refresh, even when
+        // the last edit is an ordinary drag. Don't carry it across a setter.
+        const auto prior = d.revision;
+        const bool same_options = d.opts_seen == v.opts_seen;
         d = v;
-        if (keep) d.revision = revision;
+        auto& rev = d.revision;
+        if (same_options && prior.refresh_only && (!rev.stamp || (rev.refresh_only && prior.stamp > rev.stamp))) {
+            // Figure text and images use the accepted import's stamp for
+            // draw order too. Keep that identity when lifting the refresh.
+            if (!rev.rejected_order && !rev.inherited_order) rev.inherited_order = rev.stamp;
+            rev.refresh_only = true;
+            rev.stamp = prior.stamp;
+        }
         return;
     }
     dst.push_back(v);
@@ -2317,9 +2327,10 @@ void upsert(Vec& dst, const typename Vec::value_type& v, Key key, Replaces repla
 // False when `v` applied alone would not give `old` then `v`, as it leans on
 // what `old` set (assign_plot_opts()): an unset `color` or quiver `amp` keeps
 // the object's; a stack style keeps its colors (names) when their count is not
-// the layer count (keep_layer_styles()). Two equal counts both fit at one
-// replay or neither does.
+// the layer count (keep_layer_styles()). Even equal counts can be stale,
+// as can a contour's levels and filling.
 inline bool style_replaces(const PlotStyleEdit& old, const PlotStyleEdit& v) {
+    if (v.layers_seen < old.layers_seen || v.bands_seen < old.bands_seen) return false;
     return std::visit([](const auto& a, const auto& b) {
         using A = std::decay_t<decltype(a)>;
         if constexpr (!std::is_same_v<A, std::decay_t<decltype(b)>>) {
@@ -2621,14 +2632,14 @@ void keep_older(std::optional<V>& older, const std::optional<V>& newer) {
     if (!older) older = newer;
 }
 
-// Entries addressed to an object: the older one for an object wins; the newer
-// entries for other objects run first.
-template <class Vec, class Key>
-void compose_entries(Vec& older, const Vec& newer, Key key) {
+// Undo runs newest first. Drop a newer inverse only if an older one
+// overwrites it, including any layer colors and names that still fit.
+template <class Vec, class Key, class Replaces = AlwaysReplaces>
+void compose_entries(Vec& older, const Vec& newer, Key key, Replaces replaces = {}) {
     Vec made;
     for (const auto& n : newer) {
         const bool covered = std::any_of(older.begin(), older.end(),
-                                         [&](const auto& o) { return key(o) == key(n); });
+                                         [&](const auto& o) { return key(o) == key(n) && replaces(n, o); });
         if (!covered) made.push_back(n);
     }
     older.insert(older.begin(), made.begin(), made.end());
@@ -2693,7 +2704,7 @@ void compose_axes_inverse(E& older, const E& newer) {
                                   [](const PlotStyleEdit& p) {
         return std::tuple(edits_detail::object_key(p.plane_index, p.plot_index, p.id),
                           p.opts.index());
-    });
+    }, edits_detail::style_replaces);
     if constexpr (requires { older.box_style; }) {
         keep_older(older.ztitle, newer.ztitle);
         keep_older(older.zlim_auto, newer.zlim_auto);

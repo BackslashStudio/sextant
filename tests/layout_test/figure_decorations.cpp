@@ -382,6 +382,18 @@ namespace lt {
         impl.apply_edits_and_publish();
         check(imported && impl.snapshot_box.load()->texts.at(0).order_import == imported,
               "a rejected order retains the prior import revision across journal replay");
+        // An older import can drain after an undo. Scratch follows the
+        // highest revision, but draw order belongs to the last import.
+        auto pending = accepted;
+        const auto order = next_snapshot_generation();
+        const auto refresh = next_snapshot_generation();
+        pending.texts.at(0).revision = {order, true};
+        accepted.texts.at(0).revision = {refresh, true};
+        merge_figure_edits(accepted, pending);
+        impl.apply_figure_level(accepted);
+        const auto replayed = impl.build_figure_snapshot();
+        check(replayed.texts.at(0).refresh_stamp == refresh && replayed.texts.at(0).order_import == order,
+              "a late import keeps its order identity separately from the scratch refresh");
         f->clear();
         check(!f->last_object() && !f->text_count() && !f->text_index(second), "clear retires figure objects");
     }

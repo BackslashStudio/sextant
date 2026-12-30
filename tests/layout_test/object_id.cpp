@@ -249,6 +249,43 @@ namespace lt {
               "merge: one entry per object id, at its latest index and value");
     }
 
+    // A panel frame drawn before a host edit can drain after it.
+    static void merge_older_snapshot() {
+        auto replay = [](const PlotStyleEdit& first, const PlotStyleEdit& last) {
+            RenderSnapshot sn;
+            auto& line = sn.lines.emplace_back();
+            line.opts_stamp = line.visible_stamp = line.zorder_stamp = 5;
+            AxesEdit dst, src;
+            dst.plot_styles = {first};
+            src.plot_styles = {last};
+            merge_style_edits(dst, src);
+            apply_plot_style_edits(sn, dst.plot_styles);
+            return line;
+        };
+        auto opts = width(2.0f);
+        opts.visible = false;
+        opts.zorder = 7;
+        PlotStyleEdit first{0, -1, opts}, last{0, -1, width(6.0f)};
+        first.opts_seen = first.visible_seen = first.zorder_seen = 5;
+        last.opts_seen = last.visible_seen = last.zorder_seen = 5;
+        last.opts_seen = 4;
+        check(replay(first, last).opts.linewidth == 2.0f, "merge: rejected options leave the earlier edit intact");
+        last.opts_seen = 5;
+        last.visible_seen = 4;
+        const auto hidden = replay(first, last);
+        check(!hidden.opts.visible && hidden.opts.linewidth == 6.0f, "merge: stale visibility keeps the earlier edit's flag");
+        last.visible_seen = 5;
+        last.zorder_seen = 4;
+        const auto ordered = replay(first, last);
+        check(ordered.opts.zorder == 7 && ordered.opts.linewidth == 6.0f, "merge: stale order keeps the earlier edit's order");
+        last.zorder_seen = 5;
+        first.revision = {9, true};
+        last.revision = {8, true};
+        const auto refreshed = replay(first, last);
+        check(refreshed.refresh_stamp == 9 && refreshed.opts.linewidth == 6.0f,
+              "merge: the latest options carry the highest scratch refresh");
+    }
+
     // The Data panel's scratch re-seeds when the objects change, even at an
     // unchanged count.
     static void scratch_follows_ids() {
@@ -444,6 +481,7 @@ namespace lt {
         edits_follow_objects();
         edits_follow_3d();
         merge_by_id();
+        merge_older_snapshot();
         scratch_follows_ids();
         public_ids();
         public_remove();

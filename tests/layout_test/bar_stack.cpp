@@ -327,6 +327,46 @@ namespace lt {
                       "journal: with unchanged layers both stacks take the panel's colors and names");
             }
 
+            // A gesture spans a layer-count change. Only the second inverse
+            // has the right number of colors, but the first owns the alpha.
+            {
+                auto fig = Figure::create();
+                auto ax = fig->add_subplot(1, 1, 1);
+                const std::vector<V> h{{1, 2, 3}, {3, 2, 1}};
+                ax->set_color_cycle({Color::Green});
+                ax->bar_stack(x, std::span(h).first(1), {.colors = {Color::Red}});
+                auto& fi = detail::FigureAccess::impl(*fig);
+                fi.host_frame();
+                auto frame = [&](BarStackOptions opts) {
+                    FigureEdits edits;
+                    edits.per_axes.emplace_back(1, AxesEdit{}).second.plot_styles.push_back({0, -1, opts});
+                    return fi.apply_edits(edits);
+                };
+                auto gesture = frame({.colors = {Color::Blue}, .alpha = 0.5f});
+                fi.apply_edits_and_publish();
+                ax->set_bar_stack_data(0, x, h);
+                fi.apply_edits_and_publish();
+                const auto before = fi.snapshot_box.load()->find2d(1)->bar_stacks[0];
+                compose_inverse(gesture, frame({.colors = {Color::Red, Color::Blue}, .alpha = 0.25f}));
+                fi.apply_edits(gesture);
+                const auto undone = fi.snapshot_box.load()->find2d(1)->bar_stacks[0].opts;
+                check(undone.alpha == 1.0f && undone.colors.size() == 2 && eq_color(undone.colors[1], before.opts.colors[1]),
+                      "gesture: restore the second frame's layer colors and the first frame's alpha");
+
+                RenderSnapshot sn;
+                sn.bar_stacks.push_back(before);
+                AxesEdit fresh, stale;
+                fresh.plot_styles.push_back({0, -1, BarStackOptions{.colors = {Color::Red, Color::Blue}}});
+                fresh.plot_styles.back().layers_seen = before.layers_stamp;
+                stale.plot_styles.push_back({0, -1, before.opts});
+                stale.plot_styles.back().layers_seen = before.layers_stamp - 1;
+                merge_style_edits(fresh, stale);
+                apply_plot_style_edits(sn, fresh.plot_styles);
+                const auto& applied = sn.bar_stacks[0].opts;
+                check(eq_color(applied.colors[1], Color::Blue) && applied.alpha == 0.5f,
+                      "journal: equal counts and stale layers keep fresh colors but still change alpha");
+            }
+
             // SVG: a bar stack is written as its layers, as the same bar() calls
             // with their bottoms.
             {
