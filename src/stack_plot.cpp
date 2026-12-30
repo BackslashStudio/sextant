@@ -41,12 +41,12 @@ void stack_rebuild(StackPlot& p) {
 }
 
 // Each position keeps two running sums from its bottom: a positive height
-// stacks up from the one, a negative height down from the other; a NaN draws
+// stacks up from the one, a negative height down from the other; a nonfinite height draws
 // no bar and moves neither.
 void bar_stack_rebuild(BarStackPlot& p) {
     const BarStackOptions& o = p.opts;
     const std::size_t n = p.x.size();
-    const double spacing = n > 1 ? std::abs(p.x[1] - p.x[0]) : 1.0;
+    const double width = resolved_bar_width(p.x.get(), o.width);
     std::vector<double> up(n), down(n);
     for (std::size_t i = 0; i < n; ++i) up[i] = down[i] = i < p.bottom.size() ? p.bottom[i] : 0.0;
 
@@ -57,8 +57,10 @@ void bar_stack_rebuild(BarStackPlot& p) {
         std::vector<double> base(n);
         for (std::size_t i = 0; i < n; ++i) {
             const double v = h[i];
-            if (std::isnan(v)) {
-                base[i] = up[i];
+            if (!std::isfinite(v)) {
+                // Keep the source heights intact, but do not let a negative
+                // infinity draw down to the log floor in the derived layer.
+                base[i] = std::isinf(v) ? std::numeric_limits<double>::quiet_NaN() : up[i];
             } else if (v < 0.0) {
                 base[i] = down[i];
                 down[i] += v;
@@ -71,7 +73,7 @@ void bar_stack_rebuild(BarStackPlot& p) {
         b.centers = p.x;
         b.heights = h;
         b.bottom = std::move(base);
-        b.bar_width = spacing * static_cast<double>(o.width);
+        b.bar_width = width;
         b.opts.orientation = o.orientation;
         b.opts.color = k < o.colors.size() ? o.colors[k] : Color::Blue;
         b.opts.width = o.width;

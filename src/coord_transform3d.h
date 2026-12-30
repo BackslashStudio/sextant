@@ -218,9 +218,12 @@ namespace sextant {
                                      const std::vector<IsosurfacePlot>& isosurfaces = {},
                                      const std::vector<IsosurfaceTetPlot>& isosurface_tets = {},
                                      const std::vector<VolumePlot>& volumes = {}) {
-        // Into scale space; NaN (skipped by std::min/max as a second argument)
-        // where the scale has no place for v.
-        const auto f = [&scales](int a, double v) { return scales[static_cast<std::size_t>(a)].fwd_strict(v); };
+        // Nonfinite scale coordinates, including overflowing error endpoints,
+        // widen neither end (min/max skip NaN as their second argument).
+        const auto f = [&scales](int a, double v) {
+            const double s = scales[static_cast<std::size_t>(a)].fwd_strict(v);
+            return std::isfinite(s) ? s : std::numeric_limits<double>::quiet_NaN();
+        };
         double lo[3] = {
             std::numeric_limits<double>::max(),
             std::numeric_limits<double>::max(),
@@ -241,7 +244,8 @@ namespace sextant {
         // A point a scale can't place on one of its axes isn't drawn, so it
         // widens no axis.
         const auto ok = [&scales](double x, double y, double z) {
-            return scales[0].valid(x) && scales[1].valid(y) && scales[2].valid(z);
+            return std::isfinite(x) && std::isfinite(y) && std::isfinite(z)
+                && scales[0].valid(x) && scales[1].valid(y) && scales[2].valid(z);
         };
 
         for (const Bar3DPlot& b: bars) {
@@ -293,15 +297,14 @@ namespace sextant {
                 if (!cap && !box) continue;
                 for (std::size_t i = 0; i < p.size(); ++i) {
                     if (!ok(xs[i], ys[i], zs[i])) continue;
-                    ErrOffsets e{};
-                    if (cap) e = err.cap(a, i);
-                    if (box) {
-                        const ErrOffsets b = err.box(a, i);
-                        e.lo = std::max(e.lo, b.lo);
-                        e.hi = std::max(e.hi, b.hi);
-                    }
-                    lo[a] = std::min(lo[a], f(a, p[i] - e.lo));
-                    hi[a] = std::max(hi[a], f(a, p[i] + e.hi));
+                    // The farther endpoint can overflow or fall outside a log
+                    // domain while the nearer one still widens the view.
+                    const auto extend = [&](ErrOffsets e) {
+                        lo[a] = std::min(lo[a], f(a, p[i] - e.lo));
+                        hi[a] = std::max(hi[a], f(a, p[i] + e.hi));
+                    };
+                    if (cap) extend(err.cap(a, i));
+                    if (box) extend(err.box(a, i));
                 }
             }
         };

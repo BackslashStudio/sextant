@@ -197,6 +197,7 @@ namespace sextant {
         bool empty() const { return lo > hi; }
 
         void add(double v) {
+            if (!std::isfinite(v)) return;
             lo = std::min(lo, v);
             hi = std::max(hi, v);
         }
@@ -247,8 +248,8 @@ namespace sextant {
 
     namespace bounds_detail {
         // auto_bounds() with each value passed through fx/fy first (scale
-        // space); a NaN they return widens nothing. Scaled axes only; the
-        // all-linear case keeps its own loop (auto_bounds(all)). Fills take the
+        // space); only finite results widen the bounds. Also the fallback
+        // for linear plots with infinite extents. Fills take the
         // scales themselves, as do quivers (`xs`, `ys`: what fx and fy apply
         // strictly).
         template <class FX, class FY>
@@ -260,6 +261,7 @@ namespace sextant {
             double yhi = -std::numeric_limits<double>::max();
 
             auto add = [](double v, double& lo, double& hi) {
+                if (!std::isfinite(v)) return;
                 lo = std::min(lo, v);
                 hi = std::max(hi, v);
             };
@@ -574,6 +576,13 @@ namespace sextant {
                     yhi = std::max(yhi, y);
                 });
             }
+        // Keep the common linear scan branch-free. An infinity that affects
+        // any extremum survives min/max; rescan only then, skipping nonfinite
+        // candidates individually so the next finite extremum is recovered.
+        if (!std::isfinite(xlo) || !std::isfinite(xhi) || !std::isfinite(ylo) || !std::isfinite(yhi)) {
+            const auto identity = [](double v) { return v; };
+            return bounds_detail::auto_bounds_in(all, identity, identity, {}, {});
+        }
         AutoBounds b;
         b.x.loose = {xlo, xhi};
         b.y.loose = {ylo, yhi};

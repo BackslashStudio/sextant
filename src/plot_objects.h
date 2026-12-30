@@ -174,6 +174,22 @@ struct ScatterPlot {
     unsigned long long opts_stamp = 0, refresh_stamp = 0;
 };
 
+// A missing centre must not spoil the width of every other bar.
+inline double resolved_bar_width(std::span<const double> centers, double fraction) {
+    std::optional<double> first;
+    for (double x: centers) {
+        if (!std::isfinite(x)) continue;
+        if (first) {
+            const double spacing = std::abs(x - *first);
+            if (std::isfinite(spacing)) return spacing * fraction;
+            // Opposite finite centres can still have a representable width.
+            return std::abs(x * 0.5 - *first * 0.5) * (2.0 * fraction);
+        }
+        first = x;
+    }
+    return fraction;
+}
+
 // bar_width is in data units, already resolved (spacing x width fraction for
 // bar(), bin width x fraction for hist()).
 struct BarPlot {

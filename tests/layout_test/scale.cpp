@@ -4,6 +4,7 @@
 // layout's transform (and so the SVG) puts them. Part of sextant_layout_test.
 #include "layout_test.h"
 #include "axis_placement.h"
+#include "axis_limits.h"
 #include "ticker.h"
 
 namespace lt {
@@ -262,6 +263,33 @@ namespace lt {
         }
 
         void test_limits_and_api() {
+            {
+                const double inf = std::numeric_limits<double>::infinity();
+                auto a = Figure::create()->add_subplot(1, 1, 1);
+                a->line(std::vector<double>{-inf, 2, 6, inf}, std::vector<double>{inf, 1, 100, -inf});
+                check(near(a->xlim().lo, 1.8, 1e-9) && near(a->xlim().hi, 6.2, 1e-9)
+                      && near(a->ylim().lo, -3.95, 1e-9) && near(a->ylim().hi, 104.95, 1e-9),
+                      "limits: both infinities leave the finite linear extrema and padding intact");
+                a->set_yscale(Scale::Log);
+                a->set_xscale(Scale::Symlog);
+                check(near(a->ylim().lo, std::pow(10.0, -0.1), 1e-9)
+                      && near(a->ylim().hi, std::pow(10.0, 2.1), 1e-9) && a->xlim().hi < 7,
+                      "limits: log and symlog ignore infinities");
+                RenderSnapshot snap;
+                snap.lines.emplace_back().x = {-inf, inf};
+                snap.lines.back().y = {2, 4};
+                snap.axes_style.origin_y = inf;
+                const auto b = auto_bounds(snap.all());
+                check(b.x.empty() && b.y.loose.lo == 2 && b.y.loose.hi == 4 && resolve_limits(snap).ymax < 5,
+                      "limits: empty nonfinite axis, independent finite coordinates and infinite origin");
+                snap.lines.clear();
+                auto& hp = snap.heatmaps.emplace_back();
+                hp.xrange = {-inf, 4};
+                hp.yrange = {1, inf};
+                const auto t = auto_bounds(snap.all());
+                check(t.x.tight.lo == 4 && t.x.tight.hi == 4 && t.y.tight.lo == 1 && t.y.tight.hi == 1,
+                      "limits: tight extents retain only finite edges");
+            }
             auto fig = Figure::create();
             auto ax = fig->add_subplot(1, 1, 1);
             const std::vector<double> x{1, 2, 3, 4}, y{0.0, 1.0, 10.0, 100.0};

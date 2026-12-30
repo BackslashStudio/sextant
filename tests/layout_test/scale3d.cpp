@@ -233,6 +233,22 @@ namespace lt {
               "3D scale: one decade pads 0.05 decade");
         check(near(r.ymin, -0.05) && near(r.ymax, 1.05), "3D scale: a Linear axis pads as before");
 
+        Scatter3DPlot gap = p;
+        gap.x = {1.0, 1000.0, std::numeric_limits<double>::infinity()};
+        gap.y = {0.0, 1.0, 1000.0};
+        gap.z = {10.0, 100.0, 1e9};
+        s->scatter3d = {gap};
+        const auto rg = resolve_limits(*s);
+        check(rg.xmax == r.xmax && rg.ymax == r.ymax && rg.zmax == r.zmax,
+              "3D scale: an infinite coordinate excludes the point from all three axes");
+
+        Scatter3DPlot errors = p;
+        errors.y = {0.0, 1e308};
+        errors.err.cap_lo[1] = std::vector<double>{0, 1e308};
+        errors.err.box_lo[1] = std::vector<double>{0, 2e307};
+        const auto ext = auto_scale3d({}, {}, {}, {errors}, {}, {}, 0.0);
+        check(near(ext.ymax, 1.2e308), "3D limits: overflowing cap does not hide a finite box endpoint");
+
         Scatter3DPlot neg = p;
         neg.x = {-5.0, 1.0, 100.0};
         neg.y = {0.0, 1.0, 0.5};

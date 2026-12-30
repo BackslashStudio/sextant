@@ -24,6 +24,21 @@ namespace lt {
             auto f = Figure::create();
             auto a = f->add_subplot(1, 1, 1);
             const V x{1, 3}, h{2, 3};
+            {
+                auto wide = Figure::create();
+                auto ax = wide->add_subplot(1, 1, 1);
+                ax->bar(V{-1e308, 1e308}, h, {.width = 0.5f});
+                const auto resize = [&](float width) {
+                    auto opts = ax->bar_options(0);
+                    opts.width = width;
+                    ax->set_bar_options(0, opts);
+                    return snapshot(*wide).axes[0].snap2d()->bars[0].bar_width;
+                };
+                check(resize(0.25f) == 5e307, "bar: resizing does not reconstruct overflowing unit spacing");
+                check(resize(0.0f) == 0 && resize(0.5f) == 1e308, "bar: restore wide bars from zero width");
+                resize(1.0f);
+                check(resize(0.25f) == 5e307, "bar: recover a finite width after an unrepresentable one");
+            }
             a->set_color_cycle({Color::Black, Color::White});
             check(rejected([&] { a->bar(x, h, {.widths = {1}}); }) &&
                   rejected([&] { a->bar(x, h, {.colors = {red}}); }) &&

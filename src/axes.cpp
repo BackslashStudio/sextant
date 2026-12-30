@@ -309,8 +309,7 @@ using read_back::take_error_bars;
 
 // Data-space bar width: inter-bar spacing x the fractional opts.width.
 double bar_width_for(std::span<const double> x, const BarOptions& opts) {
-    const double spacing = x.size() > 1 ? std::abs(x[1] - x[0]) : 1.0;
-    return spacing * static_cast<double>(opts.width);
+    return resolved_bar_width(x, opts.width);
 }
 
 // One axis' set_*scale(). Validates what the scale reads and drops set limits
@@ -2043,11 +2042,12 @@ void Axes::Impl::set_bar_options(std::size_t i, BarOptions o, const char* who) {
     auto bottom = read_back::take_bottom(std::exchange(o.bottom, {}), p.centers.size(), who);
     warn_math(mathtext, who, o.name);
     if (o.width != p.opts.width) {
-        BarOptions unit_width;
-        unit_width.width = 1.0f;
-        const double unit = p.opts.width > 0.0f ? p.bar_width / static_cast<double>(p.opts.width)
-                                                : bar_width_for(p.centers.get(), unit_width);
-        p.bar_width = unit * static_cast<double>(o.width);
+        // Keep histogram and panel widths proportional without reconstructing
+        // a unit spacing that may overflow. Otherwise resolve directly anew.
+        if (p.opts.width > 0.0f && std::isfinite(p.bar_width))
+            p.bar_width *= static_cast<double>(o.width) / p.opts.width;
+        else
+            p.bar_width = bar_width_for(p.centers.get(), o);
     }
     // A read/modify/write of style alone must not invalidate pending data
     // edits, even when both copies of a column contain the same gap.

@@ -79,7 +79,7 @@ namespace sextant {
     // show it with the usual padding.
     inline void widen_for_origin(const std::optional<double>& pin, bool limits_auto,
                                  double& lo, double& hi) {
-        if (!limits_auto || !pin) return;
+        if (!limits_auto || !pin || !std::isfinite(*pin)) return;
         lo = std::min(lo, *pin);
         hi = std::max(hi, *pin);
     }

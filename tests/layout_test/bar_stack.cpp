@@ -63,6 +63,19 @@ namespace lt {
                       "bar_stack: a bottom, one value for every bar, starts both sums");
             }
 
+            {
+                const double inf = std::numeric_limits<double>::infinity();
+                auto fig = Figure::create();
+                auto ax = fig->add_subplot(1, 1, 1);
+                ax->bar_stack(V{inf, 2, 6}, std::vector<V>{{0, 2, -2}, {0, inf, -inf}, {0, 3, -3}}, {.width = 0.5f});
+                const auto layers = layers_of(*fig);
+                check(std::isnan(layers[1].tip_at(2)) && layers[2].bottom.get() == V{0, 2, -2} && layers[2].bar_width == 2
+                      && ax->ylim().lo == -5.5 && ax->ylim().hi == 5.5,
+                      "bar_stack: infinite centres and heights do not poison spacing or either sum");
+                check(resolved_bar_width(V{-1e308, 1e308}, 0.5) == 1e308,
+                      "bars: fractional width fits even when centre spacing overflows");
+            }
+
             // Read back as given: the layers, and the bottom only when one came.
             {
                 auto fig = Figure::create();
