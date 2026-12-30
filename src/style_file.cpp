@@ -641,6 +641,75 @@ void look_read(Obj& o, const D& cur, AxesEdit& e) {
     if (const Node* p = o.at("plots")) plots_read(*p, cur, -1, e.plot_styles, o.is, o.sub("plots"));
 }
 
+Node secondary_node(const detail::SecondaryData& edge, bool state) {
+    Node m = Node::make_map();
+    put(m, "visible", edge.visible);
+    put_section(m, "style", edge.style);
+    if (state) {
+        put(m, "title", edge.title);
+        put(m, "tick_format", edge.format);
+        put(m, "tick_count", edge.count);
+        m.add("ticks", ticks_node(edge.ticks));
+    }
+    return m;
+}
+
+void secondary_read(Obj& parent, const char* key, const detail::SecondaryData* edge, AxesEdit& e) {
+    const Node* node = parent.at(key);
+    if (!node || node->kind == Node::Kind::Null) return;
+    Obj o(*node, parent.is, parent.sub(key));
+    if (!o.ok) return;
+    if (!edge) { o.is.add(o.path + ": this axes has no such secondary axis; skipped"); return; }
+    SecondaryEdit edit(*edge);
+    o.set("visible", edit.visible);
+    o.set("title", edit.title);
+    format_read(o, "tick_format", edit.format);
+    o.set("tick_count", edit.count);
+    if (edit.count && *edit.count < 1) {
+        o.is.add(o.sub("tick_count") + ": expected a positive count");
+        edit.count.reset();
+    }
+    if (const Node* n = o.at("ticks")) edit.ticks = ticks_read(*n, o.is, o.sub("ticks"));
+    if (const Node* n = o.at("style"); n && n->kind != Node::Kind::Null) {
+        SecondaryAxisStyle fresh;
+        auto seed = [&](std::string_view name, auto& value, const auto& current) {
+            if (const auto* field = n->find(name)) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>, Spine>) {
+                    if (!field->is_map() || field->find("color")) value.color = current.color;
+                    if (!field->is_map() || field->find("on")) value.on = current.on;
+                } else value = current;
+            }
+        };
+        describe(seed, fresh, edge->style);
+        read_opts(*n, fresh, o.is, o.sub("style"));
+        auto finite = [](Color c) {
+            return std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b) && std::isfinite(c.a);
+        };
+        auto validate = [&](std::string_view name, auto& v, const auto& current) {
+            using T = std::remove_cvref_t<decltype(v)>;
+            bool valid = true;
+            if constexpr (std::is_same_v<T, float>)
+                valid = std::isfinite(v) && (name == "tick_rotation" || (name.ends_with("fontsize") ? v > 0 : v >= 0));
+            if constexpr (std::is_same_v<T, std::optional<float>>) valid = !v || (std::isfinite(*v) && *v >= 0);
+            if constexpr (std::is_same_v<T, Color>) valid = finite(v);
+            if constexpr (std::is_same_v<T, Spine>) {
+                if (v.color && !finite(*v.color)) {
+                    o.is.add(join(join(o.sub("style"), name), "color") + ": expected a finite colour");
+                    v.color = current.color;
+                }
+            }
+            if (!valid) {
+                o.is.add(join(o.sub("style"), name) + ": invalid secondary axis appearance");
+                v = current;
+            }
+        };
+        describe(validate, fresh, edge->style);
+        if (n->is_map()) edit.style = std::move(fresh);
+    }
+    o.finish();
+    if (!edit.empty()) e.secondary.push_back(std::move(edit));
+}
+
 // `layer`: 0 an axes, kLayerTwinX / kLayerTwinY a twin (its shared axis is the host's).
 template <class D>
 Node axes2d_node(const D& d, bool state, int layer) {
@@ -661,7 +730,11 @@ Node axes2d_node(const D& d, bool state, int layer) {
     if (y) m.add("yscale", scale_node(d.yscale));
     if (x) put(m, "xtick_format", d.xtick_format);
     if (y) put(m, "ytick_format", d.ytick_format);
-    if (host) m.add("aspect", aspect_node(d.aspect));
+    if (host) {
+        m.add("aspect", aspect_node(d.aspect));
+        if (const auto* edge = d.secondary_at(true)) m.add("secondary_x", secondary_node(*edge, state));
+        if (const auto* edge = d.secondary_at(false)) m.add("secondary_y", secondary_node(*edge, state));
+    }
     // A twin's too: whole off keeps the host's spine, its own axis off does not.
     put(m, "axis_on", d.axis_on);
     if (x) put(m, "xaxis_on", d.xaxis_on);
@@ -686,6 +759,8 @@ void axes2d_read(Obj& o, const D& cur, AxesEdit& e) {
     format_read(o, "xtick_format", e.xtick_format);
     format_read(o, "ytick_format", e.ytick_format);
     if (const Node* n = o.at("aspect")) aspect_read(*n, e.aspect, o.is, o.sub("aspect"));
+    secondary_read(o, "secondary_x", cur.secondary_at(true), e);
+    secondary_read(o, "secondary_y", cur.secondary_at(false), e);
     o.set("axis_on", e.axis_on);
     o.set("xaxis_on", e.xaxis_on);
     o.set("yaxis_on", e.yaxis_on);
@@ -1425,6 +1500,24 @@ struct Figure::Impl::StyleFile {
         for (const auto& [key, e] : fe.per_axes) {
             if (AxesImpl* a = d.find_slot_impl(key)) a->apply_shared_edit(e);
             if (PolarImpl* p = d.find_slot_polar(key)) apply_polar_edit(*p, e);
+        }
+        // Stamp only after applying all entries. Repeated cells in one import
+        // share the same source stamps; the last write to each field wins.
+        for (const auto& [key, e] : fe.per_axes) {
+            if (e.secondary.empty()) continue;
+            if (AxesImpl* a = d.find_slot_impl(key)) {
+                for (const auto& s : e.secondary) {
+                    auto* edge = a->secondary_at(s.x);
+                    if (!edge || edge->id != s.id) continue;
+                    auto& stamps = edge->stamps;
+                    if (s.title) stamps.title = edge->layout_stamp;
+                    if (s.format) stamps.format = edge->layout_stamp;
+                    if (s.visible) stamps.visible = edge->layout_stamp;
+                    if (s.count) stamps.count = edge->layout_stamp;
+                    if (s.ticks) stamps.ticks = edge->layout_stamp;
+                    if (s.style) stamps.style = edge->layout_stamp;
+                }
+            }
         }
         for (const auto& [idx, e] : fe.per_axes3d)
             if (Axes3DImpl* a = d.find_slot_impl3d(idx)) apply_axes3d_edit(*a, e);

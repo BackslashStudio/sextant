@@ -14,6 +14,14 @@ namespace sextant {
         // The label was made here, not given: a tick format (set_xtick_format())
         // replaces it.
         bool auto_label = false;
+
+        void set_position(double pos) {
+            value = pos;
+            if (!auto_label) return;
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%g", pos);
+            label = buf;
+        }
     };
 
     // Explicit ticks from caller positions; a position without a label gets "%g"
@@ -26,9 +34,8 @@ namespace sextant {
             if (i < labels.size()) {
                 ticks.push_back({pos[i], std::move(labels[i])});
             } else {
-                char buf[32];
-                std::snprintf(buf, sizeof(buf), "%g", pos[i]);
-                ticks.push_back({pos[i], buf, true});
+                ticks.push_back({pos[i], {}, true});
+                ticks.back().set_position(pos[i]);
             }
         }
         return ticks;

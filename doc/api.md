@@ -1377,6 +1377,17 @@ for a secondary axis, throws `std::invalid_argument`.
   rotation and colour channels must be finite. Widths and lengths must be
   nonnegative, and font sizes must be positive.
 
+The host's Cosmetic panel has a section for each attached edge. You can edit
+visibility, title, appearance, tick count, format and explicit ticks there.
+These edits support undo and redo. Removing an edge and adding another in its
+place does not transfer pending edits or undo history to the new handle.
+
+Style files use `secondary_x` and `secondary_y` under the host axes. **Style**
+saves `visible` and `style` (including label rotation). **State** also saves
+`title`, `tick_count`, `tick_format` and `ticks` in secondary units. Neither
+stores or changes the conversion or secondary scale. Import matches existing
+edges only and reports missing ones rather than creating them.
+
 Repeating the call updates only the conversion on the same shared handle. `remove()` returns `true` once.
 Removing the host, destroying it or calling its `cla()` also detaches the handle:
 `attached()` becomes false, `transform()` stays readable, and `remove()` returns

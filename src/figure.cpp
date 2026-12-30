@@ -257,15 +257,16 @@ void Figure::Impl::apply_figure_level(const FigureEdits& e) {
                        &legend, &texts, &shared_titles, &images);
 }
 
-void Figure::Impl::apply_edits_and_publish() {
-    const auto apply_layout = [&](const FigureEdits& f) {
-        for (const auto& [id, e] : f.cells) {
-            if (id <= 0) continue;
-            if (auto* a = find_slot_impl(id)) apply_cell_edit(*a, e);
-            else if (auto* a3 = find_slot_impl3d(id)) apply_cell_edit(*a3, e);
-        }
-        apply_figure_level(f);
-    };
+void Figure::Impl::apply_layout(const FigureEdits& f) {
+    for (const auto& [id, e] : f.cells) {
+        if (id <= 0) continue;
+        if (auto* a = find_slot_impl(id)) apply_cell_edit(*a, e);
+        else if (auto* a3 = find_slot_impl3d(id)) apply_cell_edit(*a3, e);
+    }
+    apply_figure_level(f);
+}
+
+void Figure::Impl::replay_journal() {
     // Journal first: those ops were applied on the render thread before
     // anything still pending, and order matters for structural ops.
     if (auto journal = edit_box.take_journal()) {
@@ -320,7 +321,10 @@ void Figure::Impl::apply_edits_and_publish() {
         apply_layout(journal->figure);
         fold_ratios(journal->col_ratios, journal->row_ratios);
     }
+}
 
+void Figure::Impl::apply_edits_and_publish() {
+    replay_journal();
     if (auto edits = edit_box.load_and_clear()) {
         for (const auto& [idx, e] : edits->per_axes) {
             if (Axes::Impl* d2 = find_slot_impl(idx)) d2->apply_shared_edit(e);
@@ -451,6 +455,27 @@ void Figure::Impl::ensure_host_snapshot() {
             const auto s = slots[i].address();
             const auto& old = snap->axes[i].slot;
             if (s.cell_id != old.cell_id || s.twin_x != old.twin_x || s.twin_y != old.twin_y) break;
+            // A removed or replaced edge invalidates the host's drawn controls
+            // even when the cell and its twins are unchanged.
+            if (const Axes* a = slots[i].as2d()) {
+                const auto* drawn = snap->axes[i].snap2d();
+                const auto changed = [&](bool x) {
+                    const auto* now = a->d->secondary_at(x);
+                    const auto* prev = drawn ? drawn->secondary_at(x) : nullptr;
+                    return now && prev ? now->id != prev->id : now != prev;
+                };
+                if (!drawn) break;
+                if (changed(true) || changed(false)) {
+                    // Keep drawn edits on surviving identities. A full publish
+                    // here would drain pending edits before inverse capture.
+                    if (!moved) moved = std::make_shared<FigureSnapshot>(*snap);
+                    auto& edges = moved->axes[i].snap2d()->secondary;
+                    edges.clear();
+                    for (bool x : {true, false})
+                        if (const auto* now = a->d->secondary_at(x))
+                            edges.push_back(changed(x) ? *now : *drawn->secondary_at(x));
+                }
+            }
             // Until journal replay, the snapshot (not the live axes) owns
             // panel changes. Only replace fields explicitly set since then.
             const bool rect = s.cell_stamps.rect != old.cell_stamps.rect;
@@ -692,6 +717,40 @@ std::vector<ObjectId> detail::CellAccess::indicator_ids(const Axes& a) {
     std::vector<ObjectId> ids;
     for (const auto& indicator : a.d->indicators) ids.push_back(indicator.id);
     return ids;
+}
+
+static Range sampling_limits(const Axes& a, bool x, const auto& impl, const auto* figure) {
+    // xlim()/ylim() deliberately report the limits before Datalim widens
+    // them. Sample the current frame, before attaching the new decoration.
+    if (impl.aspect.datalim()) {
+        if (figure) {
+            const auto& d = *figure;
+            const auto snap = d.build_figure_snapshot();
+            const auto screen = d.on_screen_measure();
+            int w = screen ? d.window_state.plot.live_plot_w.load() : 0;
+            int h = screen ? d.window_state.plot.live_plot_h.load() : 0;
+            d.default_size(w, h);
+            const auto layout = compute_figure_layout(snap, measure_figure(snap, screen.get()), w, h);
+            for (const auto& cell : layout.cells) {
+                if (cell.slot.cell_id != impl.cell_id) continue;
+                const auto& t = cell.tr;
+                return x ? Range{t.xmin, t.xmax} : Range{t.ymin, t.ymax};
+            }
+        }
+    }
+    return x ? a.xlim() : a.ylim();
+}
+
+std::tuple<Range, Scale, ScaleOptions> detail::CellAccess::sampling_view(const Axes& a, bool x, bool limits) {
+    // A conversion is frozen once. Fold in already drawn navigation and
+    // scale edits using refresh's setter-stamp rules before taking that view.
+    const auto fig = a.d->figure.lock();
+    auto* d = fig ? fig->d.get() : nullptr;
+    // Leave pending edits for the panel frame that captures their undo.
+    if (d) d->replay_journal();
+    const auto& s = x ? a.d->xscale : a.d->yscale;
+    const Range domain = limits ? sampling_limits(a, x, *a.d, d) : Range{};
+    return {domain, s.kind, ScaleOptions{s.base, s.linthresh, s.linscale}};
 }
 
 bool detail::CellAccess::attached(const Axes& a) { return !a.d->cell().figure.expired(); }
@@ -1252,7 +1311,25 @@ void detail::CellAccess::replay_clear(T& a) {
     auto& before = legend_cell(a);
     const auto stamp = before.style_stamps.legend;
     const FigureLegend saved{before.legend_enabled, before.legend_opts, before.legend_reverse};
-    a.cla();
+    if constexpr (std::is_same_v<T, Axes>) {
+        // The edge handles point at these slots in the stable Impl. Hide them
+        // from cla() during artist replay, not during a user-requested clear.
+        auto x = std::move(a.d->secondary_x);
+        auto y = std::move(a.d->secondary_y);
+        const auto restore = [&] {
+            a.d->secondary_x = std::move(x);
+            a.d->secondary_y = std::move(y);
+        };
+        try {
+            a.cla();
+        } catch (...) {
+            restore();
+            throw;
+        }
+        restore();
+    } else {
+        a.cla();
+    }
     auto& after = legend_cell(a);
     after.legend_enabled = saved.enabled;
     after.legend_opts = saved.opts;

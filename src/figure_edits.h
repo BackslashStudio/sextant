@@ -459,6 +459,44 @@ void apply_limit_edits(T& dst, const E& e, E* inv = nullptr) {
             {e.zlim_auto, e.zmin, e.zmax}, e.lim_seen.z, scale_reset(e, 2), &E::zlim_auto, &E::zmin, &E::zmax);
 }
 
+// Capture identity and setter stamps at the source, including for undo. A
+// replacement on the same edge must never inherit an old handle's edits.
+struct SecondaryEdit {
+    explicit SecondaryEdit(const detail::SecondaryData& d) : id(d.id), x(d.x), seen(d.stamps) {}
+    unsigned long long id;
+    bool x;
+    detail::SecondaryStamps seen;
+    std::optional<std::string> title, format;
+    std::optional<bool> visible;
+    std::optional<int> count;
+    std::optional<std::vector<Tick>> ticks;
+    std::optional<SecondaryAxisStyle> style;
+
+    bool empty() const { return !title && !format && !visible && !count && !ticks && !style; }
+};
+
+inline void merge_secondary(std::vector<SecondaryEdit>& edits, const SecondaryEdit& src, bool undo = false) {
+    if (src.empty()) return;
+    for (auto& dst : edits) {
+        if (dst.id != src.id) continue;
+        auto merge = [&](auto field, auto stamp) {
+            if (!(src.*field)) return;
+            if (dst.*field && (undo || dst.seen.*stamp > src.seen.*stamp)) return;
+            dst.*field = src.*field;
+            dst.seen.*stamp = src.seen.*stamp;
+        };
+        using S = detail::SecondaryStamps;
+        merge(&SecondaryEdit::title, &S::title);
+        merge(&SecondaryEdit::format, &S::format);
+        merge(&SecondaryEdit::visible, &S::visible);
+        merge(&SecondaryEdit::count, &S::count);
+        merge(&SecondaryEdit::ticks, &S::ticks);
+        merge(&SecondaryEdit::style, &S::style);
+        return;
+    }
+    edits.push_back(src);
+}
+
 // One axes slot's pending panel edits; absent = untouched. For the tick
 // overrides, an empty inner vector means "revert to auto ticks".
 struct AxesEdit {
@@ -489,6 +527,7 @@ struct AxesEdit {
     std::optional<PolarView>  polar_view;
     std::optional<PolarStyle> polar_style;
     PolarStamps polar_seen = PolarStamps::any();
+    std::vector<SecondaryEdit> secondary;
     std::optional<AxesStyle> axes_style; // Whole style, including spines, for this layer.
 
     // Whole options structs; the panel republishes its local copy on change.
@@ -673,7 +712,7 @@ inline bool is_navigation_only(const FigureEdits& f) {
     for (const auto& [idx, e] : f.per_axes) {
         if (e.title || e.xtitle || e.ytitle || e.grid_enabled || e.axes_style || e.grid_opts
             || e.xscale || e.yscale || e.xtick_format || e.ytick_format || e.aspect || e.axis_on
-            || e.xaxis_on || e.yaxis_on
+            || e.xaxis_on || e.yaxis_on || !e.secondary.empty()
             || e.legend_enabled || e.legend_opts || e.colorbar_opts
             || !e.plot_ops.empty() || !e.plot_styles.empty())
             return false;
@@ -2060,6 +2099,23 @@ void apply_style_edits(T& dst, const E& e, E* inv = nullptr, ScaleLimits sl = Sc
     if constexpr (requires { dst.ztick_format; e.ztick_format; })
         if (have.zticks <= seen.zticks) put(dst.ztick_format, e.ztick_format, undo(&E::ztick_format));
     // 2D only.
+    if constexpr (requires { dst.secondary_at(true); e.secondary; }) {
+        for (const auto& s : e.secondary) {
+            auto* d = dst.secondary_at(s.x);
+            if (!d || d->id != s.id) continue;
+            SecondaryEdit old(*d);
+            const auto& h = d->stamps;
+            if (h.title == s.seen.title) put(d->title, s.title, &old.title);
+            if (h.visible == s.seen.visible) put(d->visible, s.visible, &old.visible);
+            if (h.format == s.seen.format) put(d->format, s.format, &old.format);
+            if (h.count == s.seen.count) put(d->count, s.count, &old.count);
+            if (h.ticks == s.seen.ticks) ticks(d->ticks, s.ticks, &old.ticks);
+            if (h.style == s.seen.style) put(d->style, s.style, &old.style);
+            if (old.empty()) continue;
+            d->layout_stamp = next_snapshot_generation();
+            if (inv) inv->secondary.push_back(std::move(old));
+        }
+    }
     if constexpr (requires { dst.axis_on; e.axis_on; }) {
         // Both shared (a share id or group on each): no axis left to widen.
         if (e.aspect && have.aspect <= seen.aspect && !(e.aspect->datalim() && dst.xshare && dst.yshare))
@@ -2329,6 +2385,7 @@ void merge_style_edits(E& dst, const E& src) {
         d_seen = s_seen;
     });
     if constexpr (requires { src.polar_seen; }) {
+        for (const auto& edge : src.secondary) merge_secondary(dst.secondary, edge);
         take_latest(dst.polar_view, src.polar_view, dst.polar_seen.view, src.polar_seen.view);
         take_latest(dst.polar_style, src.polar_style, dst.polar_seen.style, src.polar_seen.style);
     }
@@ -2407,7 +2464,7 @@ bool style_edits_empty(const E& e) {
         empty = empty && (... && !(e.*fields));
     });
     if constexpr (requires { e.polar_seen; })
-        empty = empty && !e.polar_view && !e.polar_style;
+        empty = empty && !e.polar_view && !e.polar_style && e.secondary.empty();
     if constexpr (requires { e.box_style; })
         empty = empty && e.planes.empty()
                 && e.bars3d.empty() && e.surfaces.empty() && e.scatter3d.empty()
@@ -2616,6 +2673,7 @@ void compose_axes_inverse(E& older, const E& newer) {
         keep_older(older.axis_on, newer.axis_on);
         keep_older(older.polar_view, newer.polar_view);
         keep_older(older.polar_style, newer.polar_style);
+        for (const auto& edge : newer.secondary) merge_secondary(older.secondary, edge, true);
     }
     if constexpr (requires { older.xaxis_on; }) {
         keep_older(older.xaxis_on, newer.xaxis_on);

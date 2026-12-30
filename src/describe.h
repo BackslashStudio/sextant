@@ -138,6 +138,10 @@ namespace sextant {
     SEXTANT_DESCRIBE(GridOptions, F(color) F(linestyle) F(linewidth) F(minor) F(minor_color))
     SEXTANT_DESCRIBE(Spine, F(on) F(color))
     SEXTANT_DESCRIBE(Spines, F(bottom) F(left) F(top) F(right))
+    SEXTANT_DESCRIBE(SecondaryAxisStyle,
+                     F(spine) F(spine_linewidth) F(show_ticks) F(show_tick_labels) F(minor_ticks)
+                     F(tick_color) F(tick_length) F(tick_linewidth) F(minor_tick_length)
+                     F(label_color) F(label_fontsize) F(tick_rotation) F(title_color) F(title_fontsize) F(font_path))
     SEXTANT_DESCRIBE(AxesStyle,
                      F(background) F(spine_color) F(spine_linewidth) F(spines)
                      F(xaxis_y) F(xaxis_z) F(yaxis_x) F(yaxis_z) F(zaxis_x)

@@ -248,6 +248,8 @@ struct Figure::Impl {
 
     // The figure-level fields of a drained or journaled edit, onto Figure::Impl.
     void apply_figure_level(const FigureEdits& e);
+    void apply_layout(const FigureEdits& f);
+    void replay_journal();
 
     // Caller thread: drain panel edits into live Axes::Impl, then publish a
     // fresh snapshot.

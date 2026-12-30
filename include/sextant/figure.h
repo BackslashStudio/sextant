@@ -231,6 +231,7 @@ namespace sextant {
         // Graph access for inset creation and adapter registry cleanup.
         struct CellAccess {
             static bool attached(const Axes&);
+            static std::tuple<Range, Scale, ScaleOptions> sampling_view(const Axes&, bool x, bool limits);
             using TextOrder = std::tuple<ObjectId, int, unsigned long long>;
             static std::vector<TextOrder> text_orders(const Figure&);
             using ImageOrder = std::tuple<ObjectId, int, unsigned long long, FigureImageLayer>;

@@ -1306,7 +1306,13 @@ inline constexpr double kAutoScalePad = 0.05;
 
 namespace detail {
     // Caller and snapshot hold independent copies; no handle or host link crosses threads.
+    struct SecondaryStamps {
+        unsigned long long title = 0, visible = 0, ticks = 0, count = 0, format = 0, style = 0;
+    };
+
     struct SecondaryData {
+        unsigned long long id = next_snapshot_generation();
+        SecondaryStamps stamps;
         SecondaryData(AxisTransform t, bool horizontal, bool math)
             : transform(std::move(t)), x(horizontal), mathtext(math) {}
         AxisTransform transform;
@@ -1333,6 +1339,14 @@ namespace detail {
 // copied, plot data shared via CowVec. Built by Axes::Impl::build_snapshot().
 struct RenderSnapshot {
     std::vector<detail::SecondaryData> secondary;
+    const detail::SecondaryData* secondary_at(bool x) const {
+        for (const auto& edge : secondary) if (edge.x == x) return &edge;
+        return nullptr;
+    }
+    detail::SecondaryData* secondary_at(bool x) {
+        for (auto& edge : secondary) if (edge.x == x) return &edge;
+        return nullptr;
+    }
     std::vector<InsetIndicator> indicators;
     std::vector<LinePlot>     lines;
     std::vector<ScatterPlot>  scatters;

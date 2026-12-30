@@ -169,6 +169,9 @@ inline void stamp_figure_edits(FigureEdits& f, const FigureSnapshot& snap) {
         if (const RenderSnapshot* s = snap.find2d(idx)) {
             stamp_edit(e, *s);
             stamp_view(e, *s);
+            for (auto& edge : e.secondary)
+                if (const auto* current = s->secondary_at(edge.x); current && current->id == edge.id)
+                    edge.seen = current->stamps;
             if (const RenderSnapshotPolar* p = snap.findpolar(idx)) stamp_polar(e, *p);
         }
     for (auto& [idx, e] : f.per_axes3d)

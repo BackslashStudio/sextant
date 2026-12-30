@@ -961,8 +961,9 @@ if(SEXTANT_BUILD_TESTS)
         target_link_libraries(sextant_layout_test PRIVATE sextant::internal)
         sextant_warnings(sextant_layout_test)
         if(MSVC)
-            # Per-option visitor, YAML and panel checks exceed the COFF section limit in Debug.
+            # Per-option visitor, YAML, panel and read-back checks exceed the COFF section limit in Debug.
             set_property(SOURCE tests/layout_test/describe.cpp tests/layout_test/panel.cpp
+                         tests/layout_test/read_back.cpp
                          APPEND PROPERTY COMPILE_OPTIONS /bigobj)
         endif()
 

@@ -354,7 +354,7 @@ namespace lt {
         // Every group of both panels, listed explicitly so a new one without a
         // line here is noticed.
         const std::initializer_list<const char *> sections = {
-            "View", "Figure", "Axis", "Ticks", "Legend & colorbar",
+            "View", "Figure", "Axis", "Ticks", "Secondary X (top)", "Secondary Y (right)", "Legend & colorbar",
         };
 
         FigureSnapshot fs3;
@@ -377,8 +377,10 @@ namespace lt {
             std::printf("    3D: %d of %d cursor positions reported a conflict, first id %u\n",
                         s3.conflicts, s3.probes, static_cast<unsigned>(s3.first));
 
-        // The 2D panel through the same scan.
-        const auto fs2 = one_line_snapshot({0.0, 1.0, 2.0}, {0.0, 1.0, 4.0});
+        // The 2D panel through the same scan, including both secondary edges.
+        auto fs2 = one_line_snapshot({0.0, 1.0, 2.0}, {0.0, 1.0, 4.0});
+        for (bool x : {true, false})
+            fs2.axes[0].snap2d()->secondary.emplace_back(AxisTransform::affine(2, 1), x, true);
         const IdConflictScan s2 = scan_panel_for_id_conflicts(
             fs2, &draw_cosmetic_window, "Cosmetic", sections);
         check(s2.conflicts == 0, "2D panel: likewise");

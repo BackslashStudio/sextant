@@ -130,6 +130,10 @@ struct Axes::Impl {
     int layer = 0;
     std::shared_ptr<Axes> twin_x, twin_y;
     std::shared_ptr<SecondaryAxis> secondary_x, secondary_y;
+    detail::SecondaryData* secondary_at(bool x) const {
+        const auto& edge = x ? secondary_x : secondary_y;
+        return edge ? edge->data_.get() : nullptr;
+    }
     std::shared_ptr<SecondaryAxis> make_secondary(bool x, AxisTransform transform);
     void clear_secondary();
     Impl& cell() { return host ? *host : *this; }

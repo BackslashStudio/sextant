@@ -1,6 +1,7 @@
 #include "layout_test.h"
 #include "figure_impl.h"
 #include "render_frame.h"
+#include "style_file.h"
 #include <limits>
 #include <stdexcept>
 
@@ -27,6 +28,162 @@ namespace lt {
 
         CellLayout cell(Figure& fig) {
             return compute_figure_layout(snapshot(fig), 800, 500).cells.front();
+        }
+
+        void test_sampling_view() {
+            auto f = Figure::create();
+            auto host = f->add_subplot(1, 1, 1);
+            host->set_xlim(0, 10);
+            host->secondary_xaxis(AxisTransform::affine(1, 0));
+            auto& impl = detail::FigureAccess::impl(*f);
+            impl.apply_edits_and_publish();
+            const auto pan = [&] {
+                const auto snap = impl.snapshot_box.load();
+                const auto& view = *snap->axes.front().snap2d();
+                impl.edit_box.update(host->cell_id(), [&](AxesEdit& e) {
+                    e.lim_seen = view.limit_stamps;
+                    e.style_seen = view.style_stamps;
+                    e.xmin = 20; e.xmax = 30; e.xlim_auto = false;
+                    e.xscale = AxisScale{.kind = Scale::Log, .base = 2};
+                });
+                impl.host_frame();
+            };
+            pan();
+            SecondaryEdit title(impl.snapshot_box.load()->axes.front().snap2d()->secondary.front());
+            title.title = "next frame";
+            impl.edit_box.update(host->cell_id(), [&](AxesEdit& e) { merge_secondary(e.secondary, title); });
+            const auto [range, kind, options] = detail::CellAccess::sampling_view(*host, true, true);
+            check(range.lo == 20 && range.hi == 30 && kind == Scale::Log && options.base == 2,
+                  "secondary: frozen samples use the navigated limits and scale before refresh");
+            FigureEdits inverse;
+            const auto frame = impl.host_frame(&inverse);
+            check(!inverse.empty() && frame->axes.front().snap2d()->secondary.front().title == "next frame",
+                  "secondary: sampling leaves pending edits for panel undo capture");
+            pan();
+            host->set_xscale(Scale::Linear).set_xlim(-3, 5);
+            const auto newer = detail::CellAccess::sampling_view(*host, true, true);
+            check(std::get<0>(newer).lo == -3 && std::get<0>(newer).hi == 5 && std::get<1>(newer) == Scale::Linear,
+                  "secondary: sampling preserves newer caller limits and scale");
+        }
+
+        void test_controls() {
+            auto source = Figure::create();
+            auto a = source->add_subplot(1, 1, 1);
+            auto x = a->secondary_xaxis(AxisTransform::affine(123.4567, 10));
+            x->set_title("converted").set_tick_count(11).set_tick_format("%.2f")
+                .set_ticks(std::vector<double>{3, 7}, {"three"}).set_visible(false)
+                .set_style({.spine_linewidth = 3.0f, .minor_ticks = false, .tick_rotation = 25, .title_fontsize = 30});
+            a->secondary_yaxis(AxisTransform::reciprocal(10))->set_title("right");
+            auto style = source->style_yaml();
+            auto state = source->style_yaml(Figure::StyleDetail::State);
+            auto f = Figure::create();
+            auto host = f->add_subplot(1, 1, 1);
+            check(f->apply_style_yaml(state).size() == 2 && snapshot(*f).axes.front().snap2d()->secondary.empty()
+                      && state.find("123.4567") == std::string::npos,
+                  "secondary: missing edges reported, no conversion persisted or created");
+            auto top = host->secondary_xaxis(AxisTransform::table({1, 2}, {7, 3}));
+            top->set_scale(Scale::Log).set_title("local").set_tick_format("%.1f");
+            auto right = host->secondary_yaxis(AxisTransform::affine(5, 1));
+            const auto read = [&] { return snapshot(*f).axes.front().snap2d()->secondary.front(); };
+            check(f->apply_style_yaml(style).empty() && top->title() == "local" && !top->visible()
+                      && top->style().tick_rotation == 25 && top->style().spine_linewidth == 3
+                      && top->style().minor_ticks == false && read().format == "%.1f" && !read().ticks,
+                  "secondary: Style applies appearance but not title or tick settings");
+            check(f->apply_style_yaml(state).empty() && top->title() == "converted" && right->title() == "right"
+                      && read().count == 11 && read().format == "%.2f" && read().ticks->at(0).label == "three"
+                      && read().ticks->at(1).auto_label && read().scale.kind == Scale::Log
+                      && top->transform().forward(1.5) == 5 && !top->transform().forward(0)
+                      && right->transform().forward(2) == 11,
+                  "secondary: State restores both edges without changing scales or conversions");
+            auto moved = *read().ticks;
+            moved[0].set_position(4);
+            moved[1].set_position(8);
+            check(moved[0].label == "three" && moved[1].label == "8" && moved[1].auto_label,
+                  "secondary: moving a panel tick updates only automatic labels");
+            auto issues = f->apply_style_yaml("sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes\n"
+                "    secondary_x: {tick_count: 0, tick_format: '%s', style: {title_fontsize: -1, tick_length: .nan}}\n");
+            check(issues.size() == 4 && read().count == 11 && read().format == "%.2f"
+                      && top->style().title_fontsize == 30 && top->style().tick_length == 5,
+                  "secondary: unsafe YAML fields rejected independently");
+            issues = f->apply_style_yaml("sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes\n"
+                "    secondary_x: {title: first, style: {spine: {on: false, color: [.nan, 0, 0]}}}\n"
+                "  - cell: 1\n    kind: axes\n    secondary_x: {title: second}\n");
+            check(issues.size() == 1 && issues[0].find("spine.color") != std::string::npos
+                      && !top->style().spine.on && !top->style().spine.color && top->title() == "second",
+                  "secondary: last title wins and invalid colour leaves the spine switch intact");
+
+            auto& impl = detail::FigureAccess::impl(*f);
+            top->set_visible(true).set_title("old").set_ticks({}).set_style({});
+            impl.apply_edits_and_publish();
+            const auto shown = [&] { return impl.snapshot_box.load()->axes.front().snap2d()->secondary.front(); };
+            auto edit = snapshot_style_edits(state, *impl.snapshot_box.load()).edits;
+            impl.edit_box.push(edit);
+            FigureEdits undo;
+            impl.host_frame(&undo);
+            check(!shown().visible && shown().title == "converted" && shown().ticks && !is_navigation_only(undo),
+                  "secondary: window import patches the snapshot and invalidates layout");
+            auto redo = impl.apply_edits(undo);
+            check(shown().visible && shown().title == "old" && !shown().ticks && shown().style.tick_rotation == 0,
+                  "secondary: undo restores automatic ticks, title, visibility and look");
+            impl.apply_edits(redo);
+            top->set_title("program").set_tick_rotation(45);
+            impl.apply_edits_and_publish();
+            check(top->title() == "program" && top->style().tick_rotation == 45 && !top->visible() && read().ticks,
+                  "secondary: newer setters win over replay independently");
+            auto program = impl.apply_edits(undo);
+            check(shown().title == "old" && shown().style.tick_rotation == 0 && !program.empty(),
+                  "secondary: explicit undo restamps even after newer setters");
+            impl.apply_edits(program);
+            check(shown().title == "program" && shown().style.tick_rotation == 45,
+                  "secondary: explicit redo restores intervening caller settings");
+            impl.apply_edits(undo);
+            top->remove();
+            auto replacement = host->secondary_xaxis(AxisTransform::affine(3, 0));
+            replacement->set_title("replacement").set_visible(false);
+            check(impl.host_frame()->axes.front().snap2d()->secondary.front().title == "replacement",
+                  "secondary: host detects edge replacement before undo or refresh");
+            impl.apply_edits(redo);
+            impl.apply_edits_and_publish();
+            check(!top->attached() && top->title() == "program" && replacement->title() == "replacement"
+                      && !replacement->visible() && !read().ticks && replacement->transform().forward(1) == 3,
+                  "secondary: neither stale journal nor redo targets a replacement edge");
+
+            right->remove();
+            impl.host_frame();
+            SecondaryEdit queued(shown());
+            queued.title = "queued";
+            impl.edit_box.update(host->cell_id(), [&](AxesEdit& e) { merge_secondary(e.secondary, queued); });
+            host->secondary_yaxis(AxisTransform::affine(1, 0));
+            FigureEdits pending_undo;
+            impl.host_frame(&pending_undo);
+            check(shown().title == "queued" && !pending_undo.empty(),
+                  "secondary: attaching the opposite edge preserves pending inverse capture");
+            impl.apply_edits(pending_undo);
+            check(shown().title == "replacement", "secondary: undo survives edge insertion");
+            FigureEdits gesture;
+            for (const char* text : {"a", "ab"}) {
+                SecondaryEdit change(shown());
+                change.title = text;
+                impl.edit_box.update(host->cell_id(), [&](AxesEdit& e) { merge_secondary(e.secondary, change); });
+                FigureEdits frame;
+                impl.host_frame(&frame);
+                compose_inverse(gesture, frame);
+            }
+            check(shown().title == "ab" && !is_navigation_only(gesture),
+                  "secondary: title-only edits update the snapshot and invalidate layout");
+            impl.apply_edits(gesture);
+            impl.apply_edits_and_publish();
+            check(replacement->title() == "replacement", "secondary: gesture undo keeps the first title on replay");
+            SecondaryEdit pending(shown());
+            pending.title = "stale";
+            pending.visible = true;
+            impl.edit_box.update(host->cell_id(), [&](AxesEdit& e) { merge_secondary(e.secondary, pending); });
+            impl.host_frame();
+            f->apply_style_yaml("sextant_style: 1\naxes:\n  - cell: 1\n    kind: axes\n"
+                                "    secondary_x: {title: imported}\n");
+            impl.apply_edits_and_publish();
+            check(replacement->title() == "imported" && replacement->visible(),
+                  "secondary: caller import supersedes only the journal fields it writes");
         }
 
         void test_ticks() {
@@ -447,6 +604,8 @@ namespace lt {
     void test_secondary_axis() {
         test_transforms();
         test_ticks();
+        test_controls();
+        test_sampling_view();
         test_domains();
         test_shared_aspect();
         test_decoration();

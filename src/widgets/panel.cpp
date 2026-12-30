@@ -443,8 +443,11 @@ bool draw_tick_table(const char* table_id, std::vector<Tick>& scratch) {
             ImGui::PushID(i);
             ImGui::TableNextColumn();
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::InputDouble("##pos", &scratch[i].value, 0.0, 0.0, "%.4g"))
+            double pos = scratch[i].value;
+            if (ImGui::InputDouble("##pos", &pos, 0.0, 0.0, "%.4g") && std::isfinite(pos)) {
+                scratch[i].set_position(pos);
                 changed = true;
+            }
 
             ImGui::TableNextColumn();
             char lbuf[64];
@@ -468,11 +471,81 @@ bool draw_tick_table(const char* table_id, std::vector<Tick>& scratch) {
         changed = true;
     }
     ImGui::PushID(table_id);
-    if (ImGui::SmallButton("+ tick")) { scratch.push_back({0.0, ""}); changed = true; }
+    if (ImGui::SmallButton("+ tick")) { scratch.push_back({0.0, "0", true}); changed = true; }
     ImGui::SameLine();
     if (ImGui::SmallButton("Clear (auto)") && !scratch.empty()) { scratch.clear(); changed = true; }
     ImGui::PopID();
     return changed;
+}
+
+void draw_secondary(const detail::SecondaryData& edge, const AxesStyle& host,
+                    CosmeticState::SecondaryFields& fields, FigureEditBox& box, int idx) {
+    if (!section(edge.x ? "Secondary X (top)" : "Secondary Y (right)")) return;
+    ImGui::PushID(static_cast<int>(edge.id));
+    SecondaryEdit edit(edge);
+    auto look = edge.style;
+    bool changed = false;
+    if (begin_field_table("fields")) {
+        field_row("Visible");
+        bool visible = edge.visible;
+        if (ImGui::Checkbox("##visible", &visible)) edit.visible = visible;
+        field_row("Title");
+        auto title = edge.title;
+        if (text_field("##title", title, fields.title, sizeof(fields.title))) edit.title = title;
+        field_row("Font");
+        changed |= font_combo("##font", look.font_path);
+        field_row("Format");
+        auto fmt = edge.format;
+        const bool bad = ImGui::GetActiveID() == ImGui::GetID("##format") && fields.format[0]
+                         && !tick_format_ok(fields.format);
+        if (bad) ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.55f, 0.15f, 0.15f, 1.0f));
+        if (text_field("##format", fmt, fields.format, sizeof(fields.format)) && (fmt.empty() || tick_format_ok(fmt)))
+            edit.format = fmt;
+        if (bad) ImGui::PopStyleColor();
+        field_row("Tick count");
+        int count = edge.count;
+        if (ImGui::InputInt("##count", &count) && count > 0) edit.count = count;
+        field_row("Rotation");
+        changed |= drag_float("##rotation", &look.tick_rotation, -360, 360, 1, "%.1f deg");
+        field_row("Minor ticks");
+        changed |= auto_on_off_combo("##minor", look.minor_ticks);
+        end_field_table();
+    }
+    if (begin_field_table("look", 2)) {
+        field_row("Title");
+        changed |= color_swatch("##titlecol", look.title_color);
+        field_next("Size");
+        changed |= drag_float("##titlesize", &look.title_fontsize, 1, 96, 0.2f, "%.1f px");
+        field_row("Spine");
+        changed |= ImGui::Checkbox("##on", &look.spine.on);
+        field_next("Color");
+        const auto& spine = edge.x ? host.spines.top : host.spines.right;
+        changed |= override_color("##spine", look.spine.color, spine.color.value_or(host.spine_color), "the host");
+        field_row("Width");
+        changed |= override_float("##width", look.spine_linewidth, host.spine_linewidth, 0, 10, 0.05f, "%.2f px", "the host");
+        field_next("Ticks");
+        changed |= ImGui::Checkbox("##ticks", &look.show_ticks);
+        field_row("Mark");
+        changed |= color_swatch("##mark", look.tick_color);
+        field_next("Width");
+        changed |= drag_float("##markwidth", &look.tick_linewidth, 0, 10, 0.05f, "%.2f px");
+        field_row("Length");
+        changed |= drag_float("##length", &look.tick_length, 0, 50, 0.1f, "%.1f px");
+        field_next("Minor");
+        changed |= drag_float("##minorlen", &look.minor_tick_length, 0, 50, 0.1f, "%.1f px");
+        field_row("Labels");
+        changed |= ImGui::Checkbox("##labels", &look.show_tick_labels);
+        field_next("Color");
+        changed |= color_swatch("##labelcol", look.label_color);
+        field_row("Size");
+        changed |= drag_float("##labelsize", &look.label_fontsize, 1, 96, 0.2f, "%.1f px");
+        end_field_table();
+    }
+    if (changed) edit.style = std::move(look);
+    auto ticks = edge.ticks.value_or(std::vector<Tick>{});
+    if (draw_tick_table("positions", ticks)) edit.ticks = std::move(ticks);
+    if (!edit.empty()) box.update(idx, [&](AxesEdit& e) { merge_secondary(e.secondary, edit); });
+    ImGui::PopID();
 }
 
 // Figure title controls shared by the 2D and 3D panels.
@@ -2164,6 +2237,11 @@ void draw_cosmetic_panel(FigureContext& ctx, CosmeticState& cosmetic) {
             }
         }
     }
+
+    // Secondary axes belong to the host, never to its twins.
+    if (host && cur2d)
+        for (const auto& edge : cur2d->secondary)
+            draw_secondary(edge, cur2d->axes_style, edge.x ? cosmetic.secondary_x : cosmetic.secondary_y, edit_box, idx);
 
     // ==== Legend & colorbar ===============================================
     // Shared with the 3D panel; the cell's, so the host's (every layer's bars).

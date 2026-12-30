@@ -188,12 +188,14 @@ SecondaryAxis& SecondaryAxis::set_ticks(std::span<const double> pos, std::vector
     for (const auto& label : labels) warn_math(data_->mathtext, "SecondaryAxis::set_ticks", label);
     if (pos.empty()) data_->ticks.reset();
     else data_->ticks = make_tick_override(pos, std::move(labels));
+    data_->stamps.ticks = next_snapshot_generation();
     return changed();
 }
 
 SecondaryAxis& SecondaryAxis::set_tick_count(int count) {
     if (count < 1) throw std::invalid_argument("SecondaryAxis::set_tick_count: count must be positive");
     data_->count = count;
+    data_->stamps.count = next_snapshot_generation();
     return changed();
 }
 
@@ -202,18 +204,21 @@ SecondaryAxis& SecondaryAxis::set_tick_format(std::string_view fmt) {
         throw std::invalid_argument("SecondaryAxis::set_tick_format: expected one floating-point conversion");
     warn_math(data_->mathtext, "SecondaryAxis::set_tick_format", fmt);
     data_->format = fmt;
+    data_->stamps.format = next_snapshot_generation();
     return changed();
 }
 
 SecondaryAxis& SecondaryAxis::set_tick_rotation(float degrees) {
     if (!std::isfinite(degrees)) throw std::invalid_argument("SecondaryAxis: tick rotation must be finite");
     data_->style.tick_rotation = degrees;
+    data_->stamps.style = next_snapshot_generation();
     return changed();
 }
 
 SecondaryAxis& SecondaryAxis::set_title(std::string_view text) {
     warn_math(data_->mathtext, "SecondaryAxis::set_title", text);
     data_->title = text;
+    data_->stamps.title = next_snapshot_generation();
     return changed();
 }
 
@@ -228,11 +233,13 @@ SecondaryAxis& SecondaryAxis::set_style(SecondaryAxisStyle style) {
         if (!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b) || !std::isfinite(c.a))
             throw std::invalid_argument("SecondaryAxis: colours must be finite");
     data_->style = std::move(style);
+    data_->stamps.style = next_snapshot_generation();
     return changed();
 }
 
 SecondaryAxis& SecondaryAxis::set_visible(bool on) {
     data_->visible = on;
+    data_->stamps.visible = next_snapshot_generation();
     return changed();
 }
 

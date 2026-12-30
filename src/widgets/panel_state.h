@@ -235,6 +235,9 @@ namespace sextant {
         // the check refuses stays in its buffer, marked bad, and is not sent.
         AxisScale xscale_local, yscale_local, zscale_local;
         char xfmt_buf[64]{}, yfmt_buf[64]{}, zfmt_buf[64]{};
+        struct SecondaryFields {
+            char title[512]{}, format[64]{};
+        } secondary_x, secondary_y;
         bool xfmt_bad = false, yfmt_bad = false, zfmt_bad = false;
 
         // 2D: Axes::set_aspect() as edited, and the Aspect combo's choice
