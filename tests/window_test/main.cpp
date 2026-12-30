@@ -4301,6 +4301,109 @@ static void test_volume() {
     }
 }
 
+// Live keys across a twin and a plane, then three independently navigable conversions.
+[[maybe_unused]] static void test_figure_decorations() {
+    using sextant::AxisTransform;
+    using sextant::Color;
+    using sextant::LegendAnchor;
+    using Entries = std::vector<sextant::LegendEntry>;
+    std::vector<double> t, wave, reference;
+    for (int i = 0; i <= 500; ++i) {
+        t.push_back(i / 50.0);
+        wave.push_back(std::sin(2 * t.back()));
+        reference.push_back(std::cos(2 * t.back()));
+    }
+
+    {
+        auto fig = sextant::Figure::create({.width = 1320, .height = 720, .title = "Live legends and layers"});
+        fig->suptitle("Oscillator and its projection");
+        fig->supxtitle("Time (s)");
+        fig->supytitle("Amplitude");
+        fig->set_subplot_gaps(90, 0);
+        auto host = fig->add_subplot(1, 2, 1);
+        host->set_axes_style({.background = {0, 0, 0, 0}}).set_ylim(-1.5, 1.5);
+        host->line(t, wave, {.color = Color::Blue, .linewidth = 3, .name = "Signal"});
+        const auto signal = host->last_object();
+        host->line(t, reference, {.color = Color::Green, .linewidth = 2, .name = "Reference"});
+        const auto ref = host->last_object();
+        auto twin = host->twinx();
+        twin->line(t, t, {.color = Color::Orange, .linewidth = 2, .name = "Ramp"}).set_ytitle("Ramp (s)");
+        const auto ramp = twin->last_object();
+        host->legend({.anchor = LegendAnchor::OutsideTC, .ncols = 2, .title = "Twin cell",
+                      .entries = Entries{{signal, {}, "Local wave"}, {ref}, {ramp}}});
+
+        auto scene = fig->add_subplot3d(1, 2, 2);
+        scene->line3d(t, wave, reference, {.color = Color::Purple, .linewidth = 3, .name = "Helix"});
+        auto floor = scene->plane(sextant::PlaneOrientation::XY, -1.2);
+        floor->line(t, wave, {.color = Color::Red, .linewidth = 2, .name = "Projection"});
+        scene->legend({.anchor = LegendAnchor::OutsideTC, .ncols = 2, .title = "3D cell"});
+        fig->legend({.anchor = LegendAnchor::OutsideBC, .ncols = 3, .title = "All sources",
+                     .entries = Entries{{signal, {}, "Global wave"}, {ref}, {ramp}, {scene->last_object()},
+                                        {floor->last_object(), {}, "XY shadow"}}});
+        fig->text(0.5, 0.5, "Canvas centre", {.fontsize = 16, .color = Color::Purple,
+                  .ha = sextant::HAlign::Center, .va = sextant::VAlign::Center, .rotation = 90});
+
+        // The same checker under and over the curves, in logical pixels from the lower left.
+        std::vector<unsigned char> rgb;
+        for (int y = 0; y < 96; ++y) {
+            for (int x = 0; x < 96; ++x) {
+                const unsigned char shade = (x / 12 + y / 12) % 2 ? 210 : 130;
+                rgb.insert(rgb.end(), {shade, shade, 255});
+            }
+        }
+        fig->figimage(rgb, 96, 96, 3, {.xo = 150, .yo = 300});
+        fig->figimage(rgb, 96, 96, 3, {.xo = 390, .yo = 300, .layer = sextant::FigureImageLayer::Foreground});
+
+        int phase = 0;
+        fig->connect(sextant::EventKind::KeyDown, [&](const sextant::Event& e) {
+            if (e.key != "x" || !fig->is_open()) return;
+            phase = (phase + 1) % 3;
+            auto opts = host->line_options(0);
+            opts.color = phase == 0 ? Color::Blue : Color::Red;
+            opts.visible = phase != 2;
+            host->set_line_options(0, opts);
+            try {
+                fig->refresh();
+            } catch (const std::logic_error&) {
+                if (fig->is_open()) throw; // closed while handling the queued key
+            }
+        });
+        savefig_and_check_memory(fig, "test_figure_decorations");
+        printf("[layers] Compare the initial window with PNG/SVG. Curves cross over the left checker\n"
+               "  and under the right. Resize: both stay 96 px square at fixed bottom-left offsets;\n"
+               "  Canvas centre stays centred. Check shared title bands and legend columns/wrapping.\n"
+               "  Press x three times: Signal turns red, disappears, then returns blue. Local wave\n"
+               "  and Global wave must follow together, keeping distinct labels. Check the twin ramp\n"
+               "  and orbit the helix: Projection and XY shadow key the same red plane line.\n"
+               "  Close for secondary scales.\n");
+        fig->show(false);
+        fig->wait_closed();
+    }
+
+    {
+        auto fig = sextant::Figure::create({.width = 1380, .height = 560, .title = "Secondary scales"});
+        auto affine = fig->add_subplot(1, 3, 1);
+        affine->line(t, wave).set_xlim(10, 0).set_xtitle("Celsius (inverted)");
+        affine->secondary_xaxis(AxisTransform::affine(1.8, 32))->set_title("Fahrenheit");
+        auto reciprocal = fig->add_subplot(1, 3, 2);
+        reciprocal->line(t, wave).set_xlim(1, 6).set_xtitle("Period (s)");
+        reciprocal->secondary_xaxis(AxisTransform::reciprocal(60))->set_title("Cycles per minute");
+        auto sampled = fig->add_subplot(1, 3, 3);
+        sampled->line(t, wave).set_xlim(0, 10).set_xtitle("Input x");
+        const std::vector<double> squares{4, 9, 16, 25, 36, 49, 64};
+        sampled->secondary_xaxis(AxisTransform::table({2, 3, 4, 5, 6, 7, 8}, squares))
+                ->set_ticks(squares).set_title("Sampled square (2 to 8)");
+        savefig_and_check_memory(fig, "test_figure_decorations_scales");
+        printf("[scales] Compare PNG/SVG before editing. Left: 10 to 0 C maps to 50 to 32 F.\n"
+               "  In Cosmetic edit a secondary title, then undo. With Navigate on, pan and zoom\n"
+               "  each plot: primary navigation stays independent and top ticks track the bottom.\n"
+               "  Middle: 2 s maps to 30 cycles/min. Pan across zero and back: top ticks vanish\n"
+               "  and recover. Right: top ticks only over x = 2..8. Pan fully outside that range\n"
+               "  and back: check disappearance and recovery, with 4 aligned to 16.\n");
+        fig->show(true);
+    }
+}
+
 [[maybe_unused]] static void test_decorations() { // text, annotate (2D and 3D), axline, axspan, shapes, pie
     part_text();
     part_reference_lines();
@@ -4621,6 +4724,7 @@ int main(int argc, char** argv) {
         {"axes3d_gallery", test_axes3d_gallery},
         {"figure_layout", test_figure_layout},
         {"cell_layout", test_cell_layout},
+        {"figure_decorations", test_figure_decorations},
         {"aspect_scales", test_aspect_scales},
         {"mathtext_gallery", test_mathtext_gallery},
         {"decorations", test_decorations},
