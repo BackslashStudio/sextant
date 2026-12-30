@@ -996,7 +996,8 @@ What a callback registered with `Figure::connect()` receives. One flat record; t
 | `button` | `int` | `MouseDown/Up` | 0 left, 1 right, 2 middle |
 | `double_click` | `bool` | `MouseDown` | |
 | `x`, `y` | `float` | mouse, scroll | Logical pixels from the top left of the plot area |
-| `axes` | `int` | mouse, scroll | The subplot under the cursor (as `add_subplot()` numbers it; a span by its first cell); -1 outside every frame |
+| `axes` | `int` | mouse, scroll | Grid index under the cursor (first slot of a span); -1 for free cells, insets and misses |
+| `cell_id` | `CellId` | mouse, scroll | Stable host identity, shared by twins. Compare with `cell_id()`; zero for no hit |
 | `has_data`, `xdata`, `ydata`, `zdata` | `bool`, `double` | mouse, scroll | The data point under the cursor; in 3D where the cursor meets the nearest visible `Plane2D`, else `has_data` is false |
 | `x2data`, `y2data` | `double` | mouse, scroll | A 2D axes with twins: the `twiny()`'s x and the `twinx()`'s y under the cursor (NaN without that twin) |
 | `scroll_x`, `scroll_y` | `double` | `Scroll` | Notches; positive y = away from the user |

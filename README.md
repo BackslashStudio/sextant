@@ -175,13 +175,15 @@ writes everything as vector.
   grid are one switch, and pan and zoom move whole decades. `set_xtick_format("%.1f")` formats every tick label.
 - **Several axes in one frame.** `twinx()` / `twiny()` add a second y (x) axis
   over the same frame, `sharex()` / `sharey()` tie limits and scales across subplots,
-  and `set_aspect(1.0)` keeps a circle round.
+  and `set_aspect(1.0)` keeps a circle round. For the same data in different
+  units, add a [secondary scale](doc/api.md#secondary-axes) on the top or right.
 - **Layout.** `add_subplot(rows, cols, index)` grids, cells spanning several
   columns or rows, adjustable column and row ratios, and a figure sized by the
-  whole *or* by the plot frame you want. Each subplot's frame fits its own
-  titles, labels and legend.
-- **Decoration.** Titles, axis titles, legends inside or outside the frame,
-  colorbars on any side, grids, a figure-wide suptitle, explicit ticks and tick
+  whole *or* by the plot frame you want. [Place a free cell or zoom inset](doc/api.md#free-cells-and-insets)
+  without changing the grid.
+- **Decoration.** Shared titles, figure text and fixed-pixel images. Give each cell
+  and the figure their own multi-column legend with live keys. Colorbars on any
+  side, grids, explicit ticks and tick
   labels, axes that cross at any point, per-axis fonts, colours and tick lengths.
   In 2D, rotate tick labels, set a target tick count or adjust the margins around the data.
 - **Colormaps.** 26 of them: perceptual (Viridis, Plasma,

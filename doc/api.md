@@ -28,7 +28,7 @@ own page, **[3d.md](3d.md)**; every option struct and enum is tabulated in
   [tick formats and minor ticks](#tick-formats-and-minor-ticks) · [shared axes](#shared-axes) ·
   [twin axes](#twin-axes) · [secondary axes](#secondary-axes) · [equal aspect](#equal-aspect)
 - [Styling](#styling)
-- [Layout](#layout): [subplots and spans](#subplots-and-spans) · [a 3D cell](#a-3d-cell-in-the-same-grid) ·
+- [Layout](#layout): [subplots and spans](#subplots-and-spans) · [free cells and insets](#free-cells-and-insets) · [a 3D cell](#a-3d-cell-in-the-same-grid) ·
   [sizing a figure](#sizing-a-figure)
 - [Polar axes](#polar-axes)
 - [Saving and exporting](#saving-and-exporting)
@@ -1551,6 +1551,50 @@ fig->set_margins({.left = 20.0f, .right = 20.0f,
                   .top = 20.0f, .bottom = 20.0f});
 ```
 
+### Free cells and insets
+
+Use `add_axes()` for a rectangle fixed to the figure and `inset_axes()` for one that follows
+another plot's fitted data frame. Both take `AxesRect{left, bottom, width, height}` in fractions
+from the bottom left. The rectangle includes titles, ticks and other decorations. Width and height
+must be positive. Here the inset follows the main frame as it resizes, while the note stays put:
+
+```cpp
+#include <sextant/sextant.h>
+#include <vector>
+
+int main() {
+    using namespace sextant;
+    auto fig = Figure::create();
+    auto ax = fig->add_axes({.03, .10, .94, .88});
+    std::vector<double> t{0, 1, 2, 3, 4}, temp{20, 21, 22, 26, 32};
+    ax->line(t, temp, {.name = "Probe A"}).set_xtitle("Time (s)").set_ytitle("Celsius");
+    auto probe = ax->last_object();
+    ax->secondary_yaxis(AxisTransform::affine(1.8, 32))->set_title("Fahrenheit");
+    auto detail = ax->inset_axes({.06, .56, .38, .40});
+    detail->line(t, temp).set_xlim(0, 2).set_ylim(19, 23);
+    ax->indicate_inset_zoom(*detail);
+    ax->legend({.anchor = LegendAnchor::InsideBR});
+    fig->legend({.anchor = LegendAnchor::InsideBR,
+                 .entries = std::vector<LegendEntry>{{probe, {}, "Room temperature"}}});
+    fig->text(.04, .05, "Warm-up run");
+    fig->savefig("warmup.png");
+}
+```
+
+Each call creates a distinct cell without occupying a grid slot. Use `add_axes3d()` or
+`add_axes_polar()` for other projections; any projection can host `inset_axes()`, `inset_axes3d()`
+or `inset_axes_polar()`, including another inset. `position()` and `set_position(rect)` use the
+same fractions as creation and reject grid cells. A twin addresses its host's rectangle.
+
+`set_cell_zorder(int)` moves the whole cell, including twins, not individual plots. Lower values
+paint first. At equal order (default zero), grid cells precede free cells, in creation order within
+each group. Insets stay above their parent. The top frame receives input even when transparent.
+
+`fig->remove_axes(ax)` frees the cell and detaches its twins and nested insets. Removing just a twin
+keeps the host. Retained handles keep their data but cannot reattach. The grid shape and weights stay
+fixed even after the last removal. Use `fig->clear()` to discard the grid and figure decorations too,
+without closing the window or disconnecting callbacks.
+
 ### Inset indicators
 
 ```cpp
@@ -2037,8 +2081,9 @@ fig->disconnect(id);
 | `Pick` | A plot object was under a press, sent right after its `MouseDown` | `pick_*`, below |
 
 The **position** `x`, `y` is in the figure's logical pixels from the top left of
-the plot area; `axes` is the subplot under it (the index `add_subplot()` takes, -1
-outside every frame). The **data** `xdata`, `ydata` is the point under the cursor
+the plot area; `axes` is the grid index `add_subplot()` takes, or -1 for a free cell,
+inset or miss. Compare `cell_id` with `ax->cell_id()` to identify the host independently
+of its position (zero for a miss). The **data** `xdata`, `ydata` is the point under the cursor
 in that subplot's coordinates, with `has_data` true; on an axes with twins, `y2data`
 is the `twinx()`'s y under the cursor and `x2data` the `twiny()`'s x (NaN without that
 twin). In a 3D subplot it is where

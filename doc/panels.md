@@ -72,7 +72,7 @@ fig->show();
 
 | Part | What it edits |
 |---|---|
-| **Cosmetic panel** | The *axes*: titles, limits, ticks, grid, frame, legend, colorbar. The figure: suptitle, shared axis titles, margins, gaps. In 3D: the camera and the box |
+| **Cosmetic panel** | The *axes*: titles, limits, ticks, grid, frame, legend, colorbar. The figure: suptitle, shared axis titles, legend, margins, gaps. In 3D: the camera and the box |
 | **Data panel** | One tab per *plot object*: its appearance and its data as a table |
 | **Plot** | The picture. Click a subplot to select it; navigate with the mouse |
 | **Menu bar** | Save, resize, style files, show or hide either panel, navigation, hints and the subplot selector |
@@ -148,6 +148,13 @@ or off (*Auto* is on for log and symlog axes), and set the look in one table:
 **Scale and format.** Per axis: *Linear*, *Log* or *Symlog*, with the base or the
 linear threshold they need, and a **Format** such as `%.2f`. An empty format
 restores the default. Every scale is open to every axes, heatmaps included.
+
+**Secondary axes.** On a converted top or right edge, edit the title, visibility, tick format and
+appearance without changing the conversion. Pan and zoom on the main axes; the other units follow.
+
+**Legends.** The cell and figure legends have separate titles, column counts and appearance.
+Zero columns restores automatic wrapping outside the top or bottom edge and one column elsewhere. Editing the legend does not change which objects it lists.
+To change a key's colour or visibility, edit the source object in the Data panel.
 
 **Shared axes.** When axes share an axis (`sharex`), a line under Limits names the
 other members. Limits and scale edit the whole group.
