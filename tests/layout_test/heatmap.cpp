@@ -123,7 +123,7 @@ namespace lt {
                 check(h->text == "x=310, y=-0.8, value=13",
                       "  and names the cell under it (row 1, col 3, value 13)");
 
-            // Just outside the extent on each side (inside the old index test).
+            // Just outside the extent on each side.
             check(!sextant::find_hint(snap, tr, tr.to_px(99.0), tr.to_py(0.0)),
                   "left of the extent misses");
             check(!sextant::find_hint(snap, tr, tr.to_px(401.0), tr.to_py(0.0)),

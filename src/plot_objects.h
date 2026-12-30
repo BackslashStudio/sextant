@@ -123,9 +123,8 @@ private:
     }
 };
 
-// Every plot object below with a `color` option holds it set, so drawing and the
-// panels dereference it: a plotting call fills it from the color cycle, and an
-// object built here (tests, internal copies) starts with the old fixed default.
+// Drawing and panels dereference `color` wherever present. Plotting calls
+// fill it from the cycle; internally built objects start with a fixed default.
 struct LinePlot {
     CowVec<double> x, y;
     ErrorBarStore   err;

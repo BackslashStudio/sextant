@@ -222,7 +222,7 @@ static void mathtext_gallery_page(sextant::MathFontset set, const std::string& p
                               "test_mathtext_gallery_math");
 }
 
-// 1. Plot gallery — every basic plot type in one subplot grid.
+// Plot gallery — every basic plot type in one subplot grid.
 [[maybe_unused]] static void test_axes_gallery() {
     constexpr int N = 200;
     std::vector<double> x(N), y_sin(N), y_cos(N);
@@ -1223,7 +1223,7 @@ static void test_volume() {
     std::printf("\n");
 }
 
-// 3. Non-blocking show — window runs in background while main thread continues
+// Non-blocking show — window runs in background while main thread continues
 [[maybe_unused]] static void part_nonblocking() {
     constexpr int N = 100;
     std::vector<double> x(N), y(N);
@@ -1253,8 +1253,7 @@ static void test_volume() {
     printf("[main] close() called  is_open=%s\n", fig->is_open() ? "true" : "false");
 }
 
-// 3b. wait_closed() and run() — waiting on the windows themselves, with no
-// console in it. Close the windows with their own buttons.
+// wait_closed() and run(): close the windows with their own buttons.
 [[maybe_unused]] static void part_wait_and_run() {
     auto make = [](const char* title, double phase) {
         constexpr int N = 100;
@@ -1284,7 +1283,7 @@ static void test_volume() {
            a->is_open() ? "true" : "false", b->is_open() ? "true" : "false");
 }
 
-// 4. refresh() before show() — must throw std::logic_error
+// refresh() before show() must throw std::logic_error.
 [[maybe_unused]] static void part_refresh_before_show() {
     auto fig = sextant::Figure::create();
     bool threw = false;
@@ -2706,11 +2705,9 @@ static void test_volume() {
     fig->show(true);
 }
 
-// Steps 36e-1/36e-2: Axes::quiver() and Plane2D::quiver(): the automatic amp,
-// equal aspect against free aspect colored by speed (with a colorbar), the
-// three pivots, explicit amp and shape over a heatmap, a log axis, a plane
-// colored by speed. Hover shows x, y, u, v (and c); the Data panel edits the
-// arrows, their c and their appearance.
+// Axes::quiver() and Plane2D::quiver(): compare automatic and explicit amp,
+// equal and free aspect, all pivots, speed colors, a heatmap overlay and a log axis.
+// Check x, y, u, v (and c) on hover and edit arrows, c and style in the Data panel.
 [[maybe_unused]] static void part_quiver2d() {
     using V = std::vector<double>;
     auto fig = sextant::Figure::create({.width = 1500, .height = 900, .title = "Arrow fields"});

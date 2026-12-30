@@ -175,11 +175,9 @@ namespace lt {
         ImGui::SetCurrentContext(nullptr);
     }
 
-    // The Cosmetic panel's groups are CollapsingHeaders: each opened alone draws
-    // more than all closed, and the old section names (now SeparatorText
-    // sub-headings) change nothing when "opened". Shared by 2D and 3D: `tag`
-    // prefixes check names, `groups` must open onto contents, `old` must not be
-    // headers.
+    // In both 2D and 3D, opening any Cosmetic group must draw more than
+    // closing all groups. The `old` names are SeparatorText subheadings:
+    // trying to open them must not change the output.
     void check_cosmetic_groups(const sextant::FigureSnapshot& fs, const char* tag,
                                std::initializer_list<const char *> groups,
                                std::initializer_list<const char *> old) {

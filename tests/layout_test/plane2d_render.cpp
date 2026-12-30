@@ -399,8 +399,7 @@ namespace lt {
             }
         }
 
-        // An extreme but finite dpi exceeds even the old single-side limit,
-        // so a regression must not try to allocate the requested buffer.
+        // Extreme but finite dpi: never allocate the requested buffer.
         {
             auto fs = scene(PlaneOrientation::XY, 0.5, "lower", Projection::Perspective);
             SvgSaveReport report;
