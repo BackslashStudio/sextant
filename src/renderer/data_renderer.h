@@ -128,7 +128,7 @@ private:
     // Per-kind draws take original object indices, already filtered to the
     // group and pass, sorted only for the fallback.
 
-    // 3D bars, depth-tested. Buffers hold data-space corners minus an anchor;
+    // 3D bars, depth-tested. Buffers hold packed scale-space corners;
     // the whole projection is one clip_matrix() uniform, so orbits and limit
     // changes invalidate nothing.
     void draw_bars3d(const std::vector<Bar3DPlot>& bars, const Projector3D& proj,
@@ -476,14 +476,14 @@ private:
     std::unordered_map<CacheKey, ErrCache, CacheKeyHash> scatter_err_cache_;
     std::unordered_map<CacheKey, ErrCache, CacheKeyHash> scatterz_err_cache_;
 
-    // 3D bars: 36 vertices per bar (corner - anchor, shade). No camera in the
+    // 3D bars: 36 vertices per bar (packed corner, shade). No camera in the
     // key; it holds what's baked: generation, footprints, base, shading, axis
     // signs.
     struct Bar3DCache {
         unsigned int       vbo   = 0;
         int                verts = 0;
         unsigned long long data_generation = 0;
-        Vec3               anchor{};
+        BufferFrame3D      buffer{};
         double             u_width = -1.0, v_width = -1.0, bottom = 0.0;
         float              shading = -1.0f;
         int                axis_signs = 0;
@@ -505,13 +505,13 @@ private:
     // its buffer: kNoSlot in the cache's `slot`.
     static constexpr std::uint32_t kNoSlot = std::numeric_limits<std::uint32_t>::max();
 
-    // 3D surfaces: 6 vertices per cell (corner - anchor, RGBA), color constant
+    // 3D surfaces: 6 vertices per cell (packed corner, RGBA), color constant
     // per cell (matching the SVG's per-cell fill). No camera in the key.
     struct SurfaceCache {
         unsigned int       vbo   = 0;
         int                verts = 0;
         unsigned long long data_generation = 0;
-        Vec3               anchor{};
+        BufferFrame3D      buffer{};
         // The axes' scales the buffer's scale-space values were made with.
         std::array<AxisScale, 3> scales{};
         float              shading = -1.0f;
@@ -533,7 +533,7 @@ private:
     };
     std::unordered_map<CacheKey, SurfaceCache, CacheKeyHash> surface_cache_;
 
-    // 3D meshes: 3 vertices per face (corner - anchor, RGBA, color value,
+    // 3D meshes: 3 vertices per face (packed corner, RGBA, color value,
     // shade), expanded since per-face normals can't share vertices. The
     // colormap lookup is per fragment (see k_surface_tri_frag). No camera in
     // the key.
@@ -541,7 +541,7 @@ private:
         unsigned int       vbo   = 0;
         int                verts = 0;
         unsigned long long data_generation = 0;
-        Vec3               anchor{};
+        BufferFrame3D      buffer{};
         // The axes' scales the buffer's scale-space values were made with.
         std::array<AxisScale, 3> scales{};
         float              shading = -1.0f;
@@ -571,7 +571,7 @@ private:
         bool used = false, sorted = false;
         unsigned int vbo = 0, ebo = 0;
         int indices = 0;
-        Vec3 anchor{};
+        BufferFrame3D buffer{};
         std::array<AxisScale, 3> scales{};
         std::array<double, 3> box_scales{};
         float shading = 0;
@@ -626,13 +626,13 @@ private:
     void init_volume_program(VolumeProgram& program, int capacity);
     unsigned int volume_cmap_tex_ = 0, volume_pieces_tex_ = 0, volume_curve_tex_ = 0;
 
-    // 3D scatter: one instance per point (centre - anchor, size, RGBA). No
+    // 3D scatter: one instance per point (packed centre, size, RGBA). No
     // camera in the key; `depthshade` and `marker` are uniforms.
     struct Scatter3DCache {
         unsigned int       vbo    = 0;
         int                points = 0;
         unsigned long long data_generation = 0;
-        Vec3               anchor{};
+        BufferFrame3D      buffer{};
         // The axes' scales the buffer's scale-space values were made with.
         std::array<AxisScale, 3> scales{};
         float              size  = -1.0f;
@@ -657,7 +657,7 @@ private:
         unsigned int       vbo  = 0;
         int                segs = 0;
         unsigned long long data_generation = 0;
-        Vec3               anchor{};
+        BufferFrame3D      buffer{};
         // The axes' scales the buffer's scale-space values were made with.
         std::array<AxisScale, 3> scales{};
         float              alpha = -1.0f;
@@ -750,8 +750,7 @@ private:
     unsigned int surface_tri_cmap_tex_ = 0;
     std::optional<Colormap> surface_tri_cmap_in_tex_;
 
-    struct Plane3DUniforms { int clip = -1, tex = -1, alpha = -1,
-                                 box_scale = -1, box_offset = -1, partial = -1; };
+    struct Plane3DUniforms { int clip = -1, tex = -1, alpha = -1, partial = -1; };
     Plane3DUniforms plane3d_u_{};
     unsigned int plane3d_program_ = 0;
     unsigned int plane3d_vao_     = 0;

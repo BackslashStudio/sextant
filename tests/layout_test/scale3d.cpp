@@ -189,6 +189,22 @@ namespace lt {
         wp.box_affine(scale_anchor(wide, low, high), sc, off);
         check(near(off[0], 0.0) && near(off[1], 0.25) && near(off[2], -0.25),
               "3D scale: large same-sign anchors and overflowing spans give finite box offsets");
+        const BufferFrame3D buffer(wide, low, high);
+        std::vector<float> vertex;
+        buffer.append(vertex, {1.5e308, 7.5e307, 2.5e307});
+        buffer.affine(wp, sc, off);
+        check(near(vertex[0] * sc[0] + off[0], 0.5, 1e-6) && near(vertex[1] * sc[1] + off[1], 0.375, 1e-6)
+              && near(vertex[2] * sc[2] + off[2], -0.125, 1e-6),
+              "3D scale: packed vertices match box coordinates on offset and reversed axes");
+        const Transform3D zoom{-1e-10, 1e-10, 0, 1, 0, 1, BoxAspect{}};
+        const Projector3D zp(zoom, cam, p.frame(), 0.0f);
+        const double left[] = {-1e30, 0, 0}, right[] = {1e30, 0, 0};
+        const BufferFrame3D large(zoom, left, right);
+        large.affine(zp, sc, off);
+        vertex.clear();
+        large.append(vertex, {5e-11, 0, 0});
+        check(near(vertex[0] * sc[0] + off[0], 0.25, 1e-6),
+              "3D scale: zooming into a large dataset keeps the centre and nearby points visible");
 
         RenderSnapshot3D snap;
         snap.axes_style.yaxis_z = AxisPosition::Mid;

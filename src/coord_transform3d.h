@@ -662,17 +662,22 @@ namespace sextant {
 
         // The data -> box step as a shader-side scale/offset:
         //
-        //     box = scale * (to_scale(data) - anchor_in_the_buffer) + offset
+        //     box = scale * ((to_scale(data) - anchor) / unit) + offset
         //
-        // Buffers hold scale-space values (Transform3D::to_scale()) less an
-        // anchor in scale space, which keeps float precision relative to the
-        // data's span.
-        // Computed in double, then narrowed.
-        void box_affine(Vec3 anchor, float scale[3], float offset[3]) const {
+        // Fold the buffer unit into the scale *before* narrowing. Divide by
+        // the span directly: its reciprocal alone can overflow or underflow.
+        void box_affine(Vec3 anchor, float scale[3], float offset[3], Vec3 unit = {1, 1, 1}) const {
+            const double units[] = {unit.x, unit.y, unit.z};
             // The offset is the anchor's box position, not a difference of large translations.
             const auto axis = [&](int i, double v, double lo, double hi, double side) {
-                scale[i] = static_cast<float>(Transform3D::axis_box_scale(lo, hi, side));
-                offset[i] = static_cast<float>(Transform3D::axis_to_box(v, lo, hi, side));
+                const double span = hi - lo;
+                const double ratio = !std::isfinite(span) ? (units[i] * 0.5) / (hi * 0.5 - lo * 0.5)
+                                     : span != 0 ? units[i] / span : 0;
+                // At extreme zoom even the ratio may exceed float. Keep a
+                // point at the anchor visible instead of multiplying 0 by inf.
+                constexpr double limit = std::numeric_limits<float>::max();
+                scale[i] = static_cast<float>(std::clamp(side * ratio, -limit, limit));
+                offset[i] = static_cast<float>(std::clamp(Transform3D::axis_to_box(v, lo, hi, side), -limit, limit));
             };
             axis(0, anchor.x, tf_.sx(tf_.xmin), tf_.sx(tf_.xmax), tf_.aspect.x);
             axis(1, anchor.y, tf_.sy(tf_.ymin), tf_.sy(tf_.ymax), tf_.aspect.y);
@@ -768,6 +773,40 @@ namespace sextant {
             c[a] = std::midpoint(tf.scale(a).fwd(tf.placed(a, lo[a])), tf.scale(a).fwd(tf.placed(a, hi[a])));
         return {c[0], c[1], c[2]};
     }
+
+    // Cached coordinates must not depend on the view. Centre each axis in
+    // double, and change its unit only for spans outside a comfortable float
+    // range. Constant coordinates live entirely in the offset uniform.
+    struct BufferFrame3D {
+        Vec3 anchor{}, unit{};
+
+        BufferFrame3D() = default;
+        BufferFrame3D(const Transform3D& tf, const double lo[3], const double hi[3])
+            : anchor(scale_anchor(tf, lo, hi)) {
+            const auto extent = [&](int a, double c) {
+                const auto end = [&](double x) { return tf.scale(a).fwd(tf.placed(a, x)); };
+                const double r = std::max(std::abs(end(lo[a]) - c), std::abs(end(hi[a]) - c));
+                // Leave headroom in both the position and the shader scale
+                // for zooming into large data. A binary shift adds no rounding.
+                if (r > 1e20) return r * 0x1p-32;
+                return r < 1e-20 ? r : 1.0;
+            };
+            unit = {extent(0, anchor.x), extent(1, anchor.y), extent(2, anchor.z)};
+        }
+
+        void append(std::vector<float>& out, Vec3 p) const {
+            const auto put = [&](double delta, double u) {
+                out.push_back(u != 0.0 ? static_cast<float>(delta / u) : 0.0f);
+            };
+            put(p.x - anchor.x, unit.x);
+            put(p.y - anchor.y, unit.y);
+            put(p.z - anchor.z, unit.z);
+        }
+
+        void affine(const Projector3D& proj, float scale[3], float offset[3]) const {
+            proj.box_affine(anchor, scale, offset, unit);
+        }
+    };
 
     // That middle back in data units: an extent's centre as the box lays it out.
     inline Vec3 scale_mid(const Transform3D& tf, const double lo[3], const double hi[3]) {

@@ -483,6 +483,8 @@ namespace lt {
     void test_plane2d_visibility();
 
     // scene3d.cpp
+    void test_wide_coordinates3d();
+
     void test_surface_shading_cache();
     void test_box_aspect_geometry_cache();
 

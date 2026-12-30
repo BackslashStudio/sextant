@@ -1744,6 +1744,39 @@ namespace lt {
             Figure::set_message_handler(std::move(previous));
         }
 
+        void wide_pieces() {
+            const double decades[]{1e-300, 1e300};
+            const auto log_axis = volume_pieces(decades, decades[0], decades[1], 1, {Scale::Log});
+            check(log_axis.size() == 1 && std::abs(log_axis[0].k - 600 * std::log(10.0)) < 1e-4,
+                  "volume: log interpolation stays finite across 600 decades");
+            const double clustered[]{-1e308, 0, 1, 1e308};
+            const auto kept = volume_pieces(clustered, -1e308, 1e308, 1, {});
+            check(kept.size() == 2 && kept[0].cell == 0 && kept[1].cell == 2 && kept[0].p1 == kept[1].p0,
+                  "volume: collapsed knots leave no zero-width piece and retain original cell indices");
+            // The cell width overflows even when clipping makes the view span finite.
+            for (double end : {1.0, 1e308}) for (double half : {end, end / 2}) {
+                for (bool descending : {false, true}) for (bool inverted : {false, true}) {
+                    const double first = descending ? end : -end, lo = inverted ? half : -half;
+                    const double axis[]{first, -first};
+                    const auto pieces = volume_pieces(axis, lo, -lo, 2, {});
+                    // Allow subdivision at zero, but require continuous coverage and
+                    // the original cell's interpolation fractions, not the clipped cell's.
+                    const double slope = (descending == inverted ? 0.5 : -0.5) * (half / end);
+                    float next = -1;
+                    bool ok = true;
+                    for (const auto& p : pieces) {
+                        ok &= p.cell == 0 && p.k == 0 && p.p0 == next && p.p1 > p.p0 &&
+                              std::abs(p.f0 - (0.5 + slope * p.p0)) < 1e-6 &&
+                              std::abs(p.f1 - (0.5 + slope * p.p1)) < 1e-6;
+                        next = p.p1;
+                    }
+                    check(ok && next == 1, std::string("volume: linear pieces cover ") +
+                          (end == 1 ? "unit" : "wide") + (half == end ? " full" : " clipped") +
+                          (descending ? " descending" : " ascending") + (inverted ? " inverted" : " normal"));
+                }
+            }
+        }
+
         void rendered() {
             GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
             Bench bench;
@@ -1770,6 +1803,28 @@ namespace lt {
                 ok = true;
                 for (std::size_t k = 0; k < 3; ++k) ok &= std::abs(solid[k] - c[k] / 255.0) < 0.006;
                 check(ok, "volume: alpha 1 is solid");
+            }
+
+            // Rescale only the coordinates. Clipping x makes its unclipped length
+            // twice the other sides, so a lost extent changes the opacity too.
+            for (double half : {1.0, 0.5}) {
+                Scene unit{.field = grid({1, -1}, {-1, 1}, {-1, 1}, [](double x, double y, double z) {
+                               return 0.5 + 0.25 * x + 0.125 * y - 0.0625 * z;
+                           }), .opts = {.vmax = 1}};
+                unit.axes[0] = {-half, half};
+                Scene wide = unit;
+                for (auto& axis : wide.axes) {
+                    axis.lo *= 1e308;
+                    axis.hi *= 1e308;
+                }
+                for (auto* axis : {&wide.field.x, &wide.field.y, &wide.field.z})
+                    for (double& v : *axis) v *= 1e308;
+                const auto reference = bench.draw(*build(unit));
+                check(render_differs(reference, bench.draw(*build(unit, false))),
+                      "volume: the reference gradient draws visible material");
+                check(same_render(reference, bench.draw(*build(wide))), half == 1
+                      ? "volume: [-1e308, 1e308] renders like [-1, 1]"
+                      : "volume: clipped wide grid preserves interpolation and opacity depth");
             }
 
             bench.compare("orthographic", base);
@@ -1923,6 +1978,10 @@ namespace lt {
                              .opts = {.opacity = {{0, 0.012f}, {1, 0.85f}}}, .camera = camera};
             check(volume(pick(core), 0, 10) && !pick(core, 1.1), "volume pick: hot core in uneven smoke and a miss");
             auto s = core;
+            s.axes[0] = {-1e308, 1e308};
+            for (double& x : s.field.x) x *= 1e308;
+            check(volume(pick(s), 0, 10), "volume pick: the same hot core wins across an overflowing span");
+            s = core;
             s.wall = 0.8f;
             const auto above = pick(s);
             s.field.x = {-0.1, -0.26, -0.3, -0.4, -1};
@@ -2232,6 +2291,7 @@ namespace lt {
         curve_editor();
         model();
         picking();
+        wide_pieces();
         rendered();
         volume_programs();
         batch_warning();

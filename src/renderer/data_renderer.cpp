@@ -221,7 +221,7 @@ void main() {
     static constexpr char k_scatter3d_vert[] = R"(
 #version 410 core
 layout(location = 0) in vec2 aQuadPos;   // unit quad [-1,1]x[-1,1]
-layout(location = 1) in vec3 aCenter;    // instance: data space, less the plot's anchor
+layout(location = 1) in vec3 aCenter;    // instance: BufferFrame3D coordinates
 layout(location = 2) in float aSize;     // instance: pixel diameter
 layout(location = 3) in vec4 aColor;     // instance: RGBA, already alpha'd
 out vec2 vUV;
@@ -392,15 +392,12 @@ void main() {
     // texture; GL's perspective-correct interpolation handles the warp.
     static constexpr char k_plane3d_vert[] = R"(
 #version 410 core
-layout(location = 0) in vec3 aPos;      // data space, less the plane's anchor
+layout(location = 0) in vec3 aPos;      // box space
 layout(location = 1) in vec2 aTexCoord;
-uniform vec3 uBoxScale;
-uniform vec3 uBoxOffset;
 uniform mat4 uClip;
 out vec2 vTC;
 void main() {
-    vec3 box = uBoxScale * aPos + uBoxOffset;
-    gl_Position = uClip * vec4(box, 1.0);
+    gl_Position = uClip * vec4(aPos, 1.0);
     vTC = aTexCoord;
 }
 )";
@@ -861,12 +858,12 @@ void main() {
 }
 )";
 
-    // 3D surface cells: data-space corners minus an anchor, camera in uniforms.
+    // 3D surface cells: packed scale-space corners, camera in uniforms.
     // The per-vertex color is constant per cell (flat shading matching the SVG's
     // per-cell fill).
     static constexpr char k_surface_vert[] = R"(
 #version 410 core
-layout(location = 0) in vec3 aPos;      // data space, less the plot's anchor
+layout(location = 0) in vec3 aPos;      // BufferFrame3D coordinates
 layout(location = 1) in vec4 aColor;    // already shaded and alpha'd
 uniform vec3 uBoxScale;
 uniform vec3 uBoxOffset;
@@ -891,7 +888,7 @@ void main() { FragColor = vColor; }
     // flat per face (equal on all three vertices).
     static constexpr char k_surface_tri_vert[] = R"(
 #version 410 core
-layout(location = 0) in vec3  aPos;      // data space, less the plot's anchor
+layout(location = 0) in vec3  aPos;      // BufferFrame3D coordinates
 layout(location = 1) in vec4  aColor;    // the flat colour, already alpha'd
 layout(location = 2) in float aValue;    // normalized colormap value at this vertex
 layout(location = 3) in float aShade;    // the face's flat shade
@@ -963,12 +960,12 @@ void main() {
 }
 )";
 
-    // 3D bar faces: data-space corners minus an anchor; uBoxScale/uBoxOffset map
+    // 3D bar faces: packed scale-space corners; uBoxScale/uBoxOffset map
     // data to box, uClip is the camera. Shade is constant on a bar face,
     // interpolated between vertices on an isosurface.
     static constexpr char k_bar3d_vert[] = R"(
 #version 410 core
-layout(location = 0) in vec3 aPos;     // data space, less the plot's anchor
+layout(location = 0) in vec3 aPos;     // BufferFrame3D coordinates
 layout(location = 1) in float aShade;
 uniform vec3 uBoxScale;
 uniform vec3 uBoxOffset;
@@ -1008,7 +1005,7 @@ vec3 ribbon_offset(vec3 a, vec3 b, vec3 ref, float half_w) {
     static constexpr char k_bar3d_edge_vert[] = R"(
 #version 410 core
 layout(location = 0) in vec2 aCorner;   // x: 0 at a, 1 at b;  y: -1/+1 across
-layout(location = 1) in vec3 aA;        // instance: the segment, in data space
+layout(location = 1) in vec3 aA;        // instance: the segment, in BufferFrame3D coordinates
 layout(location = 2) in vec3 aB;
 uniform vec3  uBoxScale;
 uniform vec3  uBoxOffset;
@@ -1039,7 +1036,7 @@ void main() {
 #version 410 core
 layout(location = 0) in vec2 aCorner;   // x: 0 at a, 1 at b;  y: -1/+1 across
 layout(location = 1) in vec3 aPrev;     // instance: the point before a (== a if none)
-layout(location = 2) in vec3 aA;        // instance: the segment, in data space
+layout(location = 2) in vec3 aA;        // instance: the segment, in BufferFrame3D coordinates
 layout(location = 3) in vec3 aB;
 layout(location = 4) in vec3 aNext;     // instance: the point after b (== b if none)
 layout(location = 5) in vec4 aColorA;   // instance: RGBA at a, already alpha'd
@@ -1890,8 +1887,7 @@ void main() {
                       loc(heattri_program_, "uNB")};
         plane3d_u_ = {
             loc(plane3d_program_, "uClip"), loc(plane3d_program_, "uTex"),
-            -1, loc(plane3d_program_, "uBoxScale"), loc(plane3d_program_, "uBoxOffset"),
-            loc(plane3d_program_, "uPartial")
+            -1, loc(plane3d_program_, "uPartial")
         };
         plane_comp_u_ = {
             loc(plane_comp_program_, "uClip"), loc(plane_comp_program_, "uCount"),
@@ -1928,9 +1924,7 @@ void main() {
         peel_plane3d_u_ = {
             loc(peel_plane3d_program_, "uClip"),
             loc(peel_plane3d_program_, "uTex"),
-            loc(peel_plane3d_program_, "uAlpha"),
-            loc(peel_plane3d_program_, "uBoxScale"),
-            loc(peel_plane3d_program_, "uBoxOffset")
+            loc(peel_plane3d_program_, "uAlpha")
         };
         peel_surface_u_ = {
             loc(peel_surface_program_, "uClip"),
@@ -3955,26 +3949,19 @@ void main() {
             if (peel_.active) glUniform1f(pu.alpha, std::clamp(planes[pi].opts.alpha, 0.0f, 1.0f));
             glBindTexture(GL_TEXTURE_2D, c.tex);
 
-            // Rebuilt per draw (four corners, in scale space); anchored at the quad's
-            // centre for precision.
+            // Four corners rebuilt per draw: map to box space before narrowing.
             const PlaneRaster& q = rasters[pi];
             const Transform3D& tf = proj.transform();
-            Vec3 sp[4];
-            for (int k = 0; k < 4; ++k) sp[k] = tf.to_scale(q.p[k].x, q.p[k].y, q.p[k].z);
-            const Vec3 anchor = (sp[0] + sp[2]) * 0.5;
-            float box_scale[3], box_offset[3];
-            proj.box_affine(anchor, box_scale, box_offset);
-            glUniform3fv(pu.box_scale, 1, box_scale);
-            glUniform3fv(pu.box_offset, 1, box_offset);
 
             float verts[30];
             const int tri[6] = {0, 1, 2, 0, 2, 3};
             for (int t = 0; t < 6; ++t) {
                 const int k = tri[t];
                 float* v = &verts[t * 5];
-                v[0] = static_cast<float>(sp[k].x - anchor.x);
-                v[1] = static_cast<float>(sp[k].y - anchor.y);
-                v[2] = static_cast<float>(sp[k].z - anchor.z);
+                const Vec3 p = tf.to_box(q.p[k].x, q.p[k].y, q.p[k].z);
+                v[0] = static_cast<float>(p.x);
+                v[1] = static_cast<float>(p.y);
+                v[2] = static_cast<float>(p.z);
                 v[3] = q.uv[k][0];
                 v[4] = q.uv[k][1];
             }
@@ -4350,6 +4337,7 @@ void main() {
                 const auto& reduced = cache.grid.axes[a];
                 const auto& axis = reduced.empty() ? axes[a]->get() : reduced;
                 item.pieces[a] = volume_pieces(axis, lows[a], highs[a], sides[a], tf.scale(a));
+                if (item.pieces[a].empty()) return;
                 item.lo[a] = item.pieces[a].front().p0;
                 item.hi[a] = item.pieces[a].back().p1;
                 centre[static_cast<std::size_t>(a)] = 0.5 * (item.lo[a] + item.hi[a]);
@@ -4519,12 +4507,14 @@ void main() {
                 glUniform1i(u.curve_n, static_cast<int>(tr.curve.size()));
                 glUniform1i(u.bands_n, static_cast<int>(tr.bands.size()));
                 glUniform1f(u.step, tr.step);
-                glUniform1f(u.min_len, static_cast<float>(it.extent / 64.0));
-                // Optical weights divide by this length. Clamp before narrowing;
-                // GPUs can also flush subnormal uniforms to zero.
-                const double depth = std::clamp<double>(it.extent * v.opts.opacity_depth,
-                    std::numeric_limits<float>::min(), std::numeric_limits<float>::max());
-                glUniform1f(u.depth_len, static_cast<float>(depth));
+                // Both lengths are divisors. Clamp before narrowing; GPUs
+                // can also flush subnormal uniforms to zero.
+                const auto length_uniform = [](double value) {
+                    return static_cast<float>(std::clamp<double>(value,
+                        std::numeric_limits<float>::min(), std::numeric_limits<float>::max()));
+                };
+                glUniform1f(u.min_len, length_uniform(it.extent / 64.0));
+                glUniform1f(u.depth_len, length_uniform(it.extent * v.opts.opacity_depth));
                 glUniform1f(u.alpha, v.opts.alpha);
                 glUniform1i(u.cyclic, v.opts.cmap.is_cyclic());
             }
@@ -5097,21 +5087,15 @@ void main() {
         for (int i = 0; i < n; ++i) {
             const PlaneRaster& q = rasters[group[static_cast<std::size_t>(i)]];
 
-            // With the anchor at p0, `offset` is p0 in box space and the edges are
-            // the scaled spans (precision relative to the data span).
-            float sc[3], off[3];
-            // Corners in scale space, as box_affine() takes them.
-            const Transform3D& tf = proj.transform();
-            const Vec3 s0 = tf.to_scale(q.p[0].x, q.p[0].y, q.p[0].z);
-            const Vec3 s1 = tf.to_scale(q.p[1].x, q.p[1].y, q.p[1].z);
-            const Vec3 s3 = tf.to_scale(q.p[3].x, q.p[3].y, q.p[3].z);
-            proj.box_affine(s0, sc, off);
-            const Vec3 e_u = s1 - s0;
-            const Vec3 e_v = s3 - s0;
+            // Subtract in box space; the data-space edge can exceed DBL_MAX.
+            const auto box = [&](Vec3 p) { return proj.transform().to_box(p.x, p.y, p.z); };
+            const Vec3 base = box(q.p[0]);
+            const Vec3 e_u = box(q.p[1]) - base;
+            const Vec3 e_v = box(q.p[3]) - base;
             for (int k = 0; k < 3; ++k) {
-                origin[i * 3 + k] = off[k];
-                du[i * 3 + k] = sc[k] * static_cast<float>((&e_u.x)[k]);
-                dv[i * 3 + k] = sc[k] * static_cast<float>((&e_v.x)[k]);
+                origin[i * 3 + k] = static_cast<float>(vec3_axis(base, k));
+                du[i * 3 + k] = static_cast<float>(vec3_axis(e_u, k));
+                dv[i * 3 + k] = static_cast<float>(vec3_axis(e_v, k));
             }
             axis[i] = q.normal_axis;
             alpha[i] = std::clamp(planes[group[static_cast<std::size_t>(i)]].opts.alpha, 0.0f, 1.0f);
@@ -5279,6 +5263,23 @@ void main() {
     }
 
     // -------------------------------------------------------------------------
+    struct BufferBounds3D {
+        static constexpr double max = std::numeric_limits<double>::max();
+        double lo[3]{max, max, max}, hi[3]{-max, -max, -max};
+
+        void add(int a, double x) {
+            if (!std::isfinite(x)) return;
+            lo[a] = std::min(lo[a], x);
+            hi[a] = std::max(hi[a], x);
+        }
+        void add(const Transform3D& tf, Vec3 p) {
+            if (!tf.placeable(p.x, p.y, p.z)) return;
+            add(0, p.x);
+            add(1, p.y);
+            add(2, p.z);
+        }
+    };
+
     // 3D bars
     // -------------------------------------------------------------------------
     // Depth-tested. Opaque plots: one unordered draw. Translucent plots: every
@@ -5328,31 +5329,17 @@ void main() {
                                c.edges != b.opts.edges;
 
             if (stale) {
-                // Anchor at the data's middle in scale space, for float precision.
-                Vec3 anchor{}; {
-                    const Axis3Map m = axis_map(b.orient);
-                    double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
-                    lo[m.u] = hi[m.u] = b.u.size() ? b.u[0] : 0.0;
-                    lo[m.v] = hi[m.v] = b.v.size() ? b.v[0] : 0.0;
-                    lo[m.h] = hi[m.h] = b.h_lo(0);
-                    for (double u: b.u) {
-                        lo[m.u] = std::min(lo[m.u], u);
-                        hi[m.u] = std::max(hi[m.u], u);
-                    }
-                    for (double v: b.v) {
-                        lo[m.v] = std::min(lo[m.v], v);
-                        hi[m.v] = std::max(hi[m.v], v);
-                    }
-                    for (std::size_t k = 0; k < n; ++k) {
-                        lo[m.h] = std::min(lo[m.h], b.h_lo(k));
-                        hi[m.h] = std::max(hi[m.h], b.h_hi(k));
-                    }
-                    for (int a = 0; a < 3; ++a) {
-                        lo[a] = tf.placed(a, lo[a]);
-                        hi[a] = tf.placed(a, hi[a]);
-                    }
-                    anchor = scale_anchor(tf, lo, hi);
-                }
+                // Include both footprint edges, even for a single row or column.
+                BufferBounds3D bounds;
+                const Axis3Map m = axis_map(b.orient);
+                const auto include = [&](int a, double x, double y) {
+                    bounds.add(a, tf.placed(a, x));
+                    bounds.add(a, tf.placed(a, y));
+                };
+                for (double u : b.u) include(m.u, u - b.u_width * 0.5, u + b.u_width * 0.5);
+                for (double v : b.v) include(m.v, v - b.v_width * 0.5, v + b.v_width * 0.5);
+                for (std::size_t k = 0; k < n; ++k) include(m.h, b.h_lo(k), b.h_hi(k));
+                const BufferFrame3D buffer(tf, bounds.lo, bounds.hi);
 
                 std::vector<float> verts;
                 verts.reserve(n * 36 * 4);
@@ -5368,9 +5355,7 @@ void main() {
                         const int tri[6] = {0, 1, 2, 0, 2, 3};
                         for (int t: tri) {
                             const Vec3 p = tf.to_scale(f.p[t].x, f.p[t].y, f.p[t].z);
-                            verts.push_back(static_cast<float>(p.x - anchor.x));
-                            verts.push_back(static_cast<float>(p.y - anchor.y));
-                            verts.push_back(static_cast<float>(p.z - anchor.z));
+                            buffer.append(verts, p);
                             verts.push_back(f.shade);
                         }
                     }
@@ -5381,9 +5366,7 @@ void main() {
                         for (const auto& e: seg)
                             for (const Vec3& d: e) {
                                 const Vec3 p = tf.to_scale(d.x, d.y, d.z);
-                                edges.push_back(static_cast<float>(p.x - anchor.x));
-                                edges.push_back(static_cast<float>(p.y - anchor.y));
-                                edges.push_back(static_cast<float>(p.z - anchor.z));
+                                buffer.append(edges, p);
                             }
                     }
                 }
@@ -5406,7 +5389,7 @@ void main() {
                 }
 
                 c.data_generation = data_generation_;
-                c.anchor = anchor;
+                c.buffer = buffer;
                 c.u_width = b.u_width;
                 c.v_width = b.v_width;
                 c.bottom = b.opts.bottom;
@@ -5418,7 +5401,7 @@ void main() {
             }
 
             float box_scale[3], box_offset[3];
-            proj.box_affine(c.anchor, box_scale, box_offset);
+            c.buffer.affine(proj, box_scale, box_offset);
 
             const Bar3DUniforms& bu = peel_.active ? peel_bar3d_u_ : bar3d_u_;
             glUseProgram(peel_.active ? peel_bar3d_program_ : bar3d_program_);
@@ -5558,25 +5541,15 @@ void main() {
             if (!c.vbo || c.scales != scales || !same_box_scales(c.box_scales, box) || c.shading != shading) {
                 // Unused parts of the grid can be far from this level.
                 // Centre only its placeable vertices before narrowing to float.
-                constexpr double inf = std::numeric_limits<double>::infinity();
-                double lo[]{inf, inf, inf}, hi[]{-inf, -inf, -inf};
-                for (const auto p : mesh.positions) {
-                    if (!tf.placeable(p.x, p.y, p.z)) continue;
-                    const double xyz[]{p.x, p.y, p.z};
-                    for (int a = 0; a < 3; ++a) {
-                        lo[a] = std::min(lo[a], xyz[a]);
-                        hi[a] = std::max(hi[a], xyz[a]);
-                    }
-                }
-                if (lo[0] > hi[0]) continue;
-                c.anchor = scale_anchor(tf, lo, hi);
+                BufferBounds3D bounds;
+                for (const auto p : mesh.positions) bounds.add(tf, p);
+                if (bounds.lo[0] > bounds.hi[0]) continue;
+                c.buffer = BufferFrame3D(tf, bounds.lo, bounds.hi);
                 std::vector<float> vertices;
                 vertices.reserve(4 * mesh.positions.size());
                 for (std::size_t k = 0; k < mesh.positions.size(); ++k) {
                     const auto p = mesh.positions[k];
-                    vertices.push_back(static_cast<float>(tf.sx(p.x) - c.anchor.x));
-                    vertices.push_back(static_cast<float>(tf.sy(p.y) - c.anchor.y));
-                    vertices.push_back(static_cast<float>(tf.sz(p.z) - c.anchor.z));
+                    c.buffer.append(vertices, tf.placeable(p.x, p.y, p.z) ? tf.to_scale(p.x, p.y, p.z) : c.buffer.anchor);
                     vertices.push_back(isosurface_shade(p, mesh.normals[k], tf, box, shading));
                 }
                 if (!c.vbo) glGenBuffers(1, &c.vbo);
@@ -5608,7 +5581,7 @@ void main() {
                 c.sorted = sorted;
             }
             float scale[3], offset[3];
-            proj.box_affine(c.anchor, scale, offset);
+            c.buffer.affine(proj, scale, offset);
             glUniform3fv(u.box_scale, 1, scale);
             glUniform3fv(u.box_offset, 1, offset);
             glBindBuffer(GL_ARRAY_BUFFER, c.vbo);
@@ -5675,30 +5648,17 @@ void main() {
                                c.edges != s.opts.edges;
 
             if (stale) {
-                // Anchor at the data's middle, for float precision.
+                // A dropped log coordinate must not substitute the current
+                // view's floor into a buffer that survives a pan.
                 const Axis3Map m = axis_map(s.orient);
-                double lo[3], hi[3];
-                for (int a = 0; a < 3; ++a) {
-                    lo[a] = 0.0;
-                    hi[a] = 0.0;
-                }
-                lo[m.u] = hi[m.u] = s.u.size() ? s.u[0] : 0.0;
-                lo[m.v] = hi[m.v] = s.v.size() ? s.v[0] : 0.0;
-                lo[m.h] = hi[m.h] = s.height_at(0);
-                for (double u: s.u) {
-                    lo[m.u] = std::min(lo[m.u], u);
-                    hi[m.u] = std::max(hi[m.u], u);
-                }
-                for (double v: s.v) {
-                    lo[m.v] = std::min(lo[m.v], v);
-                    hi[m.v] = std::max(hi[m.v], v);
-                }
-                for (std::size_t k = 0; k < s.count(); ++k) {
-                    lo[m.h] = std::min(lo[m.h], s.height_at(k));
-                    hi[m.h] = std::max(hi[m.h], s.height_at(k));
-                }
-                // In scale space, as the buffer's values.
-                const Vec3 anchor = scale_anchor(tf, lo, hi);
+                BufferBounds3D bounds;
+                const auto include = [&](int a, double x) {
+                    if (tf.scale(a).valid(x)) bounds.add(a, x);
+                };
+                for (double u : s.u) include(m.u, u);
+                for (double v : s.v) include(m.v, v);
+                for (std::size_t k = 0; k < s.count(); ++k) include(m.h, s.height_at(k));
+                const BufferFrame3D buffer(tf, bounds.lo, bounds.hi);
 
                 std::vector<float> verts;
                 std::vector<float> edges;
@@ -5723,9 +5683,7 @@ void main() {
                     // the buffer stays camera-independent.
                     const int tri[6] = {0, 1, 2, 0, 2, 3};
                     for (const int t: tri) {
-                        verts.push_back(static_cast<float>(tf.sx(cell.p[t].x) - anchor.x));
-                        verts.push_back(static_cast<float>(tf.sy(cell.p[t].y) - anchor.y));
-                        verts.push_back(static_cast<float>(tf.sz(cell.p[t].z) - anchor.z));
+                        buffer.append(verts, tf.to_scale(cell.p[t].x, cell.p[t].y, cell.p[t].z));
                         verts.push_back(col.r);
                         verts.push_back(col.g);
                         verts.push_back(col.b);
@@ -5737,9 +5695,7 @@ void main() {
                         surface_cell_edges(cell, seg);
                         for (const auto& e: seg)
                             for (const Vec3& p: e) {
-                                edges.push_back(static_cast<float>(tf.sx(p.x) - anchor.x));
-                                edges.push_back(static_cast<float>(tf.sy(p.y) - anchor.y));
-                                edges.push_back(static_cast<float>(tf.sz(p.z) - anchor.z));
+                                buffer.append(edges, tf.to_scale(p.x, p.y, p.z));
                             }
                     }
                 }
@@ -5762,7 +5718,7 @@ void main() {
                 }
 
                 c.data_generation = data_generation_;
-                c.anchor = anchor;
+                c.buffer = buffer;
                 c.shading = s.opts.shading;
                 c.alpha = s.opts.alpha;
                 c.color = *s.opts.color;
@@ -5778,7 +5734,7 @@ void main() {
             if (c.verts == 0) continue;
 
             float box_scale[3], box_offset[3];
-            proj.box_affine(c.anchor, box_scale, box_offset);
+            c.buffer.affine(proj, box_scale, box_offset);
 
             const Surface3DUniforms& su = peel_.active ? peel_surface_u_ : surface_u_;
             glUseProgram(peel_.active ? peel_surface_program_ : surface_program_);
@@ -5947,25 +5903,9 @@ void main() {
                                c.edges != s.opts.edges;
 
             if (stale) {
-                // Anchor at the data's middle, for float precision.
-                double lo[3], hi[3]; {
-                    const Vec3 p0 = s.vertex(0);
-                    const double c0[3] = {p0.x, p0.y, p0.z};
-                    for (int a = 0; a < 3; ++a) {
-                        lo[a] = c0[a];
-                        hi[a] = c0[a];
-                    }
-                    for (std::size_t i = 1; i < s.count(); ++i) {
-                        const Vec3 p = s.vertex(i);
-                        const double cc[3] = {p.x, p.y, p.z};
-                        for (int a = 0; a < 3; ++a) {
-                            lo[a] = std::min(lo[a], cc[a]);
-                            hi[a] = std::max(hi[a], cc[a]);
-                        }
-                    }
-                }
-                // In scale space, as the buffer's values.
-                const Vec3 anchor = scale_anchor(tf, lo, hi);
+                BufferBounds3D bounds;
+                for (std::size_t i = 0; i < s.count(); ++i) bounds.add(tf, s.vertex(i));
+                const BufferFrame3D buffer(tf, bounds.lo, bounds.hi);
 
                 std::vector<float> verts;
                 std::vector<float> edges;
@@ -5989,9 +5929,7 @@ void main() {
                     for (int k = 0; k < 3; ++k) {
                         const Color col = surface_tri_vertex_color(s, face.vert[k], vc);
                         const double t = s.colormapped() ? surface_tri_vertex_t(s, face.vert[k], vc) : 0.0;
-                        verts.push_back(static_cast<float>(tf.sx(face.p[k].x) - anchor.x));
-                        verts.push_back(static_cast<float>(tf.sy(face.p[k].y) - anchor.y));
-                        verts.push_back(static_cast<float>(tf.sz(face.p[k].z) - anchor.z));
+                        buffer.append(verts, tf.to_scale(face.p[k].x, face.p[k].y, face.p[k].z));
                         verts.push_back(col.r);
                         verts.push_back(col.g);
                         verts.push_back(col.b);
@@ -6005,9 +5943,7 @@ void main() {
                         surface_tri_face_edges(face, seg);
                         for (const auto& e: seg)
                             for (const Vec3& p: e) {
-                                edges.push_back(static_cast<float>(tf.sx(p.x) - anchor.x));
-                                edges.push_back(static_cast<float>(tf.sy(p.y) - anchor.y));
-                                edges.push_back(static_cast<float>(tf.sz(p.z) - anchor.z));
+                                buffer.append(edges, tf.to_scale(p.x, p.y, p.z));
                             }
                     }
                 }
@@ -6030,7 +5966,7 @@ void main() {
                 }
 
                 c.data_generation = data_generation_;
-                c.anchor = anchor;
+                c.buffer = buffer;
                 c.shading = s.opts.shading;
                 c.alpha = s.opts.alpha;
                 c.color = *s.opts.color;
@@ -6046,7 +5982,7 @@ void main() {
             if (c.verts == 0) continue;
 
             float box_scale[3], box_offset[3];
-            proj.box_affine(c.anchor, box_scale, box_offset);
+            c.buffer.affine(proj, box_scale, box_offset);
 
             const SurfaceTriUniforms& su = peel_.active ? peel_surface_tri_u_ : surface_tri_u_;
             glUseProgram(peel_.active ? peel_surface_tri_program_ : surface_tri_program_);
@@ -6212,36 +6148,16 @@ void main() {
                                c.scales != scales;
 
             if (stale) {
-                // Anchor at the bounding-box centre, for float precision.
-                double lo[3] = {
-                    std::numeric_limits<double>::max(),
-                    std::numeric_limits<double>::max(),
-                    std::numeric_limits<double>::max()
-                };
-                double hi[3] = {
-                    -std::numeric_limits<double>::max(),
-                    -std::numeric_limits<double>::max(),
-                    -std::numeric_limits<double>::max()
-                };
-                for (std::size_t i = 0; i < s.count(); ++i) {
-                    if (!tf.placeable(s.x[i], s.y[i], s.z[i])) continue;
-                    const double p[3] = {s.x[i], s.y[i], s.z[i]};
-                    for (int a = 0; a < 3; ++a) {
-                        lo[a] = std::min(lo[a], p[a]);
-                        hi[a] = std::max(hi[a], p[a]);
-                    }
-                }
-                // In scale space, as the buffer's values.
-                const Vec3 anchor = scale_anchor(tf, lo, hi);
+                BufferBounds3D bounds;
+                for (std::size_t i = 0; i < s.count(); ++i) bounds.add(tf, {s.x[i], s.y[i], s.z[i]});
+                const BufferFrame3D buffer(tf, bounds.lo, bounds.hi);
 
                 std::vector<float> verts;
                 verts.reserve(s.count() * 8);
                 for (std::size_t i = 0; i < s.count(); ++i) {
                     const Color col = scatter3d_point_color(s, i, vc);
                     const bool placed = tf.placeable(s.x[i], s.y[i], s.z[i]) && !scatter3d_masked(s, vc, i);
-                    verts.push_back(static_cast<float>(tf.sx(s.x[i]) - anchor.x));
-                    verts.push_back(static_cast<float>(tf.sy(s.y[i]) - anchor.y));
-                    verts.push_back(static_cast<float>(tf.sz(s.z[i]) - anchor.z));
+                    buffer.append(verts, placed ? tf.to_scale(s.x[i], s.y[i], s.z[i]) : buffer.anchor);
                     // 0 hides a point, as one a log axis can't place or the norm masks.
                     verts.push_back(placed ? marker_size_at(s, i) : 0.0f);
                     verts.push_back(col.r);
@@ -6260,7 +6176,7 @@ void main() {
                 c.host = scatter3d_translucent(s) ? std::move(verts) : std::vector<float>{};
 
                 c.data_generation = data_generation_;
-                c.anchor = anchor;
+                c.buffer = buffer;
                 c.size = s.opts.size;
                 c.alpha = marker_face_alpha(s.opts);
                 c.color = *s.opts.color;
@@ -6274,7 +6190,7 @@ void main() {
             if (c.points == 0) continue;
 
             float box_scale[3], box_offset[3];
-            proj.box_affine(c.anchor, box_scale, box_offset);
+            c.buffer.affine(proj, box_scale, box_offset);
 
             const Scatter3DUniforms& su = peel_.active ? peel_scatter3d_u_ : scatter3d_u_;
             glUseProgram(peel_.active ? peel_scatter3d_program_ : scatter3d_program_);
@@ -6399,35 +6315,15 @@ void main() {
                                c.scales != scales;
 
             if (stale) {
-                // Anchor at the bounding-box centre, for float precision.
-                double lo[3] = {
-                    std::numeric_limits<double>::max(),
-                    std::numeric_limits<double>::max(),
-                    std::numeric_limits<double>::max()
-                };
-                double hi[3] = {
-                    -std::numeric_limits<double>::max(),
-                    -std::numeric_limits<double>::max(),
-                    -std::numeric_limits<double>::max()
-                };
+                BufferBounds3D bounds;
+                for (std::size_t i = 0; i < l.count(); ++i) bounds.add(tf, {l.x[i], l.y[i], l.z[i]});
+                const BufferFrame3D buffer(tf, bounds.lo, bounds.hi);
                 const auto placed = [&](std::size_t i) { return tf.placeable(l.x[i], l.y[i], l.z[i]); };
-                for (std::size_t i = 0; i < l.count(); ++i) {
-                    if (!placed(i)) continue;
-                    const double p[3] = {l.x[i], l.y[i], l.z[i]};
-                    for (int a = 0; a < 3; ++a) {
-                        lo[a] = std::min(lo[a], p[a]);
-                        hi[a] = std::max(hi[a], p[a]);
-                    }
-                }
-                // In scale space, as the buffer's values.
-                const Vec3 anchor = scale_anchor(tf, lo, hi);
 
                 const std::size_t n = l.count();
                 const std::size_t segs = l.segment_count();
                 auto put = [&](std::vector<float>& v, std::size_t i) {
-                    v.push_back(static_cast<float>(tf.sx(l.x[i]) - anchor.x));
-                    v.push_back(static_cast<float>(tf.sy(l.y[i]) - anchor.y));
-                    v.push_back(static_cast<float>(tf.sz(l.z[i]) - anchor.z));
+                    buffer.append(v, tf.to_scale(l.x[i], l.y[i], l.z[i]));
                 };
 
                 std::vector<float> verts;
@@ -6494,7 +6390,7 @@ void main() {
                 c.host = translucent ? std::move(verts) : std::vector<float>{};
 
                 c.data_generation = data_generation_;
-                c.anchor = anchor;
+                c.buffer = buffer;
                 c.alpha = l.opts.alpha;
                 c.color = *l.opts.color;
                 c.colormapped = l.colormapped();
@@ -6508,7 +6404,7 @@ void main() {
             if (c.segs == 0) continue;
 
             float box_scale[3], box_offset[3];
-            proj.box_affine(c.anchor, box_scale, box_offset);
+            c.buffer.affine(proj, box_scale, box_offset);
 
             const Line3DUniforms& lu = peel_.active ? peel_line3d_u_ : line3d_u_;
             glUseProgram(peel_.active ? peel_line3d_program_ : line3d_program_);

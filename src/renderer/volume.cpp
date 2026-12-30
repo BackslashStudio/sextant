@@ -9,16 +9,16 @@
 namespace sextant {
     std::vector<VolumePiece> volume_pieces(std::span<const double> axis, double lo, double hi,
                                            double side, const AxisScale& scale) {
-        const double s_lo = scale.fwd(lo), span = scale.fwd(hi) - s_lo;
+        const double s_lo = scale.fwd(lo), s_hi = scale.fwd(hi);
         const bool rising = axis.back() > axis.front();
         const double a = std::max(std::min(lo, hi), std::min(axis.front(), axis.back()));
         const double b = std::min(std::max(lo, hi), std::max(axis.front(), axis.back()));
-        if (!(a < b) || !std::isfinite(span) || span == 0.0) return {};
+        if (!(a < b) || !std::isfinite(s_lo) || !std::isfinite(s_hi) || s_lo == s_hi) return {};
 
         // On a symlog axis the curvature changes at the threshold, so cut there.
         const double cut = scale.kind == Scale::Symlog ? scale.linthresh : 0.0;
         const auto box = [&](double v) {
-            return static_cast<float>(((scale.fwd(v) - s_lo) / span - 0.5) * side);
+            return static_cast<float>(Transform3D::axis_to_box(scale.fwd(v), s_lo, s_hi, side));
         };
         std::vector<VolumePiece> out;
         out.reserve(axis.size() + 2);
@@ -35,12 +35,16 @@ namespace sextant {
                 double k = 0.0;
                 const bool curved = scale.kind == Scale::Log ||
                     (scale.kind == Scale::Symlog && (v0 >= cut || v1 <= -cut));
-                if (curved) k = std::log(v1 / v0);
+                if (curved) k = std::log(std::abs(v1)) - std::log(std::abs(v0));
                 if (std::abs(k) < 1e-5) k = 0.0;
-                const double width = axis[i + 1] - axis[i];
-                out.push_back({box(v0), box(v1), static_cast<int>(i), static_cast<float>(k),
-                               static_cast<float>((v0 - axis[i]) / width),
-                               static_cast<float>((v1 - axis[i]) / width)});
+                const float p0 = box(v0), p1 = box(v1);
+                // Adjacent knots may coincide after narrowing. Neither the
+                // shader nor the pick ray can interpolate a zero-width piece.
+                if (p0 != p1) {
+                    out.push_back({p0, p1, static_cast<int>(i), static_cast<float>(k),
+                                   static_cast<float>(axis_fraction(v0, axis[i], axis[i + 1])),
+                                   static_cast<float>(axis_fraction(v1, axis[i], axis[i + 1]))});
+                }
                 v0 = v1;
             }
         }
@@ -59,7 +63,7 @@ namespace sextant {
     // Whole axis, starting at the smallest positive sample on a log scale.
     static double volume_extent(std::span<const double> axis, double lo, double hi, double side,
                                 const AxisScale& scale) {
-        const double span = scale.fwd(hi) - scale.fwd(lo);
+        const double s_lo = scale.fwd(lo), s_hi = scale.fwd(hi);
         double first = 0.0, last = 0.0;
         bool any = false;
         for (const double v : axis) {
@@ -68,22 +72,35 @@ namespace sextant {
             last = v;
             any = true;
         }
-        if (!any || span == 0.0) return 0.0;
-        return std::abs((scale.fwd(last) - scale.fwd(first)) / span * side);
+        if (!any || s_hi == s_lo) return 0.0;
+        // Use the whole grid, not the clipped pieces. Either span may
+        // overflow independently, so halve both in that case.
+        const double from = scale.fwd(first), to = scale.fwd(last);
+        const double grid = to - from, view = s_hi - s_lo;
+        const double ratio = std::isfinite(grid) && std::isfinite(view) ? grid / view
+            : (to * 0.5 - from * 0.5) / (s_hi * 0.5 - s_lo * 0.5);
+        return std::abs(ratio * side);
     }
 
     double visible_volume_extent(const VolumePlot& v, const Transform3D& tf) {
         // Reject before scanning. Use the original axes: the first positive
         // sample on a log axis may be inside an averaged block.
         const CowVec<double>* axes[3] = {&v.x, &v.y, &v.z};
+        const double sides[] = {tf.aspect.x, tf.aspect.y, tf.aspect.z};
+        const double lows[] = {tf.xmin, tf.ymin, tf.zmin}, highs[] = {tf.xmax, tf.ymax, tf.zmax};
         for (int a = 0; a < 3; ++a) {
             const auto& axis = axes[a]->get();
-            const double span = tf.scale(a).fwd(tf.high(a)) - tf.scale(a).fwd(tf.low(a));
-            if (!std::isfinite(span) || span == 0.0 ||
-                std::max(axis.front(), axis.back()) <= tf.low(a) ||
-                std::min(axis.front(), axis.back()) >= tf.high(a)) return 0.0;
+            const double left = std::max(std::min(axis.front(), axis.back()), tf.low(a));
+            const double right = std::min(std::max(axis.front(), axis.back()), tf.high(a));
+            if (!(left < right)) return 0.0;
+            const auto& scale = tf.scale(a);
+            const double lo = scale.fwd(lows[a]), hi = scale.fwd(highs[a]);
+            if (!std::isfinite(lo) || !std::isfinite(hi) || lo == hi) return 0.0;
+            const auto box = [&](double x) {
+                return static_cast<float>(Transform3D::axis_to_box(scale.fwd(x), lo, hi, sides[a]));
+            };
+            if (box(left) == box(right)) return 0.0;
         }
-        const double sides[3] = {tf.aspect.x, tf.aspect.y, tf.aspect.z};
         double extent = 0.0;
         for (int a = 0; a < 3; ++a)
             extent = std::max(extent, volume_extent(axes[a]->get(), tf.low(a), tf.high(a), sides[a], tf.scale(a)));

@@ -1,4 +1,4 @@
-// The raster scene: one order across kinds, depth peeling, and surface shading
+// The raster scene: wide coordinates, one order across kinds, depth peeling, and surface shading
 // across cached frames. Part of sextant_layout_test; see layout_test.h.
 #include <glad/glad.h>
 #include "layout_test.h"
@@ -24,6 +24,66 @@ namespace lt {
             }
             ~CountStaticArrayUploads() { glad_glBufferData = previous_buffer_data; }
         };
+    }
+
+    void test_wide_coordinates3d() {
+        std::printf("\n[3D: finite x coordinates with an overflowing span]\n");
+        using namespace sextant;
+        constexpr int W = 320, H = 320;
+        GLContext ctx({.width = W, .height = H, .title = "layout_test", .visible = false});
+        RenderDevice dev;
+
+        // Only x changes units. Hide the box labels and use a fresh renderer for
+        // each image so the wide scene must upload its own vertices.
+        const auto render = [&](double extent, auto draw) {
+            auto fig = Figure::create({.width = W, .height = H});
+            auto ax = fig->add_subplot3d(1, 1, 1);
+            ax->set_axis_visible(false).grid(false);
+            ax->set_camera({.azimuth = -90.0, .elevation = 45.0, .projection = Projection::Orthographic});
+            ax->set_xlim(-extent, extent).set_ylim(-1.0, 1.0).set_zlim(-1.0, 1.0);
+            const double x[] = {-extent, extent};
+            draw(*ax, x);
+            DataRenderer renderer;
+            return render_figure_rgba(dev, renderer, detail::FigureAccess::impl(*fig).build_figure_snapshot(), W, H);
+        };
+        const RgbaImage empty = render(1.0, [](Axes3D&, const auto&) {});
+        const auto compare = [&](const std::string& kind, auto draw) {
+            const RgbaImage normal = render(1.0, draw);
+            const RgbaImage wide = render(1e308, draw);
+            check(render_differs(normal, empty), kind + ": the unit-scale geometry is visible");
+            check(same_render(normal, wide), kind + ": x from -1e308 to 1e308 renders like -1 to 1");
+            check(same_render(normal, render(1e-200, draw)), kind + ": tiny x coordinates retain their separation");
+        };
+
+        const double y[] = {0.0, 0.0}, z[] = {-0.5, 0.5};
+        compare("line3d", [&](Axes3D& ax, const auto& x) {
+            ax.line3d(x, y, z, {.color = Color::Red, .linewidth = 12.0f});
+        });
+        compare("scatter3d", [&](Axes3D& ax, const auto& x) {
+            ax.scatter3d(x, y, z, {.color = Color::Red, .size = 36.0f});
+        });
+        compare("surface", [](Axes3D& ax, const auto& x) {
+            const double v[] = {-0.75, 0.75}, h[] = {0.0, 0.0, 0.0, 0.0};
+            ax.surface(PlaneOrientation::XY, x, v, h, {.color = Color::Red, .shading = 0.0f, .edges = false});
+        });
+
+        // The invalid sample is dropped, not clamped to the log floor. Start
+        // with the floor at the last valid sample, then pan without reuploading.
+        auto fig = Figure::create({.width = W, .height = H});
+        auto ax = fig->add_subplot3d(1, 1, 1);
+        ax->set_axis_visible(false).grid(false);
+        ax->set_xlim(2, 20).set_xscale(Scale::Log).set_ylim(-1, 1).set_zlim(-1, 1);
+        const double u[] = {-1, 1, 2}, v[] = {-0.75, 0.75}, h[6]{};
+        ax->surface(PlaneOrientation::XY, u, v, h, {.color = Color::Red, .edges = false});
+        DataRenderer warm, cold;
+        const auto before = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+        render_figure_rgba(dev, warm, before, W, H);
+        ax->set_xlim(0.5, 5);
+        auto after = detail::FigureAccess::impl(*fig).build_figure_snapshot();
+        after.data_generation = before.data_generation;
+        const auto cached = render_figure_rgba(dev, warm, after, W, H);
+        check(render_differs(cached, empty) && same_render(cached, render_figure_rgba(dev, cold, after, W, H)),
+              "surface: cached log pan retains the valid cell next to a dropped sample");
     }
 
     void test_surface_shading_cache() {
