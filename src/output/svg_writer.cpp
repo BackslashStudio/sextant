@@ -1303,31 +1303,31 @@ static void emit_contours3d(std::ostringstream& o, const SvgAxesData& d) {
 static void emit_spines(std::ostringstream& o, const SvgAxesData& d) {
     const ResolvedFrame& st = d.frame_style;
     const PlotRect& r = d.layout.frame;
-    struct Edge { const Spine& spine; char dir; float x, y, to; };
+    struct Edge { const Spine& spine; char dir; float x, y, to; std::optional<float> width = {}; };
     const Edge all[4] = {
         {st.edges.bottom, 'H', r.x, r.y + r.h, r.x + r.w},
-        {st.edges.top, 'H', r.x, r.y, r.x + r.w},
+        {st.edges.top, 'H', r.x, r.y, r.x + r.w, st.top_width},
         {st.edges.left, 'V', r.x, r.y, r.y + r.h},
-        {st.edges.right, 'V', r.x + r.w, r.y, r.y + r.h},
+        {st.edges.right, 'V', r.x + r.w, r.y, r.y + r.h, st.right_width},
     };
-    const auto end_path = [&](const Color& c) {
+    const auto end_path = [&](const Color& c, float width) {
         o << "\" fill=\"none\" stroke=\"" << rgb(c)
           << "\" stroke-opacity=\"" << c.a
-          << "\" stroke-width=\"" << st.linewidth << "\"/>\n";
+          << "\" stroke-width=\"" << width << "\"/>\n";
     };
 
     bool any = false;
     for (const Edge& e : all)
-        if (e.spine.on && !e.spine.color) {
+        if (e.spine.on && !e.spine.color && !e.width) {
             if (!any) o << "  <path d=\"";
             any = true;
             o << "M" << e.x << " " << e.y << e.dir << e.to << " ";
         }
-    if (any) end_path(st.color);
+    if (any) end_path(st.color, st.linewidth);
     for (const Edge& e : all)
-        if (e.spine.on && e.spine.color) {
+        if (e.spine.on && (e.spine.color || e.width)) {
             o << "  <path d=\"M" << e.x << " " << e.y << e.dir << e.to << " ";
-            end_path(*e.spine.color);
+            end_path(e.spine.color.value_or(st.color), e.width.value_or(st.linewidth));
         }
 }
 
@@ -1473,7 +1473,7 @@ static void emit_titles(std::ostringstream& o, const SvgAxesData& d) {
     const auto font_attrs = [&](float fsz, const Color& c) {
         std::ostringstream a;
         a << " font-family=\"" << svg_font_family(d.axes_style) << "\""
-          << " font-size=\"" << fsz << "\" fill=\"" << rgb(c) << "\"";
+          << " font-size=\"" << fsz << "\" fill=\"" << rgb(c) << "\"" << fill_opacity(c);
         return a.str();
     };
     if (!d.title.empty()) {
@@ -2395,8 +2395,18 @@ static void emit_one_axes(std::ostringstream& o, const SvgFigureData& fd, std::s
         // After the grid, as in NanoVG: an interior axis line goes over the grid.
         emit_interior_axes(o, *l);
     }
+    std::vector<SvgAxesData> secondary;
+    for (const auto& edge : d.layout.secondary) {
+        auto& a = secondary.emplace_back();
+        a.layout = edge;
+        a.axes_style = edge.decoration->axes_style;
+        a.xtitle = edge.decoration->xtitle;
+        a.ytitle = edge.decoration->ytitle;
+        emit_ticks_and_labels(o, a, idx);
+    }
     begin_decoration_clip(o, d, idx);
     for (const SvgAxesData* l : layers_of(d)) emit_titles(o, *l);
+    for (const auto& a : secondary) emit_titles(o, a);
     end_decoration_clip(o, d);
     for (const SvgAxesData* l : layers_of(d)) {
         for (const auto& path : l->layout.indicator_paths) {

@@ -207,8 +207,11 @@ void render_frame(RenderDevice& dev, DataRenderer& data,
             if (t.axis_on) nvg.draw_ticks(c.twins[k], drawn_style(t.axes_style, c.twins[k]), t.grid_enabled,
                                           t.grid_opts, c.slot.is_free() ? &twin_clip : nullptr);
         }
+        for (const auto& edge : c.secondary)
+            nvg.draw_ticks(edge, edge.decoration->axes_style, false, {}, viewport);
         nvg.draw_titles(c, snap);
         for (std::size_t k = 0; k < twins.size(); ++k) nvg.draw_titles(c.twins[k], twins[k].snap);
+        for (const auto& edge : c.secondary) nvg.draw_titles(edge, *edge.decoration);
         // Texts over the frame furniture, under the legend and colorbar; a
         // layer's pie labels and percents under its own texts.
         const auto draw_texts_of = [&](const RenderSnapshot& s, const CoordTransform& tr) {

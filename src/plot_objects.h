@@ -1,6 +1,7 @@
 #pragma once
 #include "sextant/style.h"
 #include "sextant/axes3d.h"
+#include "sextant/axes.h"
 #include "sextant/object_id.h"
 #include "axis_scale.h"
 #include "color_norm.h"
@@ -1303,9 +1304,35 @@ struct AxesAspect {
 // Default padding at each end of an automatic axis, as a fraction of its span.
 inline constexpr double kAutoScalePad = 0.05;
 
+namespace detail {
+    // Caller and snapshot hold independent copies; no handle or host link crosses threads.
+    struct SecondaryData {
+        SecondaryData(AxisTransform t, bool horizontal, bool math)
+            : transform(std::move(t)), x(horizontal), mathtext(math) {}
+        AxisTransform transform;
+        bool x, mathtext;
+        bool visible = true;
+        AxisScale scale;
+        std::optional<std::vector<Tick>> ticks;
+        int count = kDefaultTickCount;
+        std::string format, title;
+        SecondaryAxisStyle style;
+        // Frozen navigation furniture is reusable only for this configuration.
+        unsigned long long layout_stamp = next_snapshot_generation();
+
+        // Trim a primary interval in place; false for an empty or disconnected view.
+        bool intersect(double& lo, double& hi) const;
+        bool table_endpoint(double x_value) const {
+            return transform.kind_ == AxisTransform::Kind::Table && !transform.x_.empty()
+                   && (x_value == transform.x_.front() || x_value == transform.x_.back());
+        }
+    };
+}
+
 // Everything the render thread needs from Axes::Impl: decoration and limits
 // copied, plot data shared via CowVec. Built by Axes::Impl::build_snapshot().
 struct RenderSnapshot {
+    std::vector<detail::SecondaryData> secondary;
     std::vector<InsetIndicator> indicators;
     std::vector<LinePlot>     lines;
     std::vector<ScatterPlot>  scatters;

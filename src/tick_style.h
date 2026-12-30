@@ -41,10 +41,11 @@ struct ResolvedFrame {
     Spines edges;
     Color color;  // Also the stroke shared by edges with no override.
     float linewidth = 1.0f;
+    std::optional<float> top_width, right_width;
 };
 
 inline ResolvedFrame resolve_frame(const AxesStyle& host, const AxesStyle* twinx, const AxesStyle* twiny) {
-    ResolvedFrame frame{host.spines, host.spine_color, host.spine_linewidth};
+    ResolvedFrame frame{host.spines, host.spine_color, host.spine_linewidth, {}, {}};
     const auto overlay = [](Spine& edge, const Spine& twin) {
         edge.on = edge.on && twin.on;
         if (twin.color) edge.color = twin.color;

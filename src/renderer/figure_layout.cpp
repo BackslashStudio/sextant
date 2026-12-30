@@ -118,7 +118,18 @@ namespace sextant {
             int layer = 0;
             bool ytitle_right = false, xtitle_top = false;
             // The cell's twins, on the cell's own prep only.
-            std::vector<CellPrep> twins;
+            std::vector<CellPrep> twins, secondary;
+
+            float mark_reach(const TickLook& look, bool x) const {
+                if (!(x ? xminor : yminor).empty()) {
+                    if (decoration) return std::max(look.length, look.minor_length);
+                    if ((x ? xaxis : yaxis).high)
+                        for (const auto& edge : secondary)
+                            if (edge.decoration->xaxis_on == x) return std::max(look.length, look.minor_length);
+                }
+                return look.length;
+            }
+            std::shared_ptr<const RenderSnapshot> decoration;
 
             // 3D only: z ticks, every axis' minors and the data->box transform,
             // resolved once.
@@ -142,6 +153,150 @@ namespace sextant {
             return a;
         }
 
+        void measure_tick_labels(CellPrep& p, const RenderSnapshot& snap) {
+            const auto& st = snap.axes_style;
+            const auto& limits = p.limits;
+            const TickLook xk = tick_look(st, TickAxis::X), yk = tick_look(st, TickAxis::Y);
+            p.xblocks = tick_blocks(p.xticks, limits.xmin, limits.xmax, snap.xscale, st.font_path, xk);
+            p.yblocks = tick_blocks(p.yticks, limits.ymin, limits.ymax, snap.yscale, st.font_path, yk);
+            p.max_xlabel_h = p.xblocks.blocks.empty() ? tallest_label(p.xticks, st.font_path, xk.label_fontsize)
+                                                      : p.xblocks.height;
+            p.max_ylabel_w = p.yblocks.blocks.empty() ? widest_label(p.yticks, st.font_path, yk.label_fontsize)
+                                                      : p.yblocks.width;
+        }
+
+        // Generate and format in secondary units. Only the positions go back
+        // through the inverse: the host's transform does all pixel placement.
+        void secondary_ticks(CellPrep& p, const detail::SecondaryData& a, const AxisScale& host) {
+            const auto& l = p.limits;
+            const double first = a.x ? l.xmin : l.ymin, last = a.x ? l.xmax : l.ymax;
+            double lo = std::min(first, last), hi = std::max(first, last);
+            if (!a.intersect(lo, hi)) return;
+            const auto u = a.transform.forward(lo), v = a.transform.forward(hi);
+            if ((!u || !v) && !a.ticks) return;
+            const int target = std::min(a.count, 10000);
+            // A base arbitrarily close to one can put billions of powers
+            // in view. Thin before the ticker enumerates minors or casts
+            // exponents to int. The new powers are a subset of the old ones.
+            auto spacing = a.scale;
+            bool powers = mathtext_on();
+            std::string format = a.format;
+            if (!spacing.linear() && u && v && spacing.base < 1.02) {
+                // The ordinary %g base label can round a near-unit base to
+                // one. Show the actual tick values, not misleading powers.
+                if (spacing.base < 1.00001 && format.empty()) format = "%.17g";
+                const double high = std::max(std::abs(*u), std::abs(*v));
+                const double low = spacing.kind == Scale::Log ? std::min(*u, *v) : spacing.linthresh;
+                if (high > 0 && low > 0) {
+                    const double extent = std::max(std::abs(std::log(low)), std::abs(std::log(high)));
+                    const double stride = std::ceil(extent / (40000 * std::log(spacing.base)));
+                    if (stride > 1) {
+                        spacing.base = std::pow(spacing.base, stride);
+                        powers = false; // show values, not powers of a substituted base
+                    }
+                }
+            }
+            auto& ticks = a.x ? p.xticks : p.yticks;
+            auto& minors = a.x ? p.xminor : p.yminor;
+            const auto map = [&](double value, bool generated) -> std::optional<double> {
+                if (!std::isfinite(value) || !a.scale.valid(value)) return {};
+                const auto primary = a.transform.inverse(value);
+                if (primary && *primary >= lo && *primary <= hi) return primary;
+                // Only a rounded table boundary can lack an inverse. For a
+                // defined position bound the displacement in host scale space.
+                if (!primary && !generated) return {};
+                if (primary && !host.valid(*primary)) return {};
+                const auto close = [&](double edge) {
+                    if (!primary) return a.table_endpoint(edge);
+                    const double pos = host.fwd(*primary), bound = host.fwd(edge);
+                    const double span = host.fwd(hi) * 1e-9 - host.fwd(lo) * 1e-9;
+                    return std::isfinite(pos) && std::isfinite(bound) && std::isfinite(span)
+                           && std::abs(pos - bound) <= std::max(span, std::abs(bound) * 0x1p-48);
+                };
+                // The ticker's first + k * step can land just beyond a closed
+                // endpoint (e.g. 6 * .05). Never extend an explicit domain.
+                if (generated && u && v && *u != *v && (value < std::min(*u, *v) || value > std::max(*u, *v))) {
+                    // Never snap zero into a one-sided interval: it may be
+                    // an undefined reciprocal, not a rounded table endpoint.
+                    if (value == 0) return {};
+                    // Bound arithmetic error by the scale of the operands in
+                    // first + k * step, not by the ticker's looser view margin.
+                    const double tol = (spacing.linear() ? std::max(std::abs(*u), std::abs(*v))
+                                                         : std::abs(value)) * 0x1p-50;
+                    if (std::isfinite(tol) && std::abs(value - *u) <= tol && close(lo)) return lo;
+                    if (std::isfinite(tol) && std::abs(value - *v) <= tol && close(hi)) return hi;
+                }
+                // A rounded secondary endpoint (e.g. 32.45 F) can lose many
+                // primary ulps when the offset is subtracted. Bracket it with
+                // the next representable secondary value toward the interior.
+                // Never snap a visibly off-screen inverse: a huge offset can
+                // make even one secondary ulp span much of the host view.
+                if (primary && u && v && *u != *v && (value == *u || value == *v)) {
+                    const bool lower = value == *u;
+                    const double edge = lower ? lo : hi;
+                    const auto inner = a.transform.inverse(std::nextafter(value, lower ? *v : *u));
+                    if (inner && (lower ? *inner >= edge : *inner <= edge) && close(edge))
+                        return edge;
+                }
+                return {};
+            };
+            // Explicit ticks still have a usable inverse if a view endpoint overflows.
+            auto candidates = a.ticks ? relabel_ticks(*a.ticks, a.format)
+                                      : scale_ticks(*u, *v, spacing, format, powers, target, true);
+            for (auto& t : candidates) {
+                if (const auto pos = map(t.value, !a.ticks)) {
+                    t.value = *pos;
+                    ticks.push_back(std::move(t));
+                }
+            }
+            if (u && v)
+                for (double m : minors_for(a.style.minor_ticks, a.ticks, *u, *v, spacing, target))
+                    if (const auto pos = map(m, true)) minors.push_back(*pos);
+            // The first and last labels determine the left/right overhang.
+            if (a.ticks)
+                std::stable_sort(ticks.begin(), ticks.end(), [first, last](const Tick& lhs, const Tick& rhs) {
+                    return first < last ? lhs.value < rhs.value : lhs.value > rhs.value;
+                });
+            else if (first > last) std::reverse(ticks.begin(), ticks.end());
+        }
+
+        CellPrep prepare_secondary(const RenderSnapshot& host, const ResolvedLimits& l,
+                                   const detail::SecondaryData& a) {
+            CellPrep p;
+            p.limits = l;
+            p.xaxis = edge_axis(true, l.ymin, l.ymax);
+            p.yaxis = edge_axis(true, l.xmin, l.xmax);
+            p.xtitle_top = p.ytitle_right = true;
+            p.xlabels = p.ylabels = a.style.show_tick_labels;
+            if (a.style.show_ticks) secondary_ticks(p, a, a.x ? host.xscale : host.yscale);
+
+            // Adapt the single edge to the same measurement and drawing paths
+            // as an ordinary axis, without adding a navigable layer.
+            auto edge = std::make_shared<RenderSnapshot>();
+            edge->xscale = host.xscale;
+            edge->yscale = host.yscale;
+            edge->xaxis_on = a.x;
+            edge->yaxis_on = !a.x;
+            (a.x ? edge->xtitle : edge->ytitle) = a.title;
+            auto& st = edge->axes_style;
+            const auto& look = a.style;
+            st.show_xticks = !p.xticks.empty() || !p.xminor.empty();
+            st.show_yticks = !p.yticks.empty() || !p.yminor.empty();
+            st.tick_color = look.tick_color;
+            st.tick_length = look.tick_length;
+            st.tick_linewidth = look.tick_linewidth;
+            st.minor_tick_length = look.minor_tick_length;
+            st.label_color = look.label_color;
+            st.label_fontsize = look.label_fontsize;
+            st.xtick_rotation = st.ytick_rotation = look.tick_rotation;
+            st.xtitle_color = st.ytitle_color = look.title_color;
+            st.xtitle_fontsize = st.ytitle_fontsize = look.title_fontsize;
+            st.font_path = look.font_path;
+            measure_tick_labels(p, *edge);
+            p.decoration = std::move(edge);
+            return p;
+        }
+
         // `limits` from resolve_figure_limits(), which sees share groups whole.
         CellPrep prepare(const RenderSnapshot& snap, const ResolvedLimits& limits) {
             CellPrep p;
@@ -154,13 +309,10 @@ namespace sextant {
             p.yticks = ticks_for(snap.yticks_override, limits.ymin, limits.ymax, snap.yscale, snap.ytick_format, ny);
             p.xminor = minors_for(st.minor_xticks, snap.xticks_override, limits.xmin, limits.xmax, snap.xscale, nx);
             p.yminor = minors_for(st.minor_yticks, snap.yticks_override, limits.ymin, limits.ymax, snap.yscale, ny);
-            const TickLook xk = tick_look(st, TickAxis::X), yk = tick_look(st, TickAxis::Y);
-            p.xblocks = tick_blocks(p.xticks, limits.xmin, limits.xmax, snap.xscale, st.font_path, xk);
-            p.yblocks = tick_blocks(p.yticks, limits.ymin, limits.ymax, snap.yscale, st.font_path, yk);
-            p.max_xlabel_h = p.xblocks.blocks.empty() ? tallest_label(p.xticks, st.font_path, xk.label_fontsize)
-                                                      : p.xblocks.height;
-            p.max_ylabel_w = p.yblocks.blocks.empty() ? widest_label(p.yticks, st.font_path, yk.label_fontsize)
-                                                      : p.yblocks.width;
+            measure_tick_labels(p, snap);
+            if (snap.axis_on)
+                for (const auto& a : snap.secondary)
+                    if (a.visible) p.secondary.push_back(prepare_secondary(snap, limits, a));
             p.xaxis = place_axis(st.xaxis_y, st.origin_y, p.limits.ymin, p.limits.ymax, snap.yscale);
             p.yaxis = place_axis(st.yaxis_x, st.origin_x, p.limits.xmin, p.limits.xmax, snap.xscale);
             return p;
@@ -278,12 +430,15 @@ namespace sextant {
             // The tick band goes on the side its labels fall. A hidden axis
             // (AxesStyle::show_xticks/show_yticks) has none, and hidden labels
             // (show_xtick_labels) leave the marks only.
+            const float x_clear = prep.decoration ? m.secondary_top : 0.0f;
+            const float y_clear = prep.decoration ? m.secondary_right : 0.0f;
+            const float x_mark = prep.mark_reach(xk, true), y_mark = prep.mark_reach(yk, false);
             const float x_band = !sx ? 0.0f
-                                 : xl ? xk.length + kTickLabelGap + prep.max_xlabel_h
-                                      : xk.length;
+                                 : xl ? x_clear + x_mark + kTickLabelGap + prep.max_xlabel_h
+                                      : x_clear + x_mark;
             const float y_band = !sy ? 0.0f
-                                 : yl ? yk.length + kTickLabelGap + prep.max_ylabel_w
-                                      : yk.length;
+                                 : yl ? y_clear + y_mark + kTickLabelGap + prep.max_ylabel_w
+                                      : y_clear + y_mark;
 
             // On a frame edge the band lies outside it; an interior axis (always
             // labelled on its low side) reaches out only past what lies between
@@ -306,6 +461,12 @@ namespace sextant {
                 grow(m.reach_l.fixed, prep.xblocks.width * 0.5f);
                 grow(m.reach_r.fixed, prep.xblocks.width * 0.5f);
             } else if (xl && !prep.xticks.empty()) {
+                // With unordered overrides any visible label could approach
+                // the right edge. Allow for it in secondary clearance only.
+                if (m.secondary_stamps.second && (snap.xticks_override || prep.decoration))
+                    for (const auto& t : prep.xticks)
+                        if (t.value >= std::min(l.xmin, l.xmax) && t.value <= std::max(l.xmin, l.xmax))
+                            grow(m.secondary_right, label_width(st.font_path, xk.label_fontsize, t.label) * 0.5f);
                 grow(m.reach_l.fixed, half_label_width(prep.xticks, 0, st.font_path, xk.label_fontsize));
                 grow(m.reach_r.fixed, half_label_width(prep.xticks, prep.xticks.size() - 1,
                                                        st.font_path, xk.label_fontsize));
@@ -594,9 +755,18 @@ namespace sextant {
             return m;
         }
 
+        std::pair<unsigned long long, unsigned long long> secondary_stamps(const FigureAxesSnapshot& fa) {
+            std::pair<unsigned long long, unsigned long long> stamps{};
+            if (const auto* s = fa.snap2d(); s && s->axis_on)
+                for (const auto& a : s->secondary)
+                    if (a.visible) (a.x ? stamps.first : stamps.second) = a.layout_stamp;
+            return stamps;
+        }
+
         CellMeasure measure(const FigureAxesSnapshot& fa, const CellPrep& prep) {
             CellMeasure m;
             m.slot = fa.slot;
+            m.secondary_stamps = secondary_stamps(fa);
             m.is3d = fa.snap3d() != nullptr;
             visit_cell(fa, [&](const auto& s) {
                 m.title = title_band(s.title, s.axes_style);
@@ -610,6 +780,13 @@ namespace sextant {
                 add_furniture(*s2, prep, m);
                 for (std::size_t k = 0; k < fa.twins.size(); ++k)
                     add_furniture(fa.twins[k].snap, prep.twins[k], m);
+                for (const auto& edge : prep.secondary) {
+                    // A long end label on the perpendicular twin (or the other
+                    // secondary edge) may already occupy this corner.
+                    if (edge.decoration->xaxis_on) m.secondary_top = m.reach_t.fixed;
+                    else m.secondary_right = std::max(m.secondary_right, m.reach_r.fixed);
+                    add_furniture(*edge.decoration, edge, m);
+                }
             }
             return m;
         }
@@ -633,12 +810,15 @@ namespace sextant {
                 if (frozen && !m.is3d)
                     for (const CellMeasure& f: frozen->cells)
                         if (f.slot.cell_id == m.slot.cell_id && !f.is3d
-                            && f.slot.twin_x == m.slot.twin_x && f.slot.twin_y == m.slot.twin_y) {
+                            && f.slot.twin_x == m.slot.twin_x && f.slot.twin_y == m.slot.twin_y
+                            && f.secondary_stamps == m.secondary_stamps) {
                             m.reach_l = f.reach_l;
                             m.reach_r = f.reach_r;
                             m.reach_t = f.reach_t;
                             m.reach_b = f.reach_b;
                             m.titles = f.titles;
+                            m.secondary_top = f.secondary_top;
+                            m.secondary_right = f.secondary_right;
                             break;
                         }
                 out.cells.push_back(std::move(m));
@@ -1417,7 +1597,7 @@ namespace sextant {
             if (c.slot.cell_id != fa.slot.cell_id || c.slot.twin_x != fa.slot.twin_x
                 || c.slot.twin_y != fa.slot.twin_y || c.slot.index != fa.slot.index || c.slot.last != fa.slot.last
                 || c.slot.rows != fa.slot.rows || c.slot.cols != fa.slot.cols
-                || c.is3d != fa.is_3d())
+                || c.secondary_stamps != secondary_stamps(fa) || c.is3d != fa.is_3d())
                 return false;
             // Counts only; changed names or scales keep the stored sizes until the
             // next refit.
@@ -1827,7 +2007,7 @@ namespace sextant {
         // ticks, axis lines and label and title anchors. `al`: the cell's own
         // furniture (reach + axis titles, cell_o); fw/fh the figure size.
         void layout_axes(CellLayout& c, const RenderSnapshot& s2, const CellPrep& p, const PlotInsets& al,
-                         float fw, float fh) {
+                         float fw, float fh, const CellMeasure& measure) {
             const AxesStyle& st = s2.axes_style;
             c.xticks = p.xticks;
             c.yticks = p.yticks;
@@ -1862,11 +2042,12 @@ namespace sextant {
             // x labels keep one top-aligned anchor; y labels flip alignment to
             // face their axis.
             const TickLook xk = tick_look(st, TickAxis::X), yk = tick_look(st, TickAxis::Y);
-            const float xoff = xk.length + kTickLabelGap;
+            const float xoff = p.mark_reach(xk, true) + kTickLabelGap + (p.decoration ? measure.secondary_top : 0.0f);
+            const float yoff = p.mark_reach(yk, false) + kTickLabelGap + (p.decoration ? measure.secondary_right : 0.0f);
             c.xlabel_top = c.xtick_dir > 0.0f
                                ? c.xaxis_y + xoff
                                : c.xaxis_y - xoff - p.max_xlabel_h;
-            c.ylabel_x = c.yaxis_x + c.ytick_dir * (yk.length + kTickLabelGap);
+            c.ylabel_x = c.yaxis_x + c.ytick_dir * yoff;
             c.ylabel_align = c.ytick_dir > 0.0f ? HAlign::Left : HAlign::Right;
 
             // Each block's near edge faces the marks; its centre follows its tick.
@@ -1905,6 +2086,24 @@ namespace sextant {
             c.ytitle_x = p.ytitle_right ? c.frame.x + c.frame.w + al.right - ytitle_lh * 0.5f
                                         : c.frame.x - al.left + ytitle_lh * 0.5f;
             c.ytitle_y = c.frame.y + c.frame.h * 0.5f;
+
+            for (const auto& edge : p.secondary) {
+                auto& child = c.secondary.emplace_back();
+                child.slot = c.slot;
+                child.cell = c.cell;
+                child.frame = c.frame;
+                child.extended = c.extended;
+                child.reserved = c.reserved;
+                child.xgrid = child.ygrid = false;
+                child.decoration = edge.decoration;
+                layout_axes(child, *edge.decoration, edge, al, fw, fh, measure);
+                // Label anchors already include clearance. Start marks beyond
+                // the host's tick band even when its labels are hidden.
+                if (child.xaxis_on && c.xaxis_on && xa.high && st.show_xticks)
+                    child.xaxis_y -= measure.secondary_top;
+                if (child.yaxis_on && c.yaxis_on && ya.high && st.show_yticks)
+                    child.yaxis_x += measure.secondary_right;
+            }
         }
 
         // A polar cell's part, its frame already placed: the transform for its
@@ -2126,8 +2325,8 @@ namespace sextant {
                     // carries Datalim's widened limits, so a pan keeps them.
                     std::optional<ResolvedLimits> wide;
                     if (own2d->aspect.datalim()) wide = aspect_limits(*own2d, prep[i].limits, c.frame);
-                    if (wide) layout_axes(c, *own2d, reprepare(fa, *own2d, prep[i], *wide), al, fw, fh);
-                    else layout_axes(c, *own2d, prep[i], al, fw, fh);
+                    if (wide) layout_axes(c, *own2d, reprepare(fa, *own2d, prep[i], *wide), al, fw, fh, me);
+                    else layout_axes(c, *own2d, prep[i], al, fw, fh, me);
                     // Twins over the same frame; a twin's grid draws its own axis only.
                     for (std::size_t k = 0; k < fa.twins.size(); ++k) {
                         CellLayout tc;
@@ -2137,7 +2336,7 @@ namespace sextant {
                         tc.extended = c.extended;
                         tc.reserved = c.reserved;
                         tc.layer = fa.twins[k].layer;
-                        layout_axes(tc, fa.twins[k].snap, prep[i].twins[k], al, fw, fh);
+                        layout_axes(tc, fa.twins[k].snap, prep[i].twins[k], al, fw, fh, me);
                         (tc.layer == kLayerTwinX ? tc.xgrid : tc.ygrid) = false;
                         c.twins.push_back(std::move(tc));
                     }
@@ -2184,6 +2383,13 @@ namespace sextant {
         for (const TwinSnapshot& t : axes.twins) (t.layer == kLayerTwinX ? tx : ty) = &t.snap.axes_style;
         ResolvedFrame frame = resolve_frame(axes.snap2d()->axes_style, tx, ty);
         hide_axis_edges(frame.edges, c, true, true);
+        for (const auto& a : axes.snap2d()->secondary) {
+            if (!a.visible) continue;
+            auto& edge = a.x ? frame.edges.top : frame.edges.right;
+            edge.on = edge.on && a.style.spine.on;
+            if (a.style.spine.color) edge.color = a.style.spine.color;
+            (a.x ? frame.top_width : frame.right_width) = a.style.spine_linewidth;
+        }
         // A twin's own axis only: its shared one is the host's. A twin with
         // its whole axis off keeps the edge (set_axis_visible() is the layer's).
         for (const CellLayout& t : c.twins)

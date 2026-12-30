@@ -187,6 +187,9 @@ namespace sextant {
         bool is3d = false;
         // cell_a around the frame; nothing for 3D.
         AxisReach reach_l, reach_r, reach_t, reach_b;
+        // Clear perpendicular end labels before placing a secondary label band.
+        float secondary_top = 0.0f, secondary_right = 0.0f;
+        std::pair<unsigned long long, unsigned long long> secondary_stamps;
         // cell_o around cell_a: each side's axis title (gap + line); zero for 3D.
         PlotInsets titles;
         float title = 0.0f; // band above everything else
@@ -331,6 +334,10 @@ namespace sextant {
         // (kLayerTwinX/Y); 0 here.
         int layer = 0;
         std::vector<CellLayout> twins;
+
+        // Decorations only, never included in the layer list for data or input.
+        std::vector<CellLayout> secondary;
+        std::shared_ptr<const RenderSnapshot> decoration; // style and title on a secondary edge
 
         // 3D cells only (`tr`, tick lists and x/y title anchors are 2D only).
         std::optional<Box3DLayout> box3d;

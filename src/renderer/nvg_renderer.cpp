@@ -371,34 +371,34 @@ namespace sextant {
     // Four segments (each edge has its own visibility flag): one stroke in
     // the frame color, then one per edge with a color override.
     void NvgRenderer::draw_axes_border(const PlotRect& r, const ResolvedFrame& frame) {
-        struct Edge { const Spine& spine; float x0, y0, x1, y1; };
+        struct Edge { const Spine& spine; float x0, y0, x1, y1; std::optional<float> width = {}; };
         const Edge all[4] = {
             {frame.edges.bottom, r.x, r.y + r.h, r.x + r.w, r.y + r.h},
-            {frame.edges.top, r.x, r.y, r.x + r.w, r.y},
+            {frame.edges.top, r.x, r.y, r.x + r.w, r.y, frame.top_width},
             {frame.edges.left, r.x, r.y, r.x, r.y + r.h},
-            {frame.edges.right, r.x + r.w, r.y, r.x + r.w, r.y + r.h},
+            {frame.edges.right, r.x + r.w, r.y, r.x + r.w, r.y + r.h, frame.right_width},
         };
-        const auto stroke = [&](const Color& c) {
+        const auto stroke = [&](const Color& c, float width) {
             nvgStrokeColor(vg_, nvgRGBAf(c.r, c.g, c.b, c.a));
-            nvgStrokeWidth(vg_, frame.linewidth);
+            nvgStrokeWidth(vg_, width);
             nvgStroke(vg_);
         };
 
         bool any = false;
         nvgBeginPath(vg_);
         for (const Edge& e : all)
-            if (e.spine.on && !e.spine.color) {
+            if (e.spine.on && !e.spine.color && !e.width) {
                 nvgMoveTo(vg_, e.x0, e.y0);
                 nvgLineTo(vg_, e.x1, e.y1);
                 any = true;
             }
-        if (any) stroke(frame.color);
+        if (any) stroke(frame.color, frame.linewidth);
         for (const Edge& e : all)
-            if (e.spine.on && e.spine.color) {
+            if (e.spine.on && (e.spine.color || e.width)) {
                 nvgBeginPath(vg_);
                 nvgMoveTo(vg_, e.x0, e.y0);
                 nvgLineTo(vg_, e.x1, e.y1);
-                stroke(*e.spine.color);
+                stroke(e.spine.color.value_or(frame.color), e.width.value_or(frame.linewidth));
             }
     }
 

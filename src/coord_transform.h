@@ -641,16 +641,21 @@ namespace sextant {
     // `lo` is the axis end drawn first (left, bottom). A reversed axis (lo > hi,
     // set_ylim(hi, lo)) gets the same ticks in reverse, so ticks[0] stays the
     // one at the `lo` end, as the layout measures the end labels.
-    inline std::vector<Tick> generate_ticks(double lo, double hi, int target = kDefaultTickCount) {
+    inline std::vector<Tick> generate_ticks(double lo, double hi, int target = kDefaultTickCount,
+                                            bool closed_endpoints = false) {
         if (lo > hi) {
-            std::vector<Tick> ticks = generate_ticks(hi, lo, target);
+            std::vector<Tick> ticks = generate_ticks(hi, lo, target, closed_endpoints);
             std::reverse(ticks.begin(), ticks.end());
             return ticks;
         }
         if (lo >= hi) return {};
         const double step = tick_step(lo, hi, target);
         if (!(step > 0.0) || !std::isfinite(step)) return {};
-        const double first = std::ceil(lo / step) * step;
+        // A closed conversion domain may start on a multiple whose quotient
+        // rounded up (e.g. -.3 / .1). Snap before ceil, not after generation.
+        const double q = lo / step;
+        const double first = (closed_endpoints && std::abs(q - std::round(q)) <= 1e-10
+                                  ? std::round(q) : std::ceil(q)) * step;
         std::vector<Tick> ticks;
         // `first + k * step`, not `v += step`: accumulation drifts and prints e.g.
         // "-2.77556e-17" instead of "0".

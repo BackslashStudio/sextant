@@ -1321,12 +1321,17 @@ selector next to the subplot selector picks which layer the panels edit.
 ### Secondary axes
 
 For a second unit system on the same data, attach a conversion rather than a
-second plotting layer. A `SecondaryAxis` is not an `Axes`. It stores the conversion;
-it does not yet draw ticks or labels.
+second plotting layer. A `SecondaryAxis` chooses ticks in its own units, then maps
+them back onto the host's frame. It follows shared limits, inversion, aspect, zoom
+and pan. It has no independent limits, navigation, grid, plots, picks or selection.
 
 ```cpp
 auto top = host->secondary_xaxis(AxisTransform::affine(1.8, 32)); // °C to °F
+top->set_title("Temperature (°F)").set_tick_count(6).set_tick_format("%.0f");
 auto freezing = top->transform().inverse(32);                    // 0 °C
+SecondaryAxisStyle look;
+look.spine.color = look.tick_color = look.label_color = Color::Blue;
+top->set_style(look).set_tick_rotation(30);
 auto right = host->secondary_yaxis(AxisTransform::table({0, 2, 6}, {10, 6, -6}));
 auto reading = right->transform().forward(4);                    // 0
 right->remove();
@@ -1348,7 +1353,31 @@ slot and one right (`secondary_yaxis`) slot. A `twiny()` needs the top and a
 `twinx()` needs the right. A same-edge conflict in either order, or asking a twin
 for a secondary axis, throws `std::invalid_argument`.
 
-Repeating the call updates the same shared handle. `remove()` returns `true` once.
+- `set_scale(Scale, ScaleOptions = {})` selects the tick spacing, not the conversion
+  or the host scale. Linear by default; Log and Symlog use the same options and
+  validation as `Axes::set_xscale`. Automatic log ticks require positive converted
+  endpoints. For bases so close to one that exponents exceed 40,000 in magnitude,
+  the ticker samples a subset of powers and labels their values. A table ticks only
+  its intersection with the view. A reciprocal view
+  touching or crossing zero has **no ticks**, even explicit ones, until it moves clear.
+- `set_ticks(positions, labels = {})` takes secondary values. Supplied labels win;
+  remaining positions use `set_tick_format(fmt)` (one floating-point conversion,
+  as for `set_xtick_format`; `""` restores defaults). `set_ticks({})` restores
+  automatic ticks. `set_tick_count(n)` sets their positive target (default 7).
+- `set_title(text)` and `set_visible(on)` have `title()` and `visible()` getters.
+  Hiding the decoration restores the host edge. Visible marks, labels and titles
+  take measured space like other decorations; they never contribute to data limits.
+- `set_style(SecondaryAxisStyle)` replaces the look; `style()` reads it. `spine`
+  has `on` and optional `color`; the host must also enable the edge. Unset color
+  and `spine_linewidth` follow the host. `show_ticks`, `show_tick_labels` and
+  `minor_ticks` control marks and labels. Set `tick_color`, `tick_length`,
+  `tick_linewidth`, `minor_tick_length`, `label_color`, `label_fontsize`,
+  `title_color`, `title_fontsize` and `font_path` for this edge only. `tick_rotation`
+  or `set_tick_rotation(degrees)` turns labels counter-clockwise. Dimensions,
+  rotation and colour channels must be finite. Widths and lengths must be
+  nonnegative, and font sizes must be positive.
+
+Repeating the call updates only the conversion on the same shared handle. `remove()` returns `true` once.
 Removing the host, destroying it or calling its `cla()` also detaches the handle:
 `attached()` becomes false, `transform()` stays readable, and `remove()` returns
 false even if the edge has since been reused.

@@ -101,8 +101,9 @@ namespace sextant {
         }
 
         // Linear ticks on [lo, hi], relabelled with `fmt` when given.
-        inline std::vector<Tick> linear_majors(double lo, double hi, int target, const std::string& fmt) {
-            std::vector<Tick> t = generate_ticks(lo, hi, target);
+        inline std::vector<Tick> linear_majors(double lo, double hi, int target, const std::string& fmt,
+                                               bool closed_endpoints = false) {
+            std::vector<Tick> t = generate_ticks(lo, hi, target, closed_endpoints);
             if (!fmt.empty())
                 for (Tick& k: t) k.label = format_tick(fmt, k.value);
             return t;
@@ -123,7 +124,7 @@ namespace sextant {
         }
 
         inline std::vector<Tick> log_majors(const AxisScale& s, double lo, double hi, int target,
-                                            const std::string& fmt, bool math) {
+                                            const std::string& fmt, bool math, bool closed_endpoints) {
             const Decades d = decades_in(s, lo, hi);
             std::vector<Tick> out;
             if (d.count() >= 2) {
@@ -140,15 +141,15 @@ namespace sextant {
                 for (double v: v125) out.push_back(make_tick(v, format_tick(fmt, v)));
                 return out;
             }
-            return linear_majors(lo, hi, target, fmt);
+            return linear_majors(lo, hi, target, fmt, closed_endpoints);
         }
 
         inline std::vector<Tick> symlog_majors(const AxisScale& s, double lo, double hi, int target,
-                                               const std::string& fmt, bool math) {
+                                               const std::string& fmt, bool math, bool closed_endpoints) {
             // 0 and +-b^k from the first power at or past linthresh.
             const int kt = static_cast<int>(std::ceil(std::log(s.linthresh) / std::log(s.base) - 1e-9));
             const double big = std::max(std::fabs(lo), std::fabs(hi));
-            if (!(big > 0.0) || !std::isfinite(big)) return linear_majors(lo, hi, target, fmt);
+            if (!(big > 0.0) || !std::isfinite(big)) return linear_majors(lo, hi, target, fmt, closed_endpoints);
             const int kmax = static_cast<int>(std::floor(std::log(big) / std::log(s.base) + 1e-9));
             struct Cand { int k; double v; };
             std::vector<Cand> cands;
@@ -162,7 +163,7 @@ namespace sextant {
                 if (in_view(v, lo, hi)) cands.push_back({k, v});
             }
             const int n = static_cast<int>(cands.size()) + (zero ? 1 : 0);
-            if (n < 2) return linear_majors(lo, hi, target, fmt);
+            if (n < 2) return linear_majors(lo, hi, target, fmt, closed_endpoints);
             const int stride = decade_stride(n, target);
             std::vector<Tick> out;
             bool zero_done = !zero;
@@ -230,22 +231,19 @@ namespace sextant {
     // generate_ticks()). `fmt` empty = the scale's default labels: "%g" on
     // linear, powers ("$10^{3}$", "%g" with math off) on log and symlog.
     inline std::vector<Tick> scale_ticks(double lo, double hi, const AxisScale& s, const std::string& fmt,
-                                         bool math, int target = kDefaultTickCount) {
-        if (s.linear()) {
-            if (fmt.empty()) return generate_ticks(lo, hi, target);
-            return ticker_detail::linear_majors(lo, hi, target, fmt);
-        }
+                                         bool math, int target = kDefaultTickCount, bool closed_endpoints = false) {
+        if (s.linear()) return ticker_detail::linear_majors(lo, hi, target, fmt, closed_endpoints);
         if (lo > hi) {
-            std::vector<Tick> t = scale_ticks(hi, lo, s, fmt, math, target);
+            std::vector<Tick> t = scale_ticks(hi, lo, s, fmt, math, target, closed_endpoints);
             std::reverse(t.begin(), t.end());
             return t;
         }
         if (!(lo < hi)) return {};
         if (s.kind == Scale::Log) {
             if (!(lo > 0.0)) return {};
-            return ticker_detail::log_majors(s, lo, hi, target, fmt, math);
+            return ticker_detail::log_majors(s, lo, hi, target, fmt, math, closed_endpoints);
         }
-        return ticker_detail::symlog_majors(s, lo, hi, target, fmt, math);
+        return ticker_detail::symlog_majors(s, lo, hi, target, fmt, math, closed_endpoints);
     }
 
     // set_xticks() positions keep their labels; one given without a label is

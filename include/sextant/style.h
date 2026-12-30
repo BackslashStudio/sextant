@@ -864,6 +864,21 @@ namespace sextant {
         std::optional<Color> color;
     };
 
+    // One top or right edge. Unset spine colour and width follow the host.
+    struct SecondaryAxisStyle {
+        Spine spine;
+        std::optional<float> spine_linewidth;
+        bool show_ticks = true, show_tick_labels = true;
+        std::optional<bool> minor_ticks;
+        Color tick_color = {0.3f, 0.3f, 0.3f, 1.0f};
+        float tick_length = 5.0f, tick_linewidth = 1.0f, minor_tick_length = 2.5f;
+        Color label_color = {0.2f, 0.2f, 0.2f, 1.0f};
+        float label_fontsize = 11.0f, tick_rotation = 0.0f;
+        Color title_color = {0.15f, 0.15f, 0.15f, 1.0f};
+        float title_fontsize = 16.5f;
+        std::string font_path;
+    };
+
     struct Spines {
         Spine bottom, left, top, right;
     };

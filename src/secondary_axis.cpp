@@ -1,4 +1,6 @@
 #include "axes_impl.h"
+#include "rich_text.h"
+#include "ticker.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -159,8 +161,85 @@ std::optional<double> AxisTransform::inverse(double y) const {
     return finite_result(2 * (q + (std::fma(-q, a_, half) + tail) / a_));
 }
 
-SecondaryAxis::SecondaryAxis(std::shared_ptr<SecondaryAxis>& slot, AxisTransform transform)
-    : slot_(&slot), transform_(std::move(transform)) {}
+bool detail::SecondaryData::intersect(double& lo, double& hi) const {
+    if (transform.kind_ == AxisTransform::Kind::Reciprocal) return lo > 0 || hi < 0;
+    if (transform.kind_ == AxisTransform::Kind::Table) {
+        if (transform.x_.empty()) return false;
+        lo = std::max(lo, transform.x_.front());
+        hi = std::min(hi, transform.x_.back());
+    }
+    return lo <= hi;
+}
+
+SecondaryAxis::SecondaryAxis(std::shared_ptr<SecondaryAxis>& slot, AxisTransform transform, bool x, bool mathtext)
+    : slot_(&slot), data_(std::make_shared<detail::SecondaryData>(std::move(transform), x, mathtext)) {}
+
+const AxisTransform& SecondaryAxis::transform() const { return data_->transform; }
+const std::string& SecondaryAxis::title() const { return data_->title; }
+const SecondaryAxisStyle& SecondaryAxis::style() const { return data_->style; }
+bool SecondaryAxis::visible() const { return data_->visible; }
+
+SecondaryAxis& SecondaryAxis::set_scale(Scale scale, ScaleOptions opts) {
+    data_->scale = checked_axis_scale(scale, opts, "SecondaryAxis::set_scale");
+    return changed();
+}
+
+SecondaryAxis& SecondaryAxis::set_ticks(std::span<const double> pos, std::vector<std::string> labels) {
+    for (const auto& label : labels) warn_math(data_->mathtext, "SecondaryAxis::set_ticks", label);
+    if (pos.empty()) data_->ticks.reset();
+    else data_->ticks = make_tick_override(pos, std::move(labels));
+    return changed();
+}
+
+SecondaryAxis& SecondaryAxis::set_tick_count(int count) {
+    if (count < 1) throw std::invalid_argument("SecondaryAxis::set_tick_count: count must be positive");
+    data_->count = count;
+    return changed();
+}
+
+SecondaryAxis& SecondaryAxis::set_tick_format(std::string_view fmt) {
+    if (!fmt.empty() && !tick_format_ok(fmt))
+        throw std::invalid_argument("SecondaryAxis::set_tick_format: expected one floating-point conversion");
+    warn_math(data_->mathtext, "SecondaryAxis::set_tick_format", fmt);
+    data_->format = fmt;
+    return changed();
+}
+
+SecondaryAxis& SecondaryAxis::set_tick_rotation(float degrees) {
+    if (!std::isfinite(degrees)) throw std::invalid_argument("SecondaryAxis: tick rotation must be finite");
+    data_->style.tick_rotation = degrees;
+    return changed();
+}
+
+SecondaryAxis& SecondaryAxis::set_title(std::string_view text) {
+    warn_math(data_->mathtext, "SecondaryAxis::set_title", text);
+    data_->title = text;
+    return changed();
+}
+
+SecondaryAxis& SecondaryAxis::set_style(SecondaryAxisStyle style) {
+    for (float v : {style.spine_linewidth.value_or(0), style.tick_length, style.tick_linewidth,
+                    style.minor_tick_length, style.label_fontsize, style.tick_rotation, style.title_fontsize})
+        if (!std::isfinite(v)) throw std::invalid_argument("SecondaryAxis: style dimensions must be finite");
+    if (style.spine_linewidth.value_or(0) < 0 || style.tick_linewidth < 0 || style.tick_length < 0
+        || style.minor_tick_length < 0 || style.label_fontsize <= 0 || style.title_fontsize <= 0)
+        throw std::invalid_argument("SecondaryAxis: expected nonnegative marks and widths and positive font sizes");
+    for (const Color c : {style.spine.color.value_or(Color{}), style.tick_color, style.label_color, style.title_color})
+        if (!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b) || !std::isfinite(c.a))
+            throw std::invalid_argument("SecondaryAxis: colours must be finite");
+    data_->style = std::move(style);
+    return changed();
+}
+
+SecondaryAxis& SecondaryAxis::set_visible(bool on) {
+    data_->visible = on;
+    return changed();
+}
+
+SecondaryAxis& SecondaryAxis::changed() {
+    data_->layout_stamp = next_snapshot_generation();
+    return *this;
+}
 
 bool SecondaryAxis::remove() {
     if (!slot_) return false;
@@ -178,8 +257,10 @@ std::shared_ptr<SecondaryAxis> Axes::Impl::make_secondary(bool x, AxisTransform 
     if (x ? twin_y : twin_x)
         throw std::invalid_argument("A twin already occupies this secondary axis edge");
     auto& slot = x ? secondary_x : secondary_y;
-    if (slot) slot->transform_ = std::move(transform);
-    else slot.reset(new SecondaryAxis(slot, std::move(transform)));
+    if (slot) {
+        slot->data_->transform = std::move(transform);
+        slot->changed();
+    } else slot.reset(new SecondaryAxis(slot, std::move(transform), x, mathtext));
     return slot;
 }
 

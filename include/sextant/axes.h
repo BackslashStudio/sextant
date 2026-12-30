@@ -15,6 +15,7 @@ namespace sextant {
     class PolarAxes;
     namespace detail {
         struct CellAccess;
+        struct SecondaryData;
         // Adapter setup: validate both links before changing either group's stamps.
         struct CellSharing {
             static void join(Axes& cell, Axes& x, Axes& y);
@@ -44,6 +45,7 @@ namespace sextant {
         std::optional<double> inverse(double y) const;
 
     private:
+        friend struct detail::SecondaryData;
         enum class Kind { Affine, Reciprocal, Table };
         AxisTransform(Kind kind, double a, double b) : kind_(kind), a_(a), b_(b) {}
         Kind kind_;
@@ -56,15 +58,28 @@ namespace sextant {
     public:
         SecondaryAxis(const SecondaryAxis&) = delete;
         SecondaryAxis& operator=(const SecondaryAxis&) = delete;
-        const AxisTransform& transform() const { return transform_; }
+        const AxisTransform& transform() const;
+        SecondaryAxis& set_scale(Scale scale, ScaleOptions opts = {});
+        // Secondary units. Empty positions restore automatic ticks.
+        SecondaryAxis& set_ticks(std::span<const double> pos, std::vector<std::string> labels = {});
+        SecondaryAxis& set_tick_count(int count);
+        SecondaryAxis& set_tick_format(std::string_view fmt);
+        SecondaryAxis& set_tick_rotation(float degrees);
+        SecondaryAxis& set_title(std::string_view text);
+        const std::string& title() const;
+        SecondaryAxis& set_style(SecondaryAxisStyle style);
+        const SecondaryAxisStyle& style() const;
+        SecondaryAxis& set_visible(bool on);
+        bool visible() const;
         bool attached() const { return slot_ != nullptr; }
         bool remove(); // false if already detached; the conversion stays readable
 
     private:
         friend class Axes;
-        SecondaryAxis(std::shared_ptr<SecondaryAxis>& slot, AxisTransform transform);
+        SecondaryAxis(std::shared_ptr<SecondaryAxis>& slot, AxisTransform transform, bool x, bool mathtext);
+        SecondaryAxis& changed();
         std::shared_ptr<SecondaryAxis>* slot_; // cleared before the host drops its handle
-        AxisTransform transform_;
+        std::shared_ptr<detail::SecondaryData> data_;
     };
 
     // Part of its Figure's object graph: any thread, one call at a time per graph,

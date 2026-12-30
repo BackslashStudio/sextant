@@ -191,6 +191,8 @@ struct Axes::Impl {
         s.scatter_z = scatter_z;
         s.texts = texts;
         s.indicators = indicators;
+        if (secondary_x) s.secondary.push_back(*secondary_x->data_);
+        if (secondary_y) s.secondary.push_back(*secondary_y->data_);
         s.axlines = axlines; s.axspans = axspans;
         s.fills = fills;
         s.quivers = quivers;
