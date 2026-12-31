@@ -30,6 +30,7 @@ For how these are used, see the [API guide](api.md) and [3D plots](3d.md).
   [Range](#range) · [ErrorBar](#errorbar) · [ErrorBarOptions](#errorbaroptions)
 - [Decoration and style](#decoration-and-style): [Color](#color) · [Colormap](#colormap) ·
   [AxesStyle](#axesstyle) · [Spine](#spine) · [ScaleOptions](#scaleoptions) · [GridOptions](#gridoptions) ·
+  [SecondaryAxisStyle](#secondaryaxisstyle) · [InsetIndicatorOptions](#insetindicatoroptions) ·
   [LegendOptions](#legendoptions) · [ColorbarOptions](#colorbaroptions)
 - [Text](#text): [Pos](#pos) · [TextOptions](#textoptions) · [ArrowOptions](#arrowoptions)
 - [Events](#events): [Event](#event) · [ObjectLocation](#objectlocation)
@@ -870,6 +871,26 @@ Passed to `grid(enable, opts)`.
 | `linewidth` | `float` | `0.5` | |
 | `minor` | `bool` | `false` | Also a line at each minor tick; in 3D on the panes |
 | `minor_color` | `Color` | `{0.9, 0.9, 0.9, 1}` | Colour of those lines |
+
+### SecondaryAxisStyle
+
+Pass to `set_style()` on a [secondary axis](api.md#secondary-axes). Lengths and font sizes are in pixels.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `spine`, `spine_linewidth` | on, colour and width unset | Unset colour and width follow the host edge |
+| `show_ticks`, `show_tick_labels` | both `true` | Show marks and labels independently |
+| `minor_ticks` | unset | Automatic unless explicitly enabled or disabled |
+| `tick_length`, `minor_tick_length`, `tick_linewidth` | `5`, `2.5`, `1` | Major and minor lengths and their shared width |
+| `tick_color`, `label_color`, `title_color` | opaque greys `0.3`, `0.2`, `0.15` | Marks, tick labels and title, respectively |
+| `label_fontsize`, `title_fontsize` | `11`, `16.5` | Tick label and axis title sizes |
+| `tick_rotation` | `0` | Tick label rotation in degrees |
+| `font_path` | empty | Font for this edge |
+
+### InsetIndicatorOptions
+
+For [inset indicators](api.md#inset-indicators), `color` defaults to `Color::Gray`, `linewidth` to
+1 pixel, `linestyle` to `LineStyle::Solid`, `alpha` to `0.5` and `visible` to `true`.
 
 ### LegendOptions
 

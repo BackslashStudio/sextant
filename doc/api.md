@@ -250,7 +250,8 @@ ax->bar(months, balance, {.color = sextant::Color::Blue,
 ![diverging bars with named ticks](images/docs/bar.png)
 
 `width` is a fraction of the spacing between bars, so `1.0` makes them touch.
-Negative heights draw downward from zero. Name the positions with
+Negative heights draw downward from zero. A missing bar contributes neither its
+centre, base nor error bars to automatic limits. Name the positions with
 [`set_xticks()`](#titles-legends-colorbars-and-ticks).
 
 **Per-bar widths and colours.** In [`BarOptions`](reference.md#baroptions),
@@ -1192,7 +1193,9 @@ bar, measured for its own numbers, stacked outward from the frame in plot order.
 **Automatic ticks.** On 2D `Axes`, `set_xtick_count()` and `set_ytick_count()`
 set a target, not an exact number (default 7; less than 1 throws). Linear steps
 round to convenient values; on log and symlog axes the count controls how many
-decades are skipped. Explicit positions take precedence.
+decades are skipped. On a symlog axis only visible decades count toward that
+spacing. Explicit positions take precedence, but labels outside the visible
+limits reserve no space.
 
 To make room for long labels, set `xtick_rotation` or `ytick_rotation` in
 [`AxesStyle`](reference.md#axesstyle). Give finite degrees counter-clockwise.

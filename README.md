@@ -8,7 +8,7 @@
 <p align="center"><b>Plotting for C++ that never gets in the way.</b></p>
 
 <p align="center">
-  <a href="https://github.com/BackslashStudio/sextant/actions/runs/52111722515"><img src="https://img.shields.io/badge/CI-passing%20(v1.5.0)-brightgreen" alt="CI"></a>
+  <a href="https://github.com/BackslashStudio/sextant/actions/runs/52863960051"><img src="https://img.shields.io/badge/CI-passing%20(v1.5.1)-brightgreen" alt="CI"></a>
   <a href="https://github.com/BackslashStudio/sextant/releases/latest"><img src="https://img.shields.io/github/v/release/BackslashStudio/sextant" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/C%2B%2B-20-blue" alt="C++20">
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows | Linux | macOS">
