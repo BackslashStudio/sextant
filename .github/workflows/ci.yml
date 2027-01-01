@@ -172,7 +172,8 @@ jobs:
           echo "$digest  $archive" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/launcher"
           if [ "$RUNNER_OS" = Windows ]; then
-            unzip -j "$archive" '*/ccache.exe' -d "$(cygpath -u "$RUNNER_TEMP")/launcher"
+            cmake -E tar xf "$archive" "${archive%.zip}/ccache.exe"
+            mv "${archive%.zip}/ccache.exe" "$RUNNER_TEMP/launcher/"
           else
             tar -xzf "$archive" --strip-components=1 -C "$RUNNER_TEMP/launcher" "${archive%.tar.gz}/ccache"
           fi
