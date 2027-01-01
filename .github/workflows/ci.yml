@@ -427,6 +427,18 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
+      # Ninja records start/end times for each output, including overlapping
+      # compiles. Keep the logs under visible names for the artifact uploader.
+      - name: Collect build timings
+        if: always()
+        run: |
+          mkdir -p out
+          for dir in build build-module; do
+            if [ -f "$dir/.ninja_log" ]; then
+              cp "$dir/.ninja_log" "out/$dir-ninja.txt"
+            fi
+          done
+
       - name: Upload outputs
         if: always()
         uses: actions/upload-artifact@v7
