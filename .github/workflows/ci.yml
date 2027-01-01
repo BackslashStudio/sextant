@@ -49,10 +49,17 @@ jobs:
             cc: clang
             cxx: clang++
             stdlib: -stdlib=libc++
-            tidy: true
           - name: macOS arm64
             os: macos-15
             experimental: false
+          # Analysis only. Append it so the build artifacts keep their job indices.
+          - name: Linux clang-tidy
+            os: ubuntu-24.04
+            experimental: false
+            cc: clang
+            cxx: clang++
+            stdlib: -stdlib=libc++
+            tidy: true
 
     defaults:
       run:
@@ -72,28 +79,31 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            ninja-build libfreetype-dev libpng-dev libgl-dev libgl1-mesa-dri \
-            libegl1 libegl-mesa0 libopengl0 \
-            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev \
-            libwayland-dev libxkbcommon-dev wayland-protocols \
-            xvfb xauth fonts-dejavu-core fonts-liberation
-          # Times New Roman: layout_test's math checks run in a Times, as on
-          # Windows and macOS. The package downloads the fonts while installing.
-          echo "ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true" \
-            | sudo debconf-set-selections
-          sudo apt-get install -y --no-install-recommends ttf-mscorefonts-installer
-          test -f /usr/share/fonts/truetype/msttcorefonts/Times_New_Roman.ttf \
-            || { echo "::error::Times New Roman did not install"; exit 1; }
+          packages=(ninja-build libfreetype-dev libpng-dev libgl-dev
+                    libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
+                    libwayland-dev libxkbcommon-dev wayland-protocols)
           if [ -n "${{ matrix.stdlib }}" ]; then
-            sudo apt-get install -y --no-install-recommends clang libc++-dev libc++abi-dev
+            packages+=(clang libc++-dev libc++abi-dev)
           fi
+          if [ "${{ matrix.tidy }}" != true ]; then
+            packages+=(libgl1-mesa-dri libegl1 libegl-mesa0 libopengl0
+                       xvfb xauth fonts-dejavu-core fonts-liberation)
+          fi
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
           if [ "${{ matrix.tidy }}" = true ]; then
             # The clang-tidy the local gate uses (23), not ubuntu's 18: an older one
             # rejects .clang-tidy keys and finds a different set.
             wget -qO llvm.sh https://apt.llvm.org/llvm.sh
             sudo bash llvm.sh 23
             sudo apt-get install -y --no-install-recommends clang-tidy-23
+          else
+            # Times New Roman: layout_test's math checks run in a Times, as on
+            # Windows and macOS. The package downloads the fonts while installing.
+            echo "ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true" \
+              | sudo debconf-set-selections
+            sudo apt-get install -y --no-install-recommends ttf-mscorefonts-installer
+            test -f /usr/share/fonts/truetype/msttcorefonts/Times_New_Roman.ttf \
+              || { echo "::error::Times New Roman did not install"; exit 1; }
           fi
 
       - name: Install dependencies (macOS)
@@ -150,21 +160,23 @@ jobs:
                    "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.stdlib }}"
                    "-DCMAKE_SHARED_LINKER_FLAGS=${{ matrix.stdlib }}")
           fi
-          # Kept, so the macOS dylib check can read what was decided about
-          # linking FreeType and libpng statically rather than guess.
-          cmake "${args[@]}" -B build 2>&1 | tee configure.txt
           if [ "${{ matrix.tidy }}" = true ]; then
             # Analyze the original includes, not the compiler's precompiled header.
             cmake "${args[@]}" -B build-tidy -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-              -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DFETCHCONTENT_SOURCE_DIR_GLFW="$PWD/build/_deps/glfw-src"
+              -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+          else
+            # Keep the dependency decisions for the macOS dylib check.
+            cmake "${args[@]}" -B build 2>&1 | tee configure.txt
           fi
 
       # gl_probe needs only GLFW, so it is built and run before the library:
       # it reports the runner's OpenGL even where sextant does not build.
       - name: Build gl_probe
+        if: ${{ !matrix.tidy }}
         run: cmake --build build --target sextant_gl_probe
 
       - name: Run gl_probe
+        if: ${{ !matrix.tidy }}
         continue-on-error: ${{ matrix.experimental }}
         run: |
           mkdir -p out && cd out
@@ -182,6 +194,7 @@ jobs:
 
       # Kept for the macOS check below, which reads the linker's warnings.
       - name: Build
+        if: ${{ !matrix.tidy }}
         id: build
         run: |
           targets=()
@@ -402,7 +415,7 @@ jobs:
       # Not in the Debug job: this is a Release build of its own, the same as Linux GCC's.
       - name: Build module consumer
         id: module_build
-        if: ${{ !cancelled() && !matrix.config }}
+        if: ${{ !cancelled() && !matrix.config && !matrix.tidy }}
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
@@ -438,7 +451,7 @@ jobs:
       # Ninja records start/end times for each output, including overlapping
       # compiles. Keep the logs under visible names for the artifact uploader.
       - name: Collect build timings
-        if: always()
+        if: ${{ always() && !matrix.tidy }}
         run: |
           mkdir -p out
           for dir in build build-module; do
@@ -448,7 +461,7 @@ jobs:
           done
 
       - name: Upload outputs
-        if: always()
+        if: ${{ always() && !matrix.tidy }}
         uses: actions/upload-artifact@v7
         with:
           name: outputs-${{ matrix.os }}-${{ strategy.job-index }}
