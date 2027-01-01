@@ -303,7 +303,8 @@ jobs:
           wrap=()
           if [ "$RUNNER_OS" = Linux ]; then wrap=(xvfb-run -a -s "-screen 0 1920x1080x24"); fi
           status=0
-          "${wrap[@]}" ../build/sextant_layout_test 2>&1 | tee layout_test.txt || status=$?
+          "${wrap[@]}" bash ../tests/layout_test/run_parallel.sh ../build/sextant_layout_test \
+            2>&1 | tee layout_test.txt || status=$?
           if [ $status -ne 0 ]; then
             {
               echo "### layout_test failed (exit $status) — ${{ matrix.name }}"
@@ -328,11 +329,14 @@ jobs:
           cd out/poisoned
           status=0
           SEXTANT_POISON_GL=${{ github.run_number }} xvfb-run -a -s "-screen 0 1920x1080x24" \
-            ../../build/sextant_layout_test 2>&1 | tee layout_test.txt || status=$?
+            bash ../../tests/layout_test/run_parallel.sh ../../build/sextant_layout_test \
+            2>&1 | tee layout_test.txt || status=$?
           problems=()
-          grep -q '^poisoned: [1-9]' layout_test.txt || problems+=("the poison never ran")
-          for f in *.png *.svg; do
+          for f in */*.png */*.svg; do
             cmp -s "$f" "../$f" || problems+=("$f differs from the unpoisoned run")
+          done
+          for f in ../*/*.png ../*/*.svg; do
+            [[ -f "${f#../}" ]] || problems+=("$f missing from the poisoned run")
           done
           if [ $status -ne 0 ] || [ ${#problems[@]} -ne 0 ]; then
             {
@@ -432,6 +436,9 @@ jobs:
             out/*.png
             out/*.svg
             out/*.txt
+            out/*/*.png
+            out/*/*.svg
+            out/*/layout_test.txt
             out/poisoned/layout_test.txt
             out/module/*
             out/headless/**

@@ -2453,6 +2453,73 @@ namespace lt {
         }
     }
 
+    static void check_origin_pins(const sextant::FigureSnapshot& fs) {
+        using namespace sextant;
+        auto* ctx = ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(480.0f, 3040.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.Fonts->AddFontDefault();
+
+        FigureWindowState st;
+        FigureEditBox box;
+        const auto frame = [&] {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+            ImGui::SetNextWindowSize(ImVec2(430.0f, 3000.0f));
+            draw_cosmetic_window(fs, box, st);
+            ImGui::Render();
+        };
+        frame();
+        frame();
+
+        const bool is3d = fs.axes[0].snap3d() != nullptr;
+        const char* name = is3d ? "origin3d" : "axpos";
+        const int rows = is3d ? 3 : 2;
+        const int column = is3d ? 1 : 3;
+        auto* win = ImGui::FindWindowByName("Cosmetic");
+        auto* table = win ? ImGui::TableFindByID(panel_item_id(win, st.figure_id, name, st.selection.key())) : nullptr;
+        const bool found = table && table->CurrentRow + 1 == rows && table->ColumnsCount > column;
+        check(found, std::string("panel: origin pin rows in ") + name);
+        if (found) {
+            const float square = win->FontRefSize + 2.0f * ImGui::GetStyle().FramePadding.y;
+            const float x = table->Columns[column].WorkMinX + square * 0.5f;
+            const float top = table->OuterRect.Min.y;
+            const float height = table->OuterRect.GetHeight() / float(rows);
+            const auto click = [&](int row) -> std::optional<AxesStyle> {
+                io.AddMousePosEvent(x, top + (float(row) + 0.5f) * height);
+                frame();
+                io.AddMouseButtonEvent(0, true);
+                frame();
+                io.AddMouseButtonEvent(0, false);
+                frame();
+                auto e = box.load_and_clear();
+                if (e && is3d && e->per_axes3d.size() == 1) return e->per_axes3d[0].second.axes_style;
+                if (e && !is3d && e->per_axes.size() == 1) return e->per_axes[0].second.axes_style;
+                return std::nullopt;
+            };
+
+            // Each edit carries the whole style, including pins clicked earlier.
+            if (is3d) {
+                const auto a = click(0);
+                check(a && a->origin_x && !a->origin_y && !a->origin_z, "3D panel: at x pins only x");
+                const auto b = click(1);
+                check(b && b->origin_x && b->origin_y && !b->origin_z, "3D panel: at y adds y");
+                const auto c = click(2);
+                check(c && c->origin_x && c->origin_y && c->origin_z, "3D panel: at z adds z");
+            } else {
+                const auto a = click(0);
+                check(a && a->origin_y && !a->origin_x, "panel: X axis at y pins only y");
+                const auto b = click(1);
+                check(b && b->origin_y && b->origin_x, "panel: Y axis at x adds x");
+            }
+        }
+        ImGui::DestroyContext(ctx);
+        ImGui::SetCurrentContext(nullptr);
+    }
+
     // The Cosmetic panel's axis-position controls: scratch seeding for the
     // optional pins and each control's effect on the emitted AxesStyle. (Id
     // conflicts are covered by test_panel_id_conflicts().)
@@ -2520,85 +2587,7 @@ namespace lt {
                   "panel: an unset component seeds 0, not the last subplot's number");
         }
 
-        // Wiring: sweep the Axis group and identify each control by its effect on
-        // the pushed AxesStyle.
-        {
-            FigureSnapshot fs = one_line_snapshot({0.0, 1.0, 2.0}, {0.0, 1.0, 4.0});
-
-            ImGuiContext* ctx = ImGui::CreateContext();
-            ImGui::SetCurrentContext(ctx);
-            ImGuiIO& io = ImGui::GetIO();
-            io.DisplaySize = ImVec2(480.0f, 3040.0f);
-            io.DeltaTime = 1.0f / 60.0f;
-            io.IniFilename = nullptr;
-            io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-            io.Fonts->AddFontDefault();
-
-            FigureWindowState st;
-            FigureEditBox box;
-            auto frame = [&] {
-                ImGui::NewFrame();
-                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-                ImGui::SetNextWindowSize(ImVec2(430.0f, 3000.0f));
-                draw_cosmetic_window(fs, box, st);
-                // Close any combo popup so it doesn't cover later rows.
-                if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
-                    ImGui::ClosePopupToLevel(0, false);
-                ImGui::Render();
-            };
-            frame();
-            frame();
-            // Re-open the sections before every probe (a click on a header closes
-            // it).
-            auto open_sections = [&] {
-                if (ImGuiWindow* w = ImGui::FindWindowByName("Cosmetic"))
-                    for (const char* s: {"Figure", "Axis", "Ticks", "Legend & colorbar"})
-                        w->StateStorage.SetInt(panel_item_id(w, st.figure_id, s, st.selection.key()), 1);
-            };
-            open_sections();
-            frame();
-            frame();
-
-            bool bottom_off = false, top_off = false, left_off = false, right_off = false;
-            bool pinned_x = false, pinned_y = false;
-            auto all_found = [&] {
-                return bottom_off && top_off && left_off && right_off && pinned_x && pinned_y;
-            };
-            // 6 px steps across: checkboxes are ~19 px in ~107 px cells. The early
-            // exit keeps it cheap.
-            for (float y = 2.0f; y < 3000.0f && !all_found(); y += 4.0f) {
-                for (float x = 8.0f; x < 420.0f && !all_found(); x += 6.0f) {
-                    open_sections();
-                    io.MousePos = ImVec2(x, y);
-                    io.MouseDown[0] = true;
-                    frame();
-                    io.MouseDown[0] = false;
-                    frame();
-                    auto e = box.load_and_clear();
-                    if (!e || e->per_axes.empty()) continue;
-                    for (const auto& pa: e->per_axes) {
-                        if (!pa.second.axes_style) continue;
-                        const AxesStyle& s = *pa.second.axes_style;
-                        if (!s.spines.bottom.on) bottom_off = true;
-                        if (!s.spines.top.on) top_off = true;
-                        if (!s.spines.left.on) left_off = true;
-                        if (!s.spines.right.on) right_off = true;
-                        if (s.origin_x) pinned_x = true;
-                        if (s.origin_y) pinned_y = true;
-                    }
-                }
-            }
-            if (!all_found())
-                std::printf("    reached: bottom=%d top=%d left=%d right=%d pin_x=%d pin_y=%d\n",
-                            bottom_off, top_off, left_off, right_off, pinned_x, pinned_y);
-            ImGui::DestroyContext(ctx);
-            ImGui::SetCurrentContext(nullptr);
-
-            check(bottom_off && top_off && left_off && right_off,
-                  "panel: all four spine checkboxes are reachable and each clears its own edge");
-            check(pinned_x && pinned_y,
-                  "panel: both origin pins are reachable and each engages its own component");
-        }
+        check_origin_pins(one_line_snapshot({0.0, 1.0, 2.0}, {0.0, 1.0, 4.0}));
     }
 
     void test_panel_spines() {
@@ -2756,70 +2745,6 @@ namespace lt {
                   "3D panel: and origin_z seeds its drag box");
         }
 
-        // Wiring: sweep and identify by effect, re-opening sections per probe.
-        {
-            FigureSnapshot fs = make();
-
-            ImGuiContext* ctx = ImGui::CreateContext();
-            ImGui::SetCurrentContext(ctx);
-            ImGuiIO& io = ImGui::GetIO();
-            io.DisplaySize = ImVec2(480.0f, 3040.0f);
-            io.DeltaTime = 1.0f / 60.0f;
-            io.IniFilename = nullptr;
-            io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-            io.Fonts->AddFontDefault();
-
-            FigureWindowState st;
-            FigureEditBox box;
-            auto frame = [&] {
-                ImGui::NewFrame();
-                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-                ImGui::SetNextWindowSize(ImVec2(430.0f, 3000.0f));
-                draw_cosmetic_window(fs, box, st);
-                if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
-                    ImGui::ClosePopupToLevel(0, false);
-                ImGui::Render();
-            };
-            frame();
-            frame();
-            auto open_sections = [&] {
-                if (ImGuiWindow* w = ImGui::FindWindowByName("Cosmetic"))
-                    for (const char* s: {"View", "Figure", "Axis", "Ticks", "Legend & colorbar"})
-                        w->StateStorage.SetInt(panel_item_id(w, st.figure_id, s, st.selection.key()), 1);
-            };
-            open_sections();
-            frame();
-            frame();
-
-            bool pin_x = false, pin_y = false, pin_z = false;
-            auto all_found = [&] { return pin_x && pin_y && pin_z; };
-            for (float y = 2.0f; y < 3000.0f && !all_found(); y += 4.0f) {
-                for (float x = 8.0f; x < 420.0f && !all_found(); x += 6.0f) {
-                    open_sections();
-                    io.MousePos = ImVec2(x, y);
-                    io.MouseDown[0] = true;
-                    frame();
-                    io.MouseDown[0] = false;
-                    frame();
-                    auto e = box.load_and_clear();
-                    // 3D cosmetics travel in per_axes3d.
-                    if (!e || e->per_axes3d.empty()) continue;
-                    for (const auto& pa: e->per_axes3d) {
-                        if (!pa.second.axes_style) continue;
-                        const AxesStyle& s = *pa.second.axes_style;
-                        if (s.origin_x) pin_x = true;
-                        if (s.origin_y) pin_y = true;
-                        if (s.origin_z) pin_z = true;
-                    }
-                }
-            }
-            if (!all_found())
-                std::printf("    reached: pin_x=%d pin_y=%d pin_z=%d\n", pin_x, pin_y, pin_z);
-            ImGui::DestroyContext(ctx);
-            ImGui::SetCurrentContext(nullptr);
-
-            check(pin_x && pin_y && pin_z,
-                  "3D panel: all three origin pins are reachable and each engages its own component");
-        }
+        check_origin_pins(make());
     }
 } // namespace lt

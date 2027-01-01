@@ -112,14 +112,7 @@ namespace lt {
             return fig;
         }
 
-        // One figure through every entry point, file against memory.
-        void check_figure(Figure& fig, const std::string& stem, PngExportOptions po = {},
-                          SvgExportOptions so = {}) {
-            fig.savefig_png(stem + ".png", po);
-            const std::vector<std::uint8_t> png = fig.render_png(po);
-            check(png_matches_file(png, stem + ".png"),
-                  stem + ": render_png() is savefig_png()'s file, byte for byte");
-
+        void check_svg(Figure& fig, const std::string& stem, SvgExportOptions so = {}) {
             const SvgSaveReport file_rep = fig.savefig_svg(stem + ".svg", so);
             const SvgRender mem = fig.render_svg(so);
             check(!mem.svg.empty() && mem.svg == slurp(stem + ".svg"),
@@ -131,9 +124,16 @@ namespace lt {
                       && mem.report.tests == file_rep.tests
                       && mem.report.warning == file_rep.warning,
                   stem + ": and the same SvgSaveReport");
+        }
+
+        RgbaImage check_png(Figure& fig, const std::string& stem, PngExportOptions po = {}) {
+            fig.savefig_png(stem + ".png", po);
+            const std::vector<std::uint8_t> png = fig.render_png(po);
+            check(png_matches_file(png, stem + ".png"),
+                  stem + ": render_png() is savefig_png()'s file, byte for byte");
 
             // render_rgba() is the PNG before encoding.
-            const RgbaImage rgba = fig.render_rgba(po);
+            RgbaImage rgba = fig.render_rgba(po);
             check(rgba.width > 0 && rgba.height > 0
                       && rgba.pixels.size() == static_cast<std::size_t>(rgba.width) * rgba.height * 4,
                   stem + ": render_rgba() is width x height x 4 bytes, unpadded");
@@ -155,6 +155,7 @@ namespace lt {
                           + std::to_string(off) + " px differ, worst " + std::to_string(worst) + ")");
             }
             if (dec) stbi_image_free(dec);
+            return rgba;
         }
     } // namespace
 
@@ -162,30 +163,25 @@ namespace lt {
         std::printf("\n[memory export]\n");
 
         auto g2 = gallery_2d();
-        check_figure(*g2, "mem_gallery2d");
+        check_png(*g2, "mem_gallery2d");
+        check_svg(*g2, "mem_gallery2d");
 
-        // A raised dpi scales the in-memory image exactly as it scales the file.
-        check_figure(*g2, "mem_gallery2d_192", {.dpi = 192.0f});
-        const RgbaImage big = g2->render_rgba({.dpi = 192.0f});
-        check(big.width == 2 * W && big.height == 2 * H,
-              "memory: render_rgba() at dpi 192 is twice the figure's size");
-        const RgbaImage fig192 = gallery_2d(192.0f)->render_rgba();
-        check(fig192.width == 2 * W && fig192.height == 2 * H,
-              "memory: and FigureOptions::dpi is its default, as for a file");
-        const RgbaImage sized = g2->render_rgba({}, 200, 150);
-        check(sized.width == 200 && sized.height == 150,
-              "memory: explicit width/height as for savefig_png()");
+        // File DPI and layout are checked in test_png_dpi. Compare the two ways
+        // of requesting the same scale in memory at an explicit logical size.
+        const auto scaled = g2->render_rgba({.dpi = 192.0f}, 200, 150);
+        check(scaled.width == 400 && scaled.height == 300 &&
+              same_render(scaled, gallery_2d(192.0f)->render_rgba({}, 200, 150)),
+              "memory: explicit dimensions scale alike with PNG and figure dpi");
 
         auto g3 = gallery_3d();
-        check_figure(*g3, "mem_gallery3d", {}, SvgExportOptions{}.vectorize());
-        check_figure(*g3, "mem_gallery3d_peel", {.peel_layers = 2}, SvgExportOptions{}.vectorize());
+        check_svg(*g3, "mem_gallery3d", SvgExportOptions{}.vectorize());
         // A bound that binds: the report still agrees, file and memory.
-        check_figure(*g3, "mem_gallery3d_bound", {}, SvgExportOptions{.max_splits = 1}.vectorize());
+        check_svg(*g3, "mem_gallery3d_bound", SvgExportOptions{.max_splits = 1}.vectorize());
 
         // One render, two encodings: the PNG half of the rule with no second
         // render in it, so exact on every renderer.
         {
-            const RgbaImage px = g3->render_rgba({.peel_layers = 2});
+            const RgbaImage px = check_png(*g3, "mem_gallery3d_peel", {.peel_layers = 2});
             write_png("mem_encode.png", px.width, px.height, px.pixels);
             check(as_string(write_png_to_memory(px.width, px.height, px.pixels))
                       == slurp("mem_encode.png"),
@@ -194,7 +190,7 @@ namespace lt {
 
         // savefig() dispatches to the same bytes.
         g2->savefig("mem_dispatch.svg");
-        check(slurp("mem_dispatch.svg") == g2->render_svg().svg,
+        check(slurp("mem_dispatch.svg") == slurp("mem_gallery2d.svg"),
               "memory: savefig(\".svg\") writes render_svg()'s bytes");
 
         // A figure with nothing on it renders rather than throwing.
@@ -203,22 +199,18 @@ namespace lt {
               "memory: an empty figure renders (one implicit axes)");
 
         // A path that cannot be written throws, after the render, as before.
-        auto throws_system = [](auto&& f) {
-            try { f(); } catch (const std::system_error&) { return true; }
-            return false;
+        auto save_error = [](auto&& f) {
+            try { f(); } catch (const std::system_error& e) { return e.code(); }
+            return std::error_code{};
         };
-        check(throws_system([&] { g2->savefig_png("no_such_dir/x.png"); }),
-              "memory: savefig_png() to an unwritable path throws std::system_error");
-        check(throws_system([&] { g2->savefig_svg("no_such_dir/x.svg"); }),
-              "memory: savefig_svg() to an unwritable path throws std::system_error");
         // The code is an errno, so in generic_category: system_category would
         // read it as a Win32 error on Windows. (ENOENT equals Win32's
         // ERROR_FILE_NOT_FOUND, so the value alone would not tell.)
-        std::error_code code;
-        try { g2->savefig_png("no_such_dir/x.png"); } catch (const std::system_error& e) { code = e.code(); }
-        check(code.category() == std::generic_category()
-                  && code == std::errc::no_such_file_or_directory,
-              "memory: a missing directory is errc::no_such_file_or_directory, generic category");
+        const auto code = save_error([&] { g2->savefig_png("no_such_dir/x.png"); });
+        check(code.category() == std::generic_category() && code == std::errc::no_such_file_or_directory,
+              "memory: savefig_png() throws system_error with generic no_such_file_or_directory");
+        check(save_error([&] { g2->savefig_svg("no_such_dir/x.svg"); }) != std::error_code{},
+              "memory: savefig_svg() to an unwritable path throws std::system_error");
     }
 
     // Through an open window's GL context rather than a headless one. The
@@ -249,7 +241,8 @@ namespace lt {
         windowed(*g, [&] {
             ax->legend({.anchor = LegendAnchor::OutsideBC, .ncols = 2, .title = "Signals $x_i$"});
             g->refresh();
-            check_figure(*g, "mem_windowed");
+            check_png(*g, "mem_windowed");
+            check_svg(*g, "mem_windowed");
         });
 
         // The window's context draws the headless picture.

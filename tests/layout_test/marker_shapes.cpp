@@ -223,7 +223,8 @@ namespace lt {
         // the ink leans the way the polygon's centroid does (a mirrored or turned
         // shader shape would lean the other way).
         for (const MarkerStyle m: kFilled) {
-            const Ink k = ink(one(base(m))->render_rgba(), 0, 0, 255, 8);
+            const auto filled = one(base(m))->render_rgba();
+            const Ink k = ink(filled, 0, 0, 255, 8);
             double area = 0, gx = 0, gy = 0;
             const MarkerShape s = marker_shape(m, 0, 0, 20.0f);
             polygon_area(s, area, gx, gy);
@@ -240,14 +241,12 @@ namespace lt {
                       std::to_string(static_cast<int>(area)));
             check(std::fabs(k.dx - lean_x) < 1.0 && std::fabs(k.dy - lean_y) < 1.0,
                   name_of(m) + ": the GPU shape points the same way as the polygon");
-        }
 
-        // Filled shapes take outlines as before: hollow leaves a ring of ink.
-        for (const MarkerStyle m: kFilled) {
+            // Use the same filled image as the control for the hollow outline.
             ScatterOptions h = base(m);
             h.filled = false;
             h.edge_linewidth = 2.0f;
-            const std::size_t full = ink(one(base(m))->render_rgba(), 0, 0, 255, 60).n;
+            const std::size_t full = ink(filled, 0, 0, 255, 60).n;
             const std::size_t ring = ink(one(h)->render_rgba(), 0, 0, 255, 60).n;
             check(ring > 40 && ring < full, name_of(m) + ": hollow outline < filled shape");
         }

@@ -1,12 +1,13 @@
 // sextant_layout_test entry point; the checks live in the subject .cpp files.
 //
 // sextant_layout_test [group...]: no argument runs every group; a group is the subject
-// file that defines the tests (`scene3d` = scene3d.cpp). Counts are printed per group,
-// so a filtered run can be compared with the full one.
+// file that defines the tests (`scene3d` = scene3d.cpp). --list-groups lists them
+// without opening a context. Timings and check counts are printed per group.
 #include "layout_test.h"
 #include "gl_poison.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -331,6 +332,7 @@ namespace {
         std::string group;
         int checks = 0;
         int failures = 0;
+        double seconds = 0;
     };
 }
 
@@ -340,6 +342,10 @@ int main(int argc, char** argv) {
         if (std::find(groups.begin(), groups.end(), t.group) == groups.end()) groups.emplace_back(t.group);
     }
     const std::vector<std::string> wanted(argv + 1, argv + argc);
+    if (wanted.size() == 1 && wanted.front() == "--list-groups") {
+        for (const auto& group : groups) std::puts(group.c_str());
+        return 0;
+    }
     for (const std::string& w : wanted) {
         if (std::find(groups.begin(), groups.end(), w) == groups.end()) {
             std::fprintf(stderr, "unknown group '%s'; the groups are:\n", w.c_str());
@@ -355,6 +361,8 @@ int main(int argc, char** argv) {
     // gl_renderer() opens and closes a context of its own on its first call, which
     // leaves no context current; made here, that can't happen inside a group's
     // context (`polar_gpu` alone failed that way). It also loads GLAD.
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
     gl_renderer();
 
     // SEXTANT_POISON_GL=<seed>: every GL allocation made without data starts as
@@ -369,9 +377,12 @@ int main(int argc, char** argv) {
         if (!wanted.empty() && std::find(wanted.begin(), wanted.end(), t.group) == wanted.end()) continue;
         const int checks = g_checks;
         const int failures = g_failures;
+        const auto before = Clock::now();
         t.run();
+        const double elapsed = std::chrono::duration<double>(Clock::now() - before).count();
         auto it = std::find_if(tallies.begin(), tallies.end(), [&](const Tally& y) { return y.group == t.group; });
         if (it == tallies.end()) it = tallies.insert(tallies.end(), Tally{t.group});
+        it->seconds += elapsed;
         it->checks += g_checks - checks;
         it->failures += g_failures - failures;
     }
@@ -383,11 +394,12 @@ int main(int argc, char** argv) {
     }
     std::printf("\nper group:\n");
     for (const Tally& y : tallies) {
-        std::printf("  %-18s %5d checks", y.group.c_str(), y.checks);
+        std::printf("  %-18s %5d checks  %7.3f s", y.group.c_str(), y.checks, y.seconds);
         if (y.failures) std::printf(", %d failures", y.failures);
         std::printf("\n");
     }
-    std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
+    std::printf("\nTotal time: %.3f s\n", std::chrono::duration<double>(Clock::now() - start).count());
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
     // A run that made no checks proves nothing.
     return g_failures == 0 && g_checks > 0 ? 0 : 1;
 }

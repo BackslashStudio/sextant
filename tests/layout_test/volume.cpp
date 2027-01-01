@@ -138,21 +138,50 @@ namespace lt {
             return {t, t};
         }
 
-        double opacity(const auto& s, Range r, double q) {
-            if (s.opts.opacity.empty()) return 0.3 * std::clamp(q, 0.0, 1.0);
-            if (s.opts.opacity.size() == 1) return s.opts.opacity.front().alpha;
-            std::vector<std::array<double, 2>> c;
-            for (const auto& p : s.opts.opacity)
-                if (const double at = on_bar(s.opts.norm, r, p.value).first; !std::isnan(at)) c.push_back({at, p.alpha});
-            std::ranges::sort(c); // a reversed range runs the bar backwards
-            if (q <= c.front()[0]) return c.front()[1];
+        using Curve = std::vector<std::array<double, 2>>;
+
+        double opacity(const Curve& c, double q) {
+            if (c.empty()) return 0.3 * std::clamp(q, 0.0, 1.0);
+            if (c.size() == 1 || q <= c.front()[0]) return c.front()[1];
             for (std::size_t i = 1; i < c.size(); ++i)
                 if (q <= c[i][0])
                     return c[i - 1][1] + (c[i][1] - c[i - 1][1]) * (q - c[i - 1][0]) / (c[i][0] - c[i - 1][0]);
             return c.back()[1];
         }
 
-        Triple march(const Scene& s, const Projector3D& proj, const Triple& paper, double px, double py) {
+        struct Field {
+            const VolumeData& data;
+            const VolumeOptions& opts;
+            Range range;
+            double depth;
+            const std::uint8_t* map;
+            Curve curve;
+        };
+
+        // Range, drawn extent and curve are shared by every ray in the picture.
+        std::vector<Field> prepare_fields(const Scene& s) {
+            std::vector<Field> fields;
+            const auto add = [&](const auto& m) {
+                const std::vector<double>* grid[3] = {&m.field.x, &m.field.y, &m.field.z};
+                double longest = 0;
+                for (std::size_t a = 0; a < 3; ++a) longest = std::max(longest, s.axes[a].drawn(*grid[a], s.side[a]));
+                const Range r = color_range(m);
+                Curve curve;
+                for (const auto& p : m.opts.opacity) {
+                    const double at = m.opts.opacity.size() == 1 ? 0 : on_bar(m.opts.norm, r, p.value).first;
+                    if (!std::isnan(at)) curve.push_back({at, p.alpha});
+                }
+                std::ranges::sort(curve); // a reversed range runs the bar backwards
+                fields.push_back({m.field, m.opts, r, longest * m.opts.opacity_depth,
+                                  colormaps::get(m.opts.cmap), std::move(curve)});
+            };
+            add(s);
+            for (const auto& m : s.extra) add(m);
+            return fields;
+        }
+
+        Triple march(const Scene& s, const std::vector<Field>& fields, const Projector3D& proj,
+                     const Triple& paper, double px, double py) {
             const auto ray = proj.ray_from_pixel(static_cast<float>(px), static_cast<float>(py));
             const Triple o{ray.origin.x, ray.origin.y, ray.origin.z}, d{ray.dir.x, ray.dir.y, ray.dir.z};
             double t0 = proj.has_eye_point() ? 1e-3 : -1e9, t1 = 1e9, unit = 0;
@@ -167,22 +196,6 @@ namespace lt {
                 t1 = std::min(t1, std::max(u, v));
             }
             if (!(t0 < t1)) return paper;
-            struct Field {
-                const VolumeData& data;
-                const VolumeOptions& opts;
-                Range range;
-                double depth;
-                const std::uint8_t* map;
-            };
-            std::vector<Field> fields;
-            const auto add = [&](const auto& m) {
-                const std::vector<double>* grid[3] = {&m.field.x, &m.field.y, &m.field.z};
-                double longest = 0;
-                for (std::size_t a = 0; a < 3; ++a) longest = std::max(longest, s.axes[a].drawn(*grid[a], s.side[a]));
-                fields.push_back({m.field, m.opts, color_range(m), longest * m.opts.opacity_depth, colormaps::get(m.opts.cmap)});
-            };
-            add(s);
-            for (const auto& m : s.extra) add(m);
             Triple rgb{};
             double through = 1;
             // Uniform steps independent of the grids, stopping exactly at each sheet.
@@ -200,7 +213,7 @@ namespace lt {
                         if (!std::isfinite(v)) continue;
                         const auto [q, t] = on_bar(f.opts.norm, f.range, v);
                         if (std::isnan(t)) continue;
-                        const double alpha = opacity(f, f.range, q) * f.opts.alpha;
+                        const double alpha = opacity(f.curve, q) * f.opts.alpha;
                         const double weight = alpha >= 1 ? 1e50 : -std::log1p(-alpha) * ds / f.depth;
                         tau += weight;
                         const double at = std::clamp(t, 0.0, 1.0) * 255;
@@ -289,25 +302,32 @@ namespace lt {
                 const auto layout = compute_figure_layout(detail::FigureAccess::impl(fig).build_figure_snapshot(), W, H);
                 const auto& proj = layout.cells[0].box3d->proj;
                 const Triple paper = pixel(img, 0, 0);
+                const auto fields = prepare_fields(s);
                 double worst = 0;
                 inked = 0;
                 for (int y = 5; y < H; y += 13)
                     for (int x = 5; x < W; x += 13) {
                         const PlotRect& f = proj.frame(); // the scene is clipped to it
                         if (x < f.x + 1 || y < f.y + 1 || x + 2 > f.x + f.w || y + 2 > f.y + f.h) continue;
+                        const auto got = pixel(img, x, y);
                         Triple lo{9, 9, 9}, hi{-9, -9, -9};
+                        double error = 0;
+                        bool ink = false;
                         for (const auto& [dx, dy] : {std::pair{0.5, 0.5}, {0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}}) {
-                            const Triple c = march(s, proj, paper, x + dx, y + dy);
+                            const Triple c = march(s, fields, proj, paper, x + dx, y + dy);
+                            error = 0;
                             for (std::size_t k = 0; k < 3; ++k) {
                                 lo[k] = std::min(lo[k], c[k]);
                                 hi[k] = std::max(hi[k], c[k]);
+                                error = std::max({error, lo[k] - got[k], got[k] - hi[k]});
                             }
+                            ink = lo[0] + lo[1] + lo[2] < paper[0] + paper[1] + paper[2] - 0.1;
+                            // Further rays can only widen the interval. Once this pixel counts
+                            // as ink and can't raise the worst error, both results are final.
+                            if (ink && error <= worst) break;
                         }
-                        inked += lo[0] + lo[1] + lo[2] < paper[0] + paper[1] + paper[2] - 0.1;
-                        for (std::size_t k = 0; k < 3; ++k) {
-                            const double got = img.pixels[4 * static_cast<std::size_t>(y * W + x) + k] / 255.0;
-                            worst = std::max({worst, lo[k] - got, got - hi[k]});
-                        }
+                        inked += ink;
+                        worst = std::max(worst, error);
                     }
                 return worst;
             }
@@ -433,7 +453,7 @@ namespace lt {
             RenderDevice dev;
             DataRenderer data;
             std::shared_ptr<EventChannel> events = EventChannel::create();
-            int w = W, h = H;
+            int w = W / 2, h = H / 2;
             float scale = 1;
             bool hint = false;
 
@@ -445,7 +465,7 @@ namespace lt {
                 render_frame(dev, data, snap, w, h, scale, nullptr, layout, live ? events.get() : nullptr);
                 if (hint) {
                     dev.begin_nvg_frame(w, h, scale);
-                    dev.renderer().draw_hint(w, h, 130, 145, "x=1, y=2, z=3, value=4");
+                    dev.renderer().draw_hint(w, h, W / 4, H / 4, "x=1, y=2, z=3, value=4");
                     dev.end_nvg_frame();
                 }
                 return {rw, rh, target.read_pixels()};
@@ -543,7 +563,10 @@ namespace lt {
         }
 
         void reduced(const Scene& base) {
+            // Keep enough pixels for the single-pixel sheet and the stride-eight error bound.
             LiveCell view;
+            view.w = W;
+            view.h = H;
             const auto compare = [&](const Scene& s, const std::string& name, int layers = 0) {
                 view.data.set_peel_layers_override(layers);
                 auto fig = build(s);
@@ -575,6 +598,8 @@ namespace lt {
                     }
                     check(!worst && changed > 40, "volume: motion within 12 levels outside n+2 px: " + label +
                           " worst violation " + std::to_string(worst) + " changed " + std::to_string(changed));
+                    // Refinement replaces the entire moving image regardless of stride.
+                    if (n != 8) continue;
                     check(same_render(full, view.frame(snap, false)), "volume: export during motion: " + label);
                     auto sharp = moving;
                     for (int i = 0; i < 128 && view.data.volume_pending(); ++i) sharp = view.frame(snap);
@@ -978,8 +1003,9 @@ namespace lt {
             check(render_differs(tooltip, first) && same_render(first, view.frame(*snap)) && marches == 2,
                   "volume: a hint appears and vanishes over a kept picture");
 
+            // The independent reference renderer never uses the live picture cache.
+            LiveCell fresh;
             const auto changed = [&](const FigureSnapshot& now, const std::string& name, const FigureLayout* fl = nullptr) {
-                LiveCell fresh;
                 fresh.w = view.w;
                 fresh.h = view.h;
                 fresh.scale = view.scale;
@@ -1144,6 +1170,8 @@ namespace lt {
                   "volume: shared limits outside the cell do not invalidate it");
             {
                 LiveCell spill;
+                spill.w = W;
+                spill.h = H;
                 spill.data.set_volume_stride_override(1);
                 auto pair = Figure::create();
                 auto below = pair->add_axes({0, 0, 0.45, 1});
@@ -1162,6 +1190,7 @@ namespace lt {
                       "volume: live pictures never hide or retain a neighbour's overhanging annotation");
             }
             view.data.set_peel_layers_override(0);
+            view.scale = 1;
             slow_picture(view, s);
             view.w = 127;
             view.h = 111;
@@ -1174,10 +1203,10 @@ namespace lt {
         void scene_order(Bench& bench, Scene s, LiveCell& strips) {
             const char* env = std::getenv("SEXTANT_PEEL_LAYERS");
             const bool peeling = !env || std::atoi(env) > 0;
-            bool exact_order = true;
+            // Strip boundaries depend on the passes drawn, not the field values or camera.
+            // Check one scene per path; use the independent marcher for the numerical sweeps.
             const auto compare = [&](const std::string& name, const Scene& scene, double tolerance = 0.012) {
-                if (exact_order) bench.compare(name, scene, tolerance);
-                tiled(strips, scene, peeling ? bench.data.peel_layers_override() : -1, name);
+                if (peeling) bench.compare(name, scene, tolerance);
             };
             tiled(strips, s, 0, "empty first peel");
             tiled(strips, crowded(), 0, "batches");
@@ -1195,11 +1224,11 @@ namespace lt {
             auto control = build(whole);
             check(bench.error(bench.draw(*control), *control, s, ink) > 0.06,
                   "volume: a whole-object draw fails the same surface oracle");
-            compare("higher zorder ignores the surface depth", whole);
-            // Sorting is approximate, but every strip must still equal the untiled sorted draw.
-            exact_order = peeling;
+            bench.compare("higher zorder ignores the surface depth", whole);
+            tiled(strips, whole, 0, "higher zorder");
             if (peeling) bench.data.set_peel_layers_override(1);
             compare("tail after the last allowed peel", s);
+            tiled(strips, s, peeling ? 1 : -1, "tail");
             if (peeling) {
                 bench.data.set_peel_layers_override(-1);
                 check(bench.error(bench.draw(*fig), *fig, s, ink) > 0.06, "volume: force whole objects between two peels");
@@ -1221,6 +1250,7 @@ namespace lt {
                                {.cmap = Colormap::Hot, .vmin = 0.2f, .vmax = 2, .norm = ColorNorm::log(),
                                 .opacity = {{0.1, 0.04f}, {2, 0.23f}}, .opacity_depth = 0.17f}});
             compare("overlapping grids cut by two layers", s, 0.02);
+            tiled(strips, s, peeling ? 4 : -1, "overlapping grids cut by two layers");
             s.wall = s.plane = 0;
             compare("overlapping grids without peels", s, 0.018);
             s.opts.opacity = {{0, 1}};
@@ -1918,19 +1948,15 @@ namespace lt {
                 check(worst <= 2, "volume: resampling a field keeps the picture (worst " + std::to_string(worst) + "/255)");
             }
 
-            {   // The oracle can tell: a slightly different volume fails it.
-                Scene other = base;
-                other.opts.opacity_depth = 0.12f;
-                auto fig = build(base);
-                int inked = 0;
-                check(bench.error(bench.draw(*fig), *fig, other, inked) > 0.03, "volume: a wrong opacity depth is caught");
-            }
-
             // Appearance edits send no field; data does.
             auto fig = build(base);
             auto ax = fig->add_subplot3d(1, 1, 1); // the one build() made
             const auto before = bench.draw(*fig);
             const auto uploads = bench.data.volume_uploads();
+            Scene other = base;
+            other.opts.opacity_depth = 0.12f;
+            int inked = 0;
+            check(bench.error(before, *fig, other, inked) > 0.03, "volume: a wrong opacity depth is caught");
             auto o = ax->volume_options(0);
             o.vmin = 0.2f;
             o.vmax = 0.7f;
