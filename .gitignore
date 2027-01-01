@@ -1,6 +1,7 @@
 # ── Build outputs ────────────────────────────────────────────────────────────
 cmake-build-*/
 build/
+build-tidy/
 out/
 install/
 dist/

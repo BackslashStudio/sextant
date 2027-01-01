@@ -140,7 +140,7 @@ jobs:
         run: |
           # Warnings in sextant's own code fail the build here (off by default
           # for consumers, see SEXTANT_WARNINGS_AS_ERRORS).
-          args=(-S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config || 'Release' }} -DSEXTANT_BUILD_TESTS=ON
+          args=(-S . -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config || 'Release' }} -DSEXTANT_BUILD_TESTS=ON
                 -DSEXTANT_WARNINGS_AS_ERRORS=ON)
           if [ "$RUNNER_OS" = Windows ]; then
             args+=("-DCMAKE_TOOLCHAIN_FILE=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/scripts/buildsystems/vcpkg.cmake")
@@ -150,12 +150,14 @@ jobs:
                    "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.stdlib }}"
                    "-DCMAKE_SHARED_LINKER_FLAGS=${{ matrix.stdlib }}")
           fi
-          if [ "${{ matrix.tidy }}" = true ]; then
-            args+=(-DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
-          fi
           # Kept, so the macOS dylib check can read what was decided about
           # linking FreeType and libpng statically rather than guess.
-          cmake "${args[@]}" 2>&1 | tee configure.txt
+          cmake "${args[@]}" -B build 2>&1 | tee configure.txt
+          if [ "${{ matrix.tidy }}" = true ]; then
+            # Analyze the original includes, not the compiler's precompiled header.
+            cmake "${args[@]}" -B build-tidy -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+              -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DFETCHCONTENT_SOURCE_DIR_GLFW="$PWD/build/_deps/glfw-src"
+          fi
 
       # gl_probe needs only GLFW, so it is built and run before the library:
       # it reports the runner's OpenGL even where sextant does not build.
@@ -200,7 +202,7 @@ jobs:
           # silently, per file; stop here instead.
           clang-tidy-23 --verify-config
           (cd tests && clang-tidy-23 --verify-config)
-          run-clang-tidy-23 -clang-tidy-binary clang-tidy-23 -p build -j "$(nproc)" -quiet \
+          run-clang-tidy-23 -clang-tidy-binary clang-tidy-23 -p build-tidy -j "$(nproc)" -quiet \
             -warnings-as-errors='*' '^(?!.*(third_party|_deps)).*$'
           echo "clang-tidy: $((SECONDS - start)) s" >> "$GITHUB_STEP_SUMMARY"
 

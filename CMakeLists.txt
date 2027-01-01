@@ -960,7 +960,22 @@ if(SEXTANT_BUILD_TESTS)
         # IMGUI_USER_CONFIG too -- sextant::internal carries it.
         target_link_libraries(sextant_layout_test PRIVATE sextant::internal)
         sextant_warnings(sextant_layout_test)
+
+        target_precompile_headers(sextant_layout_test PRIVATE tests/layout_test/layout_test.h)
+        # glyph_boxes embeds stb_truetype, which conflicts with ImGui. The GL
+        # hooks below need GLAD first: ImGui's config otherwise undefines
+        # APIENTRY on Windows before the callbacks are declared.
+        set_source_files_properties(
+            tests/layout_test/glyph_boxes.cpp
+            tests/layout_test/gl_poison.cpp
+            tests/layout_test/scene3d.cpp
+            tests/layout_test/scene3d_svg.cpp
+            tests/layout_test/volume.cpp
+            PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
         if(MSVC)
+            # MSVC 19.52 hits C1001 optimizing derived.cpp with the PCH.
+            set_source_files_properties(tests/layout_test/derived.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
             # Per-option visitor, YAML, panel and read-back checks exceed the COFF section limit in Debug.
             set_property(SOURCE tests/layout_test/describe.cpp tests/layout_test/panel.cpp
                          tests/layout_test/read_back.cpp
