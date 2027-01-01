@@ -181,7 +181,13 @@ jobs:
       # Kept for the macOS check below, which reads the linker's warnings.
       - name: Build
         id: build
-        run: cmake --build build 2>&1 | tee build.txt
+        run: |
+          targets=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            # Build both libraries, but only the tests this runner runs.
+            targets=(--target sextant sextant_static sextant_smoke sextant_window_probe)
+          fi
+          cmake --build build "${targets[@]}" 2>&1 | tee build.txt
 
       # The checks in .clang-tidy (and tests/.clang-tidy) over sextant's own
       # sources; any finding fails the job.
