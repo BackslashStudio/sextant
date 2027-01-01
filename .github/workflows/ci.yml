@@ -9,6 +9,11 @@ on:
   pull_request:
     paths-ignore: ['README.md', 'doc/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md']
   workflow_dispatch:
+    inputs:
+      uncached:
+        description: Build without a compiler cache
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,10 +37,12 @@ jobs:
           - name: Windows MSVC
             os: windows-2025
             experimental: false
+            cache: msvc
           - name: Linux GCC
             os: ubuntu-24.04
             experimental: false
             poison: true
+            cache: gcc
           # Debug builds catch what Release hides (asserts, the debug STL's checks, an
           # ODR clash between Debug-only code); without this job only the local gate
           # built one. The other jobs build Release (`config` unset).
@@ -45,6 +52,7 @@ jobs:
             config: Debug
           - name: Linux Clang libc++
             os: ubuntu-24.04
+            cache: clang-libcxx
             experimental: false
             cc: clang
             cxx: clang++
@@ -143,6 +151,63 @@ jobs:
 
       # --- Configure and build ----------------------------------------------
 
+      - name: Prepare compiler cache
+        id: compiler_cache
+        if: matrix.cache && !inputs.uncached
+        env:
+          CXX: ${{ matrix.cxx || 'c++' }}
+        run: |
+          version=4.14.4
+          if [ "$RUNNER_OS" = Windows ]; then
+            archive=ccache-$version-windows-x86_64.zip
+            digest=e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e
+          else
+            archive=ccache-$version-linux-x86_64-glibc.tar.gz
+            digest=239cfd2344a3de92629c7a517fea55f6d81f72bfcfae16075e6415628a57202a
+          fi
+          if ! curl -fsSL --retry 2 --max-time 30 "https://github.com/ccache/ccache/releases/download/v$version/$archive" -o "$archive"; then
+            echo '::warning::ccache unavailable; building without a compiler cache'
+            exit 0
+          fi
+          echo "$digest  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/launcher"
+          if [ "$RUNNER_OS" = Windows ]; then
+            unzip -j "$archive" '*/ccache.exe' -d "$(cygpath -u "$RUNNER_TEMP")/launcher"
+          else
+            tar -xzf "$archive" --strip-components=1 -C "$RUNNER_TEMP/launcher" "${archive%.tar.gz}/ccache"
+          fi
+          echo "$RUNNER_TEMP/launcher" >> "$GITHUB_PATH"
+          # Isolate toolchains and dependency revisions; ccache additionally checks
+          # the compiler contents, flags, source and headers for each compilation.
+          {
+            git rev-parse HEAD:CMakeLists.txt HEAD:cmake HEAD:third_party
+            # Direct mode cannot see a newly added file shadowing a known include.
+            git ls-files -z -- include src tests
+            if [ "$RUNNER_OS" = Windows ]; then
+              echo "$VCToolsVersion $WindowsSDKVersion"
+              sha256sum "$(cygpath -u "$VCPKG_INSTALLATION_ROOT")"/installed/x64-windows-static-md/share/{freetype,libpng,zlib}/vcpkg_abi_info.txt
+            else
+              "$CXX" --version
+              dpkg-query -W libfreetype-dev libpng-dev zlib1g-dev libgl-dev libx11-dev libxrandr-dev \
+                libxinerama-dev libxcursor-dev libxi-dev libxext-dev libwayland-dev libxkbcommon-dev wayland-protocols
+              if [ "$CXX" = clang++ ]; then dpkg-query -W libc++-dev libc++abi-dev; fi
+            fi
+          } > "$RUNNER_TEMP/cache-inputs"
+          inputs=$(sha256sum < "$RUNNER_TEMP/cache-inputs")
+          echo "prefix=ccache-$version-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.cache }}-${{ matrix.config || 'Release' }}-${inputs%% *}-" >> "$GITHUB_OUTPUT"
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          echo 'CCACHE_MAXSIZE=512M' >> "$GITHUB_ENV"
+          echo 'CCACHE_COMPILERCHECK=content' >> "$GITHUB_ENV"
+
+      - name: Restore compiler cache
+        if: steps.compiler_cache.outputs.prefix != ''
+        id: restore_ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.compiler_cache.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.compiler_cache.outputs.prefix }}
+
       - name: Configure
         env:
           CC: ${{ matrix.cc }}
@@ -152,6 +217,11 @@ jobs:
           # for consumers, see SEXTANT_WARNINGS_AS_ERRORS).
           args=(-S . -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config || 'Release' }} -DSEXTANT_BUILD_TESTS=ON
                 -DSEXTANT_WARNINGS_AS_ERRORS=ON)
+          if [ -n "${{ steps.compiler_cache.outputs.prefix }}" ]; then
+            # Main tree only. Use strict defaults: unsupported PCH calls pass through.
+            ccache --zero-stats
+            args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+          fi
           if [ "$RUNNER_OS" = Windows ]; then
             args+=("-DCMAKE_TOOLCHAIN_FILE=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/scripts/buildsystems/vcpkg.cmake")
           fi
@@ -459,6 +529,17 @@ jobs:
               cp "$dir/.ninja_log" "out/$dir-ninja.txt"
             fi
           done
+
+      - name: Compiler cache statistics
+        if: ${{ !cancelled() && steps.restore_ccache.outcome == 'success' }}
+        run: ccache --show-stats --verbose | tee out/ccache.txt
+
+      - name: Save compiler cache
+        if: steps.restore_ccache.outputs.cache-primary-key != '' && github.event_name != 'pull_request' && steps.restore_ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.restore_ccache.outputs.cache-primary-key }}
 
       - name: Upload outputs
         if: ${{ always() && !matrix.tidy }}
